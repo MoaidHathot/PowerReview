@@ -1,96 +1,337 @@
+using System.Collections.Concurrent;
+using System.Net;
 using PowerReview.Core.Configuration;
 using PowerReview.Core.Models;
+using PowerReview.Core.Providers.AzureDevOps;
 using PowerReview.Core.Store;
+using Pr = PowerReview.Core.Providers.AzureDevOps.AzDoApiModels.PullRequestResponse;
 
 namespace PowerReview.Core.Services;
 
-public record InboxItem(string Url, string Organization, string Project, string Repository, int Id,
-    string Title, string Author, bool Draft, string Created, string? LastReviewed, string[] Reasons,
-    int Unread, int? Vote, string? Commit, string? Build);
-public record InboxResult(List<InboxItem> Items, List<string> Warnings);
-
-/// <summary>One paged query per project, independent of the number of teams and repositories.</summary>
-public sealed class InboxService(AzureConnections connections, SessionStore store, PowerReviewConfig config)
+/// <summary>Read-only Azure discovery. Never opens a review session or creates a checkout.</summary>
+public sealed partial class InboxService(AzureConnections connections, SessionStore store, PowerReviewConfig config)
 {
-    public async Task<InboxResult> ListAsync(string? organization = null, string? project = null,
-        string scope = "all", string? search = null, string sort = "attention", CancellationToken ct = default)
-    {
-        if (scope is not ("all" or "mine" or "assigned" or "required" or "team" or "rereview" or "replies" or "recent"))
-            throw new ArgumentException("Use all, mine, assigned, required, team, rereview, replies or recent.");
-        var warnings = new List<string>();
-        var items = new Dictionary<string, InboxItem>(StringComparer.OrdinalIgnoreCase);
-        var cached = store.List().Where(x => x.ProviderType == ProviderType.AzDo).ToList();
-        var orgs = config.Providers.AzDo.Profiles.Select(p => p.Organization).ToList();
-        if (organization != null) orgs = [organization];
-        if (orgs.Count == 0) orgs.AddRange(cached.Select(s => s.Organization));
-        if (orgs.Count == 0) throw new ReviewServiceException("Configure providers.azdo.profiles or specify --org for the inbox.");
+    private readonly DiscoveryStore _cache = new(config);
+    private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
-        foreach (var org in orgs.Distinct(StringComparer.OrdinalIgnoreCase))
+    public async Task<InboxItem?> FindCachedAsync(string url, CancellationToken ct)
+    {
+        var parsed = UrlParser.Parse(url) ?? throw new ArgumentException("Invalid PR URL.");
+        if (parsed.ProviderType != ProviderType.AzDo) return null;
+        var cached = await DiscoverAsync(new(parsed.Organization, parsed.Project, Refresh: "cached"), ct);
+        return cached.Items.Find(i => i.Id == parsed.PrId && Names.Equals(i.Repository, parsed.Repository));
+    }
+
+    public async Task<InboxItem> ExplainAsync(string url, CancellationToken ct) => await FindCachedAsync(url, ct)
+        ?? throw new ReviewServiceException("No cached match. Run 'powerreview discover' first.");
+
+    public Task<InboxResult> ListAsync(string? organization = null, string? project = null,
+        string scope = "all", string? search = null, string sort = "attention", CancellationToken ct = default) =>
+        DiscoverAsync(new(organization, project, scope, search, sort, scope is "mentioned" or "subscribed" ? "deep" : "fast"), ct);
+
+    public async Task<InboxResult> DiscoverAsync(DiscoveryQuery query, CancellationToken ct = default)
+    {
+        config.Discovery.Validate();
+        if (query.Scope is not ("all" or "mine" or "assigned" or "required" or "team" or "rereview" or "replies" or "recent" or "mentioned" or "subscribed" or "personal"))
+            throw new ArgumentException("Use all, mine, assigned, required, team, rereview, replies, recent, mentioned, personal or subscribed.");
+        if (query.Refresh is not ("fast" or "deep" or "cached") || query.Mode is not ("all" or "authored" or "reviewer" or "health"))
+            throw new ArgumentException("Expected fast/deep/cached and all/authored/reviewer/health.");
+        if (query.HintPrs is { Length: > 0 } && (query.Organization == null || query.Project == null || query.HintPrs.Any(id => id <= 0)))
+            throw new ArgumentException("Hints require --org, --project and positive PR numbers.");
+        if (query.Since < 0) throw new ArgumentException("Invalid discovery cursor.");
+        if (query.Sort is not ("attention" or "created" or "activity" or "reviewed" or "repository"))
+            throw new ArgumentException("Use attention, created, activity, reviewed or repository.");
+        if (query.HintPrs is { Length: > 0 } && query.Refresh != "deep") throw new ArgumentException("PR hints require a deep refresh.");
+        var channel = query.Mode == "all" ? query.Channel : $"{query.Channel}:{query.Mode}";
+        var start = query.Since ?? _cache.Cursor(channel);
+        var warnings = new List<string>();
+        var snapshots = new List<ProjectSnapshot>();
+        var saved = _cache.Load(channel, query.Organization, query.Project);
+        if (query.Refresh == "cached")
         {
-            try
+            foreach (var snapshot in saved)
+            {
+                VerifyIdentity(connections.Resolve(snapshot.Organization).ExpectedUser, snapshot.Owner, snapshot.Account);
+                VerifyIdentity(query.ExpectedUser, snapshot.Owner, snapshot.Account);
+                snapshots.Add(snapshot);
+                warnings.AddRange(snapshot.Warnings);
+            }
+        }
+        else
+        {
+            var sessions = store.List().Where(s => s.ProviderType == ProviderType.AzDo).ToArray();
+            var sessionIds = sessions.Select(s => s.Id).ToHashSet();
+            var orgs = config.Providers.AzDo.Profiles.Select(p => p.Organization)
+                .Concat(config.Discovery.Repositories.Select(p => p.Organization)).ToList();
+            if (query.Organization != null) orgs = [query.Organization];
+            if (orgs.Count == 0) orgs.AddRange(sessions.Select(s => s.Organization).Concat(saved.Select(s => s.Organization)));
+            if (orgs.Count == 0) throw new ReviewServiceException("Configure providers.azdo.profiles or specify --org for the inbox.");
+            var inventory = await new RepositoryInventoryService(config).ScanAsync(ct);
+            warnings.AddRange(inventory.Warnings);
+            var repos = inventory.Items.ToDictionary(i => i.Key, Names);
+            foreach (var org in orgs.Distinct(Names))
             {
                 var profile = connections.Resolve(org);
-                var header = await connections.AuthenticateAsync(org, ct);
-                var client = connections.Connect(org, "", "", header);
-                var me = await client.GetCurrentReviewerIdAsync(ct);
-                var teams = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                if (profile.Teams != null) teams.UnionWith(profile.Teams);
-                else
+                var previous = saved.Where(s => Names.Equals(s.Organization, org)).ToArray();
+                string? resolvedIdentity = null;
+                try
                 {
-                    try { teams.UnionWith(await client.MyTeamsAsync(ct)); }
-                    catch (HttpRequestException ex) { warnings.Add($"{org}: team membership unavailable ({ex.StatusCode}); showing direct matches."); }
-                }
-                string[] projects = project != null ? [project] : profile.Projects.Count > 0
-                    ? profile.Projects.ToArray() : await client.ProjectsAsync(ct);
-                foreach (var name in projects.Distinct(StringComparer.OrdinalIgnoreCase))
-                {
-                    try
+                    var header = await connections.AuthenticateAsync(org, ct);
+                    var client = connections.Connect(org, "", "", header);
+                    var me = await client.GetCurrentUserIdentityAsync(ct);
+                    resolvedIdentity = me.Id;
+                    VerifyIdentity(profile.ExpectedUser, me.Id, me.UniqueName);
+                    VerifyIdentity(query.ExpectedUser, me.Id, me.UniqueName);
+                    var teams = new HashSet<string>(Names);
+                    if (!query.DirectOnly && query.Mode is not ("authored" or "health"))
                     {
-                        // Matching locally includes pre-existing session discussions even when
-                        // a reviewer was removed since the previous review.
-                        foreach (var pr in await client.ActiveAsync(name, ct))
+                        if (profile.Teams != null) teams.UnionWith(profile.Teams);
+                        else
                         {
-                            if (pr.Repository?.Name is not { } repo) continue;
-                            var url = $"{profile.Collection}/{Uri.EscapeDataString(name)}/_git/{Uri.EscapeDataString(repo)}/pullrequest/{pr.PullRequestId}";
-                            var parsed = UrlParser.Parse(url) ?? throw new InvalidDataException("Invalid PR URL from server.");
-                            var sessionId = ReviewSession.ComputeId(parsed.ProviderType, parsed.Organization, parsed.Project, repo, pr.PullRequestId);
-                            var s = store.Load(sessionId);
-                            var reviewers = pr.Reviewers ?? [];
-                            var direct = reviewers.Find(r => string.Equals(r.Id, me, StringComparison.OrdinalIgnoreCase));
-                            var groups = reviewers.Where(r => r.Id != null && teams.Contains(r.Id)).ToArray();
-                            var reasons = new List<string>();
-                            if (string.Equals(pr.CreatedBy?.Id, me, StringComparison.OrdinalIgnoreCase)) reasons.Add("mine");
-                            if (direct != null) reasons.Add("assigned");
-                            if (groups.Length > 0) reasons.Add("team");
-                            if (direct?.IsRequired == true || groups.Any(r => r.IsRequired)) reasons.Add("required");
-                            var head = pr.LastMergeSourceCommit?.CommitId;
-                            var reviewed = s?.Review.Checkpoints.Values.MaxBy(p => p.At)?.At;
-                            if (reviewed != null) reasons.Add("recent");
-                            if (s?.Review.ReviewedSourceCommit is string baseline && ((head != null && baseline != head) || s.Review.ChangedSinceReview.Count > 0)) reasons.Add("rereview");
-                            var unread = s?.Threads.Unread ?? s?.Threads.LastDeltas;
-                            var count = (unread?.ReplyToHuman.Count ?? 0) + (unread?.ReplyToAi.Count ?? 0);
-                            if (count > 0) reasons.Add("replies");
-                            if (reasons.Count == 0 || scope != "all" && !reasons.Contains(scope)) continue;
-                            var build = head != null && head == s?.Checks?.Commit ? s.Checks.Items.FirstOrDefault(i => i.Kind == "build")?.State : null;
-                            items[url] = new(url, org, name, repo, pr.PullRequestId, pr.Title ?? "", pr.CreatedBy?.DisplayName ?? "",
-                                pr.IsDraft, pr.CreationDate ?? "", reviewed, reasons.ToArray(), count, direct?.Vote, head, build);
+                            try { teams.UnionWith(await client.MyTeamsAsync(ct)); }
+                            catch (Exception ex) when (Unavailable(ex, ct))
+                            {
+                                warnings.Add($"{org}: team lookup failed. Retaining known team assignments.");
+                                teams.UnionWith(previous.Where(p => Names.Equals(p.Owner, me.Id)).SelectMany(p => p.Items.Values)
+                                    .SelectMany(i => i.Evidence).Where(e => e.Kind == "team").Select(e => e.Rule).OfType<string>());
+                            }
                         }
                     }
-                    catch (Exception ex) when (!ct.IsCancellationRequested) { warnings.Add($"{org}/{name}: {ex.Message}"); }
+                    var projects = query.Project != null ? [query.Project] : profile.Projects.Count > 0 ? profile.Projects.ToArray() : await client.ProjectsAsync(ct);
+                    foreach (var project in projects.Distinct(Names))
+                    {
+                        var old = previous.FirstOrDefault(s => Names.Equals(s.Project, project));
+                        if (old == null || !Names.Equals(me.Id, old.Owner)) old = new ProjectSnapshot
+                        {
+                            Organization = org,
+                            Project = project,
+                            Owner = me.Id,
+                            Account = me.UniqueName,
+                            Version = old?.Version ?? 0,
+                        };
+                        try
+                        {
+                            var tracked = sessions.Where(s => Names.Equals(org, s.Organization) && Names.Equals(project, s.Project)).Select(s => s.PrId);
+                            var next = await RefreshProjectAsync(old, profile, client, header, teams, query, tracked, sessionIds, repos, ct);
+                            ct.ThrowIfCancellationRequested();
+                            if (!query.Preview) _cache.Commit(channel, old, next);
+                            snapshots.Add(next);
+                            warnings.AddRange(next.Warnings);
+                        }
+                        catch (Exception ex) when (Unavailable(ex, ct) || ex is InvalidOperationException)
+                        {
+                            warnings.Add($"{org}/{project}: {Diagnostic(ex)}; retaining the previous project snapshot.");
+                            snapshots.Add(Stale(old));
+                        }
+                    }
+                }
+                catch (Exception ex) when (Unavailable(ex, ct) || ex is Auth.AuthenticationException or InvalidOperationException)
+                {
+                    warnings.Add($"{org}: {Diagnostic(ex)}; showing cached results only.");
+                    foreach (var snapshot in previous)
+                    {
+                        if (resolvedIdentity != null && !Names.Equals(resolvedIdentity, snapshot.Owner)) continue;
+                        VerifyIdentity(profile.ExpectedUser, snapshot.Owner, snapshot.Account);
+                        VerifyIdentity(query.ExpectedUser, snapshot.Owner, snapshot.Account);
+                        snapshots.Add(Stale(snapshot));
+                    }
                 }
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested) { warnings.Add($"{org}: {ex.Message}"); }
         }
-        var matches = items.Values.Where(i => search == null || $"{i.Repository} {i.Id} {i.Title} {i.Author}".Contains(search, StringComparison.OrdinalIgnoreCase));
-        var ordered = sort switch
+        var matches = snapshots.SelectMany(p => p.Items.Values).Where(i => Matches(i, query));
+        var ordered = query.Sort switch
         {
             "created" => matches.OrderByDescending(i => i.Created),
             "reviewed" => matches.OrderByDescending(i => i.LastReviewed),
             "repository" => matches.OrderBy(i => i.Repository).ThenByDescending(i => i.Id),
-            "attention" => matches.OrderByDescending(i => i.Unread).ThenByDescending(i => i.Reasons.Contains("rereview"))
+            "activity" => matches.OrderByDescending(i => i.LastChangedAt),
+            "attention" => matches.OrderByDescending(i => i.Unread + i.Mentions.Count(m => !m.Acknowledged)).ThenByDescending(i => i.Reasons.Contains("rereview"))
                 .ThenByDescending(i => i.Reasons.Contains("required")).ThenByDescending(i => i.Created),
-            _ => throw new ArgumentException("Use attention, created, reviewed or repository."),
+            _ => throw new InvalidOperationException("Unknown sort order."),
         };
-        return new(ordered.ToList(), warnings);
+        var (cursor, events) = _cache.Events(start, channel, query.Organization, query.Project);
+        return new(ordered.ToList(), warnings)
+        {
+            Cursor = cursor,
+            Events = events,
+            Refresh = query.Refresh,
+            Pending = snapshots.Sum(s => s.Pending.Length),
+            LastRefresh = snapshots.MaxBy(p => p.ObservedAt)?.ObservedAt
+        };
+    }
+
+    private static bool Matches(InboxItem item, DiscoveryQuery q)
+    {
+        var scope = q.Scope switch
+        {
+            "all" => true,
+            "personal" => item.Reasons.Any(r => r is "assigned" or "mentioned"),
+            "subscribed" => item.Evidence.Any(e => e.Source == "subscription"),
+            _ => item.Reasons.Contains(q.Scope),
+        };
+        return scope && (!q.UnreadOnly || item.Mentions.Any(m => !m.Acknowledged))
+            && (q.State == null || item.State == q.State)
+            && (q.Search == null || $"{item.Repository} {item.Id} {item.Title} {item.Author}".Contains(q.Search, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static ProjectSnapshot Stale(ProjectSnapshot s)
+    {
+        s.Items = s.Items.ToDictionary(k => k.Key, k => k.Value with { Stale = true });
+        return s;
+    }
+
+    private static void VerifyIdentity(string? expected, string id, string? account)
+    {
+        if (!string.IsNullOrWhiteSpace(expected) && !Names.Equals(expected, id) && !Names.Equals(expected, account))
+            throw new ReviewServiceException("Discovery identity does not match the configured account.");
+    }
+
+    private static bool Unavailable(Exception ex, CancellationToken ct) => !ct.IsCancellationRequested &&
+        ex is HttpRequestException or IOException or System.Text.Json.JsonException or InvalidDataException or TaskCanceledException or Git.GitException;
+
+    private static string Diagnostic(Exception ex) => ex switch
+    {
+        HttpRequestException http => http.StatusCode is { } code ? $"HTTP {(int)code}" : "network unavailable",
+        Auth.AuthenticationException => "authentication unavailable",
+        InvalidDataException invalid => invalid.Message,
+        _ => "discovery incomplete",
+    };
+
+    private async Task<ProjectSnapshot> RefreshProjectAsync(ProjectSnapshot old, AzureProfile profile, AzDoProvider client,
+        string header, HashSet<string> teams, DiscoveryQuery query, IEnumerable<int> tracked, HashSet<string> sessionIds,
+        Dictionary<string, RepositoryMatch> repos, CancellationToken ct)
+    {
+        var project = old.Project;
+        var org = old.Organization;
+        var options = config.Discovery;
+        var now = DateTimeOffset.UtcNow;
+        var next = new ProjectSnapshot
+        {
+            Organization = org,
+            Project = project,
+            Owner = old.Owner,
+            Account = old.Account,
+            ObservedAt = now.ToString("O"),
+            SweepBefore = old.SweepBefore,
+            SweepOffset = old.SweepOffset
+        };
+        var warnings = new ConcurrentBag<string>();
+        var rules = options.Repositories.Where(r => Names.Equals(r.Organization, org) && Names.Equals(r.Project, project)).ToDictionary(r => r.Repository, Names);
+        var activeRules = rules.Values.Where(r => r.Enabled && r.Scope != "disabled").ToArray();
+        var authorOnly = query.Mode is "authored" or "health";
+        var deep = query.Refresh == "deep" && query.Mode != "health";
+        var candidates = new Dictionary<int, Pr>();
+        var inspect = new HashSet<int>();
+        var retry = new ConcurrentDictionary<int, bool>();
+        var hints = old.Pending.Concat(query.HintPrs ?? []).ToHashSet();
+        if (!deep) foreach (var id in old.Pending) retry[id] = true;
+        var trackedIds = (query.Mode == "reviewer" ? old.Items.Values.Where(i => i.Mentions.Length > 0).Select(i => i.Id)
+            : old.Items.Keys.Concat(tracked)).Distinct().ToArray();
+        void Add(IEnumerable<Pr> rows, bool examine)
+        {
+            foreach (var pr in rows)
+            {
+                if (pr.PullRequestId < 1 || pr.Repository?.Name == null) throw new InvalidDataException("Incomplete PR metadata.");
+                candidates[pr.PullRequestId] = pr;
+                if (examine) inspect.Add(pr.PullRequestId);
+            }
+        }
+        // A handful of subscribed repos can be a tiny fraction of a project.
+        // Only trade queries for a whole-project scan when a bounded probe fits
+        // in one page. Large installations can force targeted reads exclusively.
+        var full = !authorOnly && options.QueryStrategy == "project";
+        if (!authorOnly && !query.DirectOnly && options.QueryStrategy == "auto" &&
+            (teams.Count + activeRules.Length > 5 || trackedIds.Length > 12))
+        {
+            try
+            {
+                var sample = await client.SweepAsync(project, next.ObservedAt, 0, 100, ct);
+                if (sample.Count < 100) full = (await client.SweepAsync(project, next.ObservedAt, sample.Count, 1, ct)).Count == 0;
+            }
+            catch (Exception ex) when (Unavailable(ex, ct))
+            {
+                // Older Server collections can reject the optional time-range filters.
+                full = false;
+            }
+        }
+        if (full) Add(await client.ActiveAsync(project, ct), false);
+        else
+        {
+            if (query.Mode != "reviewer") Add(await client.ActiveAsync(project, ct, creatorId: old.Owner), true);
+            if (!authorOnly)
+            {
+                foreach (var reviewer in teams.Prepend(old.Owner)) Add(await client.ActiveAsync(project, ct, reviewerId: reviewer), true);
+                foreach (var rule in activeRules.Where(r => deep || r.Scope == "all"))
+                    Add(await client.ActiveAsync(project, ct, repository: rule.Repository), true);
+            }
+        }
+        if (deep && !authorOnly && options.MentionSweepPageSize > 0)
+        {
+            try
+            {
+                next.SweepBefore ??= next.ObservedAt;
+                var page = await client.SweepAsync(project, next.SweepBefore, next.SweepOffset, options.MentionSweepPageSize, ct);
+                Add(page, true);
+                if (page.Count == 0) { next.SweepBefore = null; next.SweepOffset = 0; }
+                else next.SweepOffset += page.Count;
+            }
+            catch (Exception ex) when (Unavailable(ex, ct)) { warnings.Add($"{org}/{project}: mention sweep deferred at offset {old.SweepOffset}."); }
+        }
+        if (!authorOnly)
+        {
+            var extra = (full ? hints : hints.Concat(trackedIds)).Distinct().ToArray();
+            inspect.UnionWith(extra);
+            var resolved = new ConcurrentBag<Pr>();
+            await Parallel.ForEachAsync(extra.Where(id => !candidates.ContainsKey(id)),
+                new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = options.Concurrency }, async (id, token) =>
+            {
+                try
+                {
+                    var pr = await client.ByIdAsync(id, token);
+                    if (pr.PullRequestId == id && Names.Equals(pr.Status, "active") && Names.Equals(project, pr.Repository?.Project?.Name)) resolved.Add(pr);
+                }
+                catch (Exception ex) when (Unavailable(ex, token))
+                {
+                    if (ex is HttpRequestException { StatusCode: HttpStatusCode.NotFound }) return;
+                    retry[id] = true;
+                    warnings.Add($"{org}/{project} #{id}: lookup deferred.");
+                }
+            });
+            Add(resolved, true);
+            foreach (var id in retry.Keys)
+                if (!candidates.ContainsKey(id) && old.Items.TryGetValue(id, out var kept)) next.Items[id] = kept with { Stale = true };
+        }
+        var results = new ConcurrentBag<(int Id, InboxItem? Item, PolicyCache? Cache)>();
+        await Parallel.ForEachAsync(candidates.Values, new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = options.Concurrency }, async (pr, token) =>
+        {
+            int id = pr.PullRequestId;
+            var repo = pr.Repository!.Name!;
+            var rule = rules.GetValueOrDefault(repo);
+            var mine = Names.Equals(old.Owner, pr.CreatedBy?.Id);
+            if (pr.Status != null && !Names.Equals(pr.Status, "active") || authorOnly && !mine || query.Mode == "reviewer" && mine ||
+                rule is { Enabled: false } or { Scope: "disabled" } || pr.IsDraft && !(rule?.IncludeDrafts ?? options.IncludeDrafts)) return;
+            if (rule?.TargetBranches.Length > 0 && !rule.TargetBranches.Any(p => SubscriptionMatcher.MatchesPath(
+                (pr.TargetRefName ?? "").Replace("refs/heads/", ""), p))) return;
+            var url = $"{profile.Collection}/{Uri.EscapeDataString(project)}/_git/{Uri.EscapeDataString(repo)}/pullrequest/{id}";
+            var sessionId = ReviewSession.ComputeId(ProviderType.AzDo, org, project, repo, id);
+            var session = sessionIds.Contains(sessionId) ? store.Load(sessionId) : null;
+            if (session?.LocalIdentity?.Id is string sessionUser && !Names.Equals(sessionUser, old.Owner)) session = null;
+            var previous = old.Items.GetValueOrDefault(id);
+            var azure = connections.Connect(org, project, pr.Repository.Id ?? repo, header);
+            var context = new Candidate(pr, url, session, old.Owner, old.Account, teams, previous, rule, repos.GetValueOrDefault($"{org}/{project}/{repo}"));
+            void Deferred(string reason) { warnings.Add($"{org}/{project} #{id}: {reason}"); retry[id] = true; }
+            var probe = deep && (mine || rule != null || inspect.Contains(id) || hints.Contains(id) || previous != null ||
+                pr.Reviewers?.Any(r => Names.Equals(r.Id, old.Owner) || r.Id != null && teams.Contains(r.Id)) == true);
+            var (item, cache) = await EvaluateAsync(context, org, project, azure, old.Policies.GetValueOrDefault(id), probe, query, now, Deferred, token);
+            results.Add((id, item, cache));
+        });
+        foreach (var r in results)
+        {
+            if (r.Item != null) next.Items[r.Id] = r.Item;
+            if (r.Cache != null) next.Policies[r.Id] = r.Cache;
+        }
+        next.Pending = retry.Keys.Order().ToArray();
+        next.Warnings = warnings.Order().ToArray();
+        return next;
     }
 }

@@ -7,6 +7,9 @@ namespace PowerReview.Core.Models;
 /// </summary>
 public sealed class Comment
 {
+    [JsonPropertyName("mentioned_ids")]
+    public string[]? MentionedIds { get; set; }
+
     [JsonPropertyName("likes")]
     public List<PersonIdentity> Likes { get; set; } = [];
 

@@ -78,7 +78,7 @@ internal sealed class ClientHost(RootCommand root, ServiceFactory services)
                 {
                     var parameters = request.GetProperty("params");
                     var args = parameters.GetProperty("args").Deserialize<string[]>() ?? [];
-                    if (args.Length == 0 || args[0] is "mcp" or "serve") throw new ArgumentException("Expected a command.");
+                    if (args.Length == 0 || args[0] is "mcp" or "serve" or "watch") throw new ArgumentException("Expected a one-shot command.");
                     var stdin = parameters.TryGetProperty("stdin", out var body) ? body.GetString() : null;
                     var timeout = parameters.TryGetProperty("timeout_ms", out var ms) ? ms.GetInt32() : 600_000;
                     using var cancel = new CancellationTokenSource(timeout);

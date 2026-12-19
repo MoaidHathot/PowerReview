@@ -53,12 +53,18 @@ def main():
         path.write_text("different working copy\n", encoding="utf-8")
         contract = cli("contract")
         assert contract["protocol_version"] == 1 and "session" in contract["schemas"]
+        assert {"inbox", "discovery_event", "review_claim", "review_evidence"} <= contract["schemas"].keys()
+        assert cli("watch", "--once", "--cached")["items"] == []
         s = cli("open", "--base", "main", "--head", "feature")["session"]
         assert s["version"] == contract["session_version"]
         url = s["pull_request"]["url"]
         assert cli("read-file", "--file", path.name)["content"] == "  reviewed"
         assert not cli("status")["capabilities"]["remote"]
         assert "+  reviewed" in cli("diff", path.name)["diff"]
+        revision = s["iteration"]["source_commit"]
+        lease = cli("review", "claim", "--commit", revision, "--owner", "contract")
+        args = ["--owner", "contract", "--lease-id", lease["lease_id"], "--commit", revision]
+        assert cli("review", "heartbeat", *args)["commit"] == revision
         with process("mcp") as agent:
             try:
                 rpc(agent, 1, "initialize", protocolVersion="2025-06-18", capabilities={},
@@ -66,6 +72,8 @@ def main():
                 rpc(agent, None, "notifications/initialized")
                 tools = {t["name"] for t in rpc(agent, 2, "tools/list")["tools"]}
                 assert {"get_review_brief", "get_diff_hunks", "get_review_delta"} <= tools
+                assert {"get_discovery_events", "get_pull_request_mentions", "explain_inbox_item", "get_review_evidence"} <= tools
+                assert not {"claim_review", "complete_review"} & tools
                 assert not {"approve", "vote", "submit", "apply_proposal"} & tools
 
                 def call(name, **args):
@@ -76,6 +84,7 @@ def main():
                     return payload
 
                 assert call("get_review_brief")["id"] == s["id"]
+                assert call("get_review_evidence", commit=revision) == {}
                 assert call("get_code_context", filePath=path.name, line=1)["lines"][0] == "  reviewed"
                 call("mark_agent_reviewed", agent="tests", files=[path.name], commit=s["iteration"]["source_commit"])
                 assert call("list_unreviewed_files", agent="tests")["total"] == 0
@@ -108,6 +117,11 @@ def main():
                 assert "error" in execute("comment", "delete-all", "--author", "invalid", expected=2)
                 assert execute("comment", "delete-all", "--author", "ai")["deleted"] == 1
                 assert execute("undo")["status"] == "Draft"
+                receipt = dict(outputs=[dict(name="reviewer", status="completed", summary="Read the pinned changes.")],
+                               files_reviewed=1, files_total=1)
+                assert execute("review", "complete", *args, stdin=json.dumps(receipt))["commit"] == revision
+                assert execute("review", "evidence", "--commit", revision)["receipt"]["owner"] == "contract"
+                assert "error" in execute("review", "claim", "--commit", revision, "--owner", "dup", expected=1)
             finally:
                 client.stdin.close()
                 client.wait(timeout=10)

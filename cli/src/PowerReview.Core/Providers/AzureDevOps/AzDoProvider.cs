@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using PowerReview.Core.Models;
 
 namespace PowerReview.Core.Providers.AzureDevOps;
@@ -279,15 +280,17 @@ public sealed partial class AzDoProvider : IProvider
                 {
                     Path = path,
                     ObjectId = entry.Item?.ObjectId,
+                    OriginalObjectId = entry.Item?.OriginalObjectId,
                     ChangeTrackingId = entry.ChangeTrackingId,
                     ChangeType = MapChangeType(entry.ChangeType),
                     OriginalPath = string.IsNullOrEmpty(originalPath) ? null : originalPath,
                 });
             }
             if (changes.NextSkip == 0) return files;
-            if (changes.NextSkip <= skip || changes.NextTop <= 0)
+            if (changes.NextSkip <= skip || changes.NextTop < 0)
                 throw new InvalidDataException("Azure DevOps returned an invalid continuation for iteration changes.");
-            (skip, top) = (changes.NextSkip, changes.NextTop);
+            skip = changes.NextSkip;
+            if (changes.NextTop > 0) top = changes.NextTop;
         }
     }
 
@@ -300,28 +303,23 @@ public sealed partial class AzDoProvider : IProvider
         var data = await GetAsync<AzDoApiModels.ListResponse<AzDoApiModels.ThreadResponse>>(
             $"/pullrequests/{prId}/threads", ct: ct);
 
-        var threads = new List<CommentThread>();
-        if (data.Value != null)
-        {
-            foreach (var raw in data.Value)
-            {
-                if (IsSystemThread(raw))
-                    continue;
-
-                threads.Add(MapThread(raw));
-            }
-        }
-
-        return threads;
+        return (data.Value ?? throw new InvalidDataException("Invalid Azure DevOps thread response."))
+            .Where(t => !t.IsDeleted).Select(MapThread).Where(t => t.Comments.Count > 0).ToList();
     }
 
-    private static bool IsSystemThread(AzDoApiModels.ThreadResponse thread)
-    {
-        if (thread.Comments == null || thread.Comments.Count == 0)
-            return true;
+    [GeneratedRegex("""@<([^<>\s]+)>|\bdata-vss-mention\s*=\s*["'](?:version:[\d.]+,)?([^"']+)["']""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MentionPattern();
 
-        var firstComment = thread.Comments[0];
-        return firstComment.CommentType is "system" or "2";
+    private static string[]? MentionIds(string? text, Dictionary<string, AzDoApiModels.IdentityRef>? identities)
+    {
+        if (string.IsNullOrEmpty(text)) return null;
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match match in MentionPattern().Matches(System.Net.WebUtility.HtmlDecode(text)))
+        {
+            var id = (match.Groups[1].Success ? match.Groups[1] : match.Groups[2]).Value.Trim();
+            ids.Add(identities?.GetValueOrDefault(id)?.Id ?? id);
+        }
+        return ids.Count == 0 ? null : ids.ToArray();
     }
 
     private static CommentThread MapThread(AzDoApiModels.ThreadResponse raw)
@@ -361,23 +359,26 @@ public sealed partial class AzDoProvider : IProvider
         // Comments
         if (raw.Comments != null)
         {
-            thread.Comments = raw.Comments.Select(c => new Comment
-            {
-                Id = c.Id,
-                ThreadId = raw.Id,
-                Author = new PersonIdentity
+            // CommentType.CodeChange = 2; System = 3. A thread can also contain human replies.
+            thread.Comments = raw.Comments.Where(c => c.CommentType?.ToString()?.ToLowerInvariant() is not ("3" or "system"))
+                .Select(c => new Comment
                 {
-                    Name = c.Author?.DisplayName ?? "",
-                    Id = c.Author?.Id,
-                    UniqueName = c.Author?.UniqueName,
-                },
-                ParentCommentId = c.ParentCommentId == 0 ? null : c.ParentCommentId,
-                Body = c.Content ?? "",
-                CreatedAt = c.PublishedDate ?? "",
-                UpdatedAt = c.LastUpdatedDate ?? "",
-                Likes = (c.UsersLiked ?? []).Select(u => new PersonIdentity { Id = u.Id, Name = u.DisplayName ?? "" }).ToList(),
-                IsDeleted = c.IsDeleted,
-            }).ToList();
+                    Id = c.Id,
+                    ThreadId = raw.Id,
+                    Author = new PersonIdentity
+                    {
+                        Name = c.Author?.DisplayName ?? "",
+                        Id = c.Author?.Id,
+                        UniqueName = c.Author?.UniqueName,
+                    },
+                    ParentCommentId = c.ParentCommentId == 0 ? null : c.ParentCommentId,
+                    Body = c.Content ?? "",
+                    CreatedAt = c.PublishedDate ?? "",
+                    UpdatedAt = c.LastContentUpdatedDate ?? c.LastUpdatedDate ?? c.PublishedDate ?? "",
+                    MentionedIds = MentionIds(c.Content, raw.Identities),
+                    Likes = (c.UsersLiked ?? []).Select(u => new PersonIdentity { Id = u.Id, Name = u.DisplayName ?? "" }).ToList(),
+                    IsDeleted = c.IsDeleted,
+                }).ToList();
         }
 
         return thread;
@@ -448,7 +449,7 @@ public sealed partial class AzDoProvider : IProvider
             ParentCommentId = response.ParentCommentId == 0 ? null : response.ParentCommentId,
             Body = response.Content ?? "",
             CreatedAt = response.PublishedDate ?? "",
-            UpdatedAt = response.LastUpdatedDate ?? "",
+            UpdatedAt = response.LastContentUpdatedDate ?? response.LastUpdatedDate ?? response.PublishedDate ?? "",
             IsDeleted = response.IsDeleted,
         };
     }
@@ -475,7 +476,7 @@ public sealed partial class AzDoProvider : IProvider
             },
             Body = response.Content ?? "",
             CreatedAt = response.PublishedDate ?? "",
-            UpdatedAt = response.LastUpdatedDate ?? "",
+            UpdatedAt = response.LastContentUpdatedDate ?? response.LastUpdatedDate ?? response.PublishedDate ?? "",
             IsDeleted = response.IsDeleted,
         };
     }
@@ -541,25 +542,14 @@ public sealed partial class AzDoProvider : IProvider
     // Get Current Reviewer ID
     // =========================================================================
 
-    public async Task<string> GetCurrentReviewerIdAsync(CancellationToken ct = default)
-    {
-        // This endpoint is at the org level, not the repo level
-        var url = $"{_collection}/_apis/connectionData?api-version={_apiVersion}";
-        var response = await _http.GetAsync(url, ct);
-        response.EnsureSuccessStatusCode();
-
-        var data = await response.Content.ReadFromJsonAsync<AzDoApiModels.ConnectionDataResponse>(JsonOptions, ct);
-        return data?.AuthenticatedUser?.Id
-            ?? throw new InvalidOperationException("Could not determine current reviewer ID from connection data.");
-    }
+    public async Task<string> GetCurrentReviewerIdAsync(CancellationToken ct = default) =>
+        (await GetCurrentUserIdentityAsync(ct)).Id;
 
     public async Task<LocalIdentity> GetCurrentUserIdentityAsync(CancellationToken ct = default)
     {
-        var url = $"{_collection}/_apis/connectionData?api-version={_apiVersion}";
-        var response = await _http.GetAsync(url, ct);
-        response.EnsureSuccessStatusCode();
-
-        var data = await response.Content.ReadFromJsonAsync<AzDoApiModels.ConnectionDataResponse>(JsonOptions, ct);
+        // connectionData is a preview endpoint even when the Git APIs are stable.
+        var data = await GetOrgLevelAsync<AzDoApiModels.ConnectionDataResponse>(
+            $"/_apis/connectionData?api-version={Preview("1")}", ct);
         var user = data?.AuthenticatedUser
             ?? throw new InvalidOperationException("Could not determine current user from connection data.");
 
@@ -572,7 +562,7 @@ public sealed partial class AzDoProvider : IProvider
             DisplayName = !string.IsNullOrWhiteSpace(user.CustomDisplayName)
                 ? user.CustomDisplayName
                 : user.ProviderDisplayName,
-            UniqueName = user.UniqueName,
+            UniqueName = user.UniqueName ?? Field(Field(user.Properties, "Account"), "$value").ToString(),
             ResolvedAt = DateTime.UtcNow.ToString("o"),
         };
     }

@@ -76,6 +76,8 @@ internal static class AzDoApiModels
 
     internal sealed class ReviewerResponse
     {
+        public bool IsContainer { get; set; }
+        public bool HasDeclined { get; set; }
         [JsonPropertyName("displayName")]
         public string? DisplayName { get; set; }
 
@@ -158,6 +160,7 @@ internal static class AzDoApiModels
 
     internal sealed class ChangeItem
     {
+        public string? OriginalObjectId { get; set; }
         public string? ObjectId { get; set; }
         [JsonPropertyName("path")]
         public string? Path { get; set; }
@@ -175,6 +178,7 @@ internal static class AzDoApiModels
 
     internal sealed class ThreadResponse
     {
+        public Dictionary<string, IdentityRef>? Identities { get; set; }
         [JsonPropertyName("id")]
         public int Id { get; set; }
 
@@ -227,6 +231,7 @@ internal static class AzDoApiModels
 
     internal sealed class CommentResponse
     {
+        public string? LastContentUpdatedDate { get; set; }
         [JsonPropertyName("id")]
         public int Id { get; set; }
 
@@ -283,12 +288,11 @@ internal static class AzDoApiModels
         public string? CustomDisplayName { get; set; }
 
         /// <summary>
-        /// Unique account name (typically email/UPN). When not present at the top level,
-        /// AzDO sometimes nests it under <c>properties.Account</c>; we don't read that
-        /// nested form to keep this lightweight.
+        /// Unique account name (typically email/UPN). May be nested under properties.Account.
         /// </summary>
         [JsonPropertyName("uniqueName")]
         public string? UniqueName { get; set; }
+        public JsonElement Properties { get; set; }
     }
 
     // =========================================================================

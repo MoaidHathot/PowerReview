@@ -136,6 +136,11 @@ internal static partial class CommandBuilder
                 session = options.GetJsonSchemaAsNode(typeof(ReviewSession)),
                 brief = options.GetJsonSchemaAsNode(typeof(ReviewBrief)),
                 inbox = options.GetJsonSchemaAsNode(typeof(InboxResult)),
+                discovery_event = options.GetJsonSchemaAsNode(typeof(DiscoveryEvent)),
+                discovery_config = options.GetJsonSchemaAsNode(typeof(DiscoveryConfig)),
+                review_claim = options.GetJsonSchemaAsNode(typeof(ReviewClaim)),
+                review_evidence = options.GetJsonSchemaAsNode(typeof(ReviewReceipt)),
+                repositories = options.GetJsonSchemaAsNode(typeof(RepositoryInventory)),
                 delta = options.GetJsonSchemaAsNode(typeof(ReviewDelta)),
                 diff = options.GetJsonSchemaAsNode(typeof(DiffView)),
                 checks = options.GetJsonSchemaAsNode(typeof(CheckReport)),
@@ -146,15 +151,10 @@ internal static partial class CommandBuilder
 
     private static void AddDiscovery(RootCommand root, ServiceFactory sv)
     {
+        AddInboxCommands(root, sv);
+        AddReviewCommands(root, sv);
         var org = new Option<string?>("--org");
         var project = new Option<string?>("--project");
-        var scope = new Option<string?>("--scope") { Description = "all, assigned, team, required, mine, rereview, replies, recent" };
-        var sort = new Option<string?>("--sort") { Description = "attention, created, reviewed, repository" };
-        var search = new Option<string?>("--search");
-        var inbox = new Command("inbox", "Find active PRs across Azure DevOps projects.") { org, project, scope, sort, search };
-        inbox.SetAction(async (p, ct) => CliOutput.WriteJson(await sv.Inbox.ListAsync(p.GetValue(org), p.GetValue(project),
-            p.GetValue(scope) ?? "all", p.GetValue(search), p.GetValue(sort) ?? "attention", ct)));
-        root.Add(inbox);
 
         var pr = new Command("pr", "Manage Azure DevOps pull requests.");
         var repo = new Option<string>("--repo") { Required = true };

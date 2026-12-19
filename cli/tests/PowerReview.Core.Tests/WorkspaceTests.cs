@@ -22,6 +22,7 @@ public class WorkspaceTests : IDisposable
     public WorkspaceTests()
     {
         _store = new SessionStore(Path.Combine(_root, "sessions"));
+        _config.DataDir = _root;
         _drafts = new SessionService(_store);
         _reviews = new ReviewService(_store, _drafts, _config, new AuthResolver(_config.Auth));
     }
@@ -184,6 +185,7 @@ public class WorkspaceTests : IDisposable
             if (uri.Contains("teams?$mine=true")) return """{"value":[{"id":"team"}]}""";
             if (uri.Contains("projects?")) return """{"value":[{"name":"A b"}]}""";
             Assert.Contains("A%20b/_apis/git/pullrequests?searchCriteria.status=active", uri);
+            if (uri.Contains("$skip=3")) return """{"value":[]}""";
             return """{"value":[{"pullRequestId":1,"repository":{"name":"x"},"createdBy":{"id":"user"}},{"pullRequestId":2,"repository":{"name":"y"},"reviewers":[{"id":"team","isRequired":true},{"id":"user"}]},{"pullRequestId":3,"repository":{"name":"y"},"reviewers":[{"id":"other"}]}]}""";
         });
         var connections = new AzureConnections(_config, new AuthResolver(_config.Auth), http);

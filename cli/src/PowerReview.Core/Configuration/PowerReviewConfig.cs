@@ -9,6 +9,9 @@ namespace PowerReview.Core.Configuration;
 /// </summary>
 public sealed class PowerReviewConfig
 {
+    [JsonPropertyName("discovery")]
+    public DiscoveryConfig Discovery { get; set; } = new();
+
     [JsonPropertyName("max_diff_chars")]
     public int MaxDiffChars { get; set; } = 2_000_000;
 
@@ -33,6 +36,18 @@ public sealed class PowerReviewConfig
 
 public sealed class GitConfig
 {
+    [JsonPropertyName("search_roots")]
+    public string[] SearchRoots { get; set; } = [];
+
+    [JsonPropertyName("review_clone_root")]
+    public string? ReviewCloneRoot { get; set; }
+
+    [JsonPropertyName("prefer_dedicated_clones")]
+    public bool PreferDedicatedClones { get; set; } = true;
+
+    [JsonPropertyName("auto_prepare_review_clone")]
+    public bool AutoPrepareReviewClone { get; set; }
+
     [JsonPropertyName("repositories")]
     public Dictionary<string, string> Repositories { get; set; } = new();
 
@@ -160,6 +175,9 @@ public sealed class AzDoProviderConfig
 
 public sealed class AzureProfile
 {
+    [JsonPropertyName("expected_user")]
+    public string? ExpectedUser { get; set; }
+
     [JsonPropertyName("organization")]
     public string Organization { get; set; } = "";
 

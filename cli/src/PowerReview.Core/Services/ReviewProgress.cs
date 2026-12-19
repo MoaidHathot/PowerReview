@@ -10,8 +10,8 @@ public sealed partial class ReviewService
     private string? ResolveRepository(ParsedUrl parsed, string? repoPath)
     {
         var name = $"{parsed.Organization}/{parsed.Project}/{parsed.Repository}";
-        return _config.Git.Repositories.FirstOrDefault(p => p.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value
-            ?? repoPath ?? _config.Git.RepoBasePath;
+        return repoPath ?? _config.Git.Repositories.FirstOrDefault(p => p.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value
+            ?? _config.Git.RepoBasePath;
     }
 
     // An editor's current directory is only a hint, never an explicit repository
@@ -21,17 +21,36 @@ public sealed partial class ReviewService
         var parsed = UrlParser.Parse(url) ?? throw new ReviewServiceException("Invalid PR URL.");
         if (parsed.ProviderType == ProviderType.Local) return null;
         var configured = ResolveRepository(parsed, null);
-        if (configured != null) return configured;
-        var remote = await GitOperations.TryRunAsync(["remote", "get-url", "origin"], cwd, ct: ct);
-        if (!remote.Success) return null;
-        var address = remote.Stdout.TrimEnd('/');
-        if (address.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) address = address[..^4];
-        var origin = UrlParser.Parse(address + "/pullrequest/1");
-        var canonical = $"{parsed.Organization}/{parsed.Project}/{parsed.Repository}";
-        if (origin != null && string.Equals($"{origin.Organization}/{origin.Project}/{origin.Repository}", canonical, StringComparison.OrdinalIgnoreCase)
-            || Uri.UnescapeDataString(address).EndsWith("ssh.dev.azure.com:v3/" + canonical, StringComparison.OrdinalIgnoreCase))
+        var canonical = RepositoryInventoryService.Key(parsed);
+        if (configured != null)
+        {
+            if (Directory.Exists(configured)) await VerifyOriginAsync(parsed, configured, ct);
+            return configured;
+        }
+        if (_config.Git.SearchRoots.Length > 0 || _config.Git.ReviewCloneRoot != null)
+        {
+            var inventory = new RepositoryInventoryService(_config);
+            var match = (await inventory.ScanAsync(ct)).Items.Find(i => canonical.Equals(i.Key, StringComparison.OrdinalIgnoreCase));
+            if (match?.Path != null) return match.Path;
+            if (match?.Availability == "can_prepare" && _config.Git.AutoPrepareReviewClone) return await inventory.PrepareAsync(url, ct);
+            if (match?.Availability is "ambiguous" or "wrong_origin" or "can_prepare") return null;
+        }
+        if (canonical.Equals(await RepositoryInventoryService.OriginAsync(cwd, ct), StringComparison.OrdinalIgnoreCase))
             return await GitOperations.GetRepoRootAsync(cwd, ct);
         return null;
+    }
+
+    private static async Task VerifyOriginAsync(ParsedUrl parsed, string path, CancellationToken ct)
+    {
+        if (!RepositoryInventoryService.Key(parsed).Equals(await RepositoryInventoryService.OriginAsync(path, ct), StringComparison.OrdinalIgnoreCase))
+            throw new ReviewServiceException("Configured clone has a missing or mismatched origin. Run 'powerreview repos validate'.");
+    }
+
+    private static void VerifyExpected(IterationMeta iteration, string? source, string? target)
+    {
+        if (source != null && !source.Equals(iteration.SourceCommit, StringComparison.OrdinalIgnoreCase) ||
+            target != null && !target.Equals(iteration.TargetCommit, StringComparison.OrdinalIgnoreCase))
+            throw new ReviewServiceException("The source or target revision changed since discovery. Refresh before dispatching.");
     }
 
     private static async Task EnsureCommitsAsync(string path, string source, string target, string? fork,

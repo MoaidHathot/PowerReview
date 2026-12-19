@@ -89,10 +89,10 @@ public static class ConfigLoader
             return JsonSerializer.Deserialize<PowerReviewConfig>(json, JsonOptions)
                 ?? new PowerReviewConfig();
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            // If the config file is malformed, return defaults rather than crashing
-            return new PowerReviewConfig();
+            // Silently substituting defaults could disable an account or repository restriction.
+            throw new InvalidDataException($"Invalid PowerReview configuration at {path} ({ex.Path}, line {ex.LineNumber + 1}).", ex);
         }
     }
 

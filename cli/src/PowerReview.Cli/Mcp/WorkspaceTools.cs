@@ -2,6 +2,7 @@ using System.ComponentModel;
 using ModelContextProtocol.Server;
 using PowerReview.Core.Models;
 using PowerReview.Core.Services;
+using PowerReview.Core.Store;
 
 namespace PowerReview.Cli.Mcp;
 
@@ -83,11 +84,45 @@ public sealed class WorkspaceTools
 
     [McpServerTool, Description("List Azure DevOps PRs awaiting attention across configured projects and teams.")]
     public static Task<string> GetPullRequestInbox(InboxService inbox, CancellationToken ct, string? organization = null,
-        string? project = null, string scope = "all", string? search = null, int offset = 0, int limit = 30) => Query(async () =>
+        string? project = null, string scope = "all", string? search = null, int offset = 0, int limit = 30,
+        string? refresh = null, string? state = null, string mode = "all", string sort = "attention", int[]? hintPrs = null, bool checks = false) => Query(async () =>
     {
-        var result = await inbox.ListAsync(organization, project, scope, search, ct: ct);
-        return new { result.Warnings, items = ResultPage<InboxItem>.From(result.Items, offset, limit) };
+        var depth = refresh ?? (scope is "mentioned" or "subscribed" || hintPrs?.Length > 0 ? "deep" : "fast");
+        var result = await inbox.DiscoverAsync(new(organization, project, scope, search, sort, depth, mode, state, HintPrs: hintPrs, Checks: checks), ct);
+        return new { result.Warnings, result.Cursor, result.LastRefresh, result.Pending, items = ResultPage<InboxItem>.From(result.Items, offset, limit) };
     });
+
+    [McpServerTool, Description("Find verified Azure identity mentions, including PRs without a session or reviewer assignment.")]
+    public static Task<string> GetPullRequestMentions(InboxService inbox, CancellationToken ct, string? organization = null,
+        string? project = null, bool unreadOnly = true, bool cached = false, int offset = 0, int limit = 30) => Query(async () =>
+    {
+        var result = await inbox.DiscoverAsync(new(organization, project, "mentioned", Refresh: cached ? "cached" : "deep", UnreadOnly: unreadOnly), ct);
+        return new
+        {
+            result.Warnings,
+            result.Cursor,
+            mentions = ResultPage<object>.From(result.Items.SelectMany(i =>
+            i.Mentions.Where(m => !unreadOnly || !m.Acknowledged).Select(m => new { i.Title, prUrl = i.Url, i.Stale, mention = m })), offset, limit)
+        };
+    });
+
+    [McpServerTool, Description("Explain the saved evidence, checkout availability and health for one inbox PR.")]
+    public static Task<string> ExplainInboxItem(InboxService inbox, string prUrl, CancellationToken ct) => Query(() => inbox.ExplainAsync(prUrl, ct));
+
+    [McpServerTool, Description("Read local discovery events after an exclusive cursor. Use GetPullRequestInbox to refresh first.")]
+    public static string GetDiscoveryEvents(DiscoveryStore cache, long since = 0, bool unacknowledged = false,
+        int limit = 100, string channel = "default", string? organization = null, string? project = null) => Read(() =>
+    {
+        var result = cache.Events(since, channel, organization, project, unacknowledged, limit);
+        return new { result.Cursor, result.Events };
+    });
+
+    [McpServerTool, Description("Inspect the configured local repository inventory and origin checks without preparing clones.")]
+    public static Task<string> DiscoverRepositories(RepositoryInventoryService repos, CancellationToken ct) => Query(() => repos.ScanAsync(ct));
+
+    [McpServerTool, Description("Read a completed review receipt for an exact revision and reviewer profile.")]
+    public static string GetReviewEvidence(DiscoveryStore cache, string prUrl, string commit, string profile = "default") =>
+        Read(() => new { receipt = cache.Evidence(prUrl, commit, profile) });
 
     [McpServerTool, Description("Refresh PR statuses, policy evaluations and builds. Details includes tests, steps and coverage.")]
     public static Task<string> GetPullRequestChecks(ReviewService service, string prUrl, CancellationToken ct, bool details = false) =>

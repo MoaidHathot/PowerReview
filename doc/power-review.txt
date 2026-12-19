@@ -172,7 +172,16 @@ CLI Configuration File ~
 
 :PowerReview inbox [scope]                                 *:PowerReview-inbox*
     Discover active PRs across profiles. Scopes: assigned, required, mine,
-    team, replies, rereview, recent, all. <CR> opens; R refreshes.
+    team, personal, mentioned, subscribed, replies, rereview, recent, all.
+    <CR> opens; R refreshes; i explains; D deep scan; C cached results.
+    See doc/discovery.md for subscriptions and incremental clients.
+
+:PowerReview mentions [unread]                         *:PowerReview-mentions*
+    Verified mentions. <CR> opens a discussion; a acknowledges the event.
+:PowerReview events                                      *:PowerReview-events*
+    List unacknowledged discovery events.
+:PowerReview repos                                        *:PowerReview-repos*
+    Show repository availability and verified clone paths.
 
 :PowerReview local [mode]                                  *:PowerReview-local*
     Use staged, working-tree, commit <ref>, or <base> [head].

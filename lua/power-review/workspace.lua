@@ -247,6 +247,25 @@ local function permalink(s, path, opts, target)
 end
 
 function M.dispatch(name, args, opts)
+  if name == "mentions" then
+    return view.mentions(args[2] == "unread")
+  end
+  if name == "events" then
+    return view.events()
+  end
+  if name == "repos" then
+    return view.run({ "repos", "list" }, function(data)
+      local lines = { "# Repository inventory" }
+      for _, repo in ipairs(data.items) do
+        table.insert(
+          lines,
+          ("- **%s** %s  %s"):format(repo.availability, repo.key, repo.path or repo.working_path or "")
+        )
+      end
+      vim.list_extend(lines, data.warnings or {})
+      view.panel("Repositories", table.concat(lines, "\n"))
+    end)
+  end
   if name == "inbox" then
     return view.inbox(args)
   end

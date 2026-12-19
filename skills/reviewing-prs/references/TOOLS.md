@@ -23,7 +23,12 @@ Use `tools/list` for wire names (for example `get_review_brief`) and argument sc
 | FindRelatedComments | query?, filePath?, offset?, limit? | Matching published comments and drafts |
 | CreateDraftBatch | comments[], commit? | Atomic batch of at most 100 AI draft comments |
 | RecordFollowUp | draftId, outcome | Local finding annotation: addressed, partial, open, obsolete, needs_human |
-| GetPullRequestInbox | organization?, project?, scope?, search?, offset?, limit? (no prUrl) | Discover active PRs by identity |
+| GetPullRequestInbox | organization?, project?, scope?, search?, offset?, limit?, refresh?, state?, mode?, sort?, hintPrs?, checks? (no prUrl) | Discover active PRs by identity, subscriptions and evidence. Use `cached` when paging a previous scan. |
+| GetPullRequestMentions | organization?, project?, unreadOnly?, cached?, offset?, limit? (no prUrl) | Identity-verified mention locations and links |
+| ExplainInboxItem | — | Cached reasons, evidence, health and checkout availability |
+| GetDiscoveryEvents | since?, unacknowledged?, limit?, channel?, organization?, project? (no prUrl) | Exclusive cursor and cached events |
+| DiscoverRepositories | No inputs | Inspect configured clones without preparing any |
+| GetReviewEvidence | commit, profile? | Read the exact revision's completion receipt |
 | GetPullRequestChecks | details? | Status, policies and builds |
 | GetFailedTests | offset?, limit? | Failed tests and diagnostics |
 | GetReviewReadiness | — | Cached blockers and warnings |

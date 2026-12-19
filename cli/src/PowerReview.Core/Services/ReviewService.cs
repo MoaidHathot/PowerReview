@@ -48,7 +48,8 @@ public sealed partial class ReviewService
     /// <param name="autoClone">If true, clone the repo automatically when the repo path doesn't exist.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The opened or refreshed review session.</returns>
-    public async Task<OpenReviewResult> OpenAsync(string prUrl, string? repoPath = null, bool autoClone = false, CancellationToken ct = default)
+    public async Task<OpenReviewResult> OpenAsync(string prUrl, string? repoPath = null, bool autoClone = false, CancellationToken ct = default,
+        string? expectedSource = null, string? expectedTarget = null)
     {
         // Step 1: Parse the URL
         var parsed = UrlParser.Parse(prUrl)
@@ -70,10 +71,15 @@ public sealed partial class ReviewService
 
         // Step 4: Create provider
         var provider = _providerFactory(parsed, authHeader);
+        if (repoPath == null && _config.Git.AutoPrepareReviewClone)
+            repoPath = await DiscoverRepositoryAsync(prUrl, Environment.CurrentDirectory, ct);
+        var configured = ResolveRepository(parsed, null);
+        if (configured != null && Directory.Exists(configured) && (repoPath == null || Path.GetFullPath(repoPath) == Path.GetFullPath(configured)))
+            await VerifyOriginAsync(parsed, configured, ct);
 
         if (existing != null)
         {
-            var refreshed = await RefreshExistingSessionAsync(existing, provider, ct, repoPath, resume: true);
+            var refreshed = await RefreshExistingSessionAsync(existing, provider, ct, repoPath, resume: true, expectedSource, expectedTarget);
             return new OpenReviewResult
             {
                 Action = "refreshed",
@@ -86,6 +92,7 @@ public sealed partial class ReviewService
 
         // Step 6: Fetch changed files
         var (files, iteration) = await provider.GetChangedFilesAsync(parsed.PrId, ct);
+        VerifyExpected(iteration, expectedSource, expectedTarget);
 
         // Step 7: Fetch threads (non-critical)
         List<CommentThread>? threads;
@@ -780,7 +787,7 @@ public sealed partial class ReviewService
     }
 
     private async Task<ReviewSession> RefreshExistingSessionAsync(ReviewSession session, IProvider provider,
-        CancellationToken ct = default, string? repoPath = null, bool resume = false)
+        CancellationToken ct = default, string? repoPath = null, bool resume = false, string? expectedSource = null, string? expectedTarget = null)
     {
         // Lazy-populate the local identity for legacy sessions or when it's
         // missing for any other reason. Best-effort — failure leaves it null.
@@ -804,6 +811,7 @@ public sealed partial class ReviewService
         catch when (!ct.IsCancellationRequested) { }
 
         var (files, iteration) = await provider.GetChangedFilesAsync(session.PullRequest.Id, ct);
+        VerifyExpected(iteration, expectedSource, expectedTarget);
         List<CommentThread>? fresh = null;
         try { fresh = await provider.GetThreadsAsync(session.PullRequest.Id, ct); }
         catch when (!ct.IsCancellationRequested) { }

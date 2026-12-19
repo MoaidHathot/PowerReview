@@ -70,6 +70,8 @@ internal static partial class CommandBuilder
         var prUrl = PrUrlOption(false);
         var basis = new Option<string?>("--base");
         var discover = new Option<bool>("--discover-repo") { Description = "Use cwd only when origin matches this PR" };
+        var expectedSource = new Option<string?>("--expected-source");
+        var expectedTarget = new Option<string?>("--expected-target");
         var head = new Option<string?>("--head");
         var commit = new Option<string?>("--commit");
         var staged = new Option<bool>("--staged");
@@ -86,7 +88,7 @@ internal static partial class CommandBuilder
 
         var cmd = new Command("open", "Open a review for a pull request. Fetches PR data, sets up git, creates/resumes session.")
         {
-            prUrl, repoPath, autoClone, basis, head, commit, staged, working, untracked, discover
+            prUrl, repoPath, autoClone, basis, head, commit, staged, working, untracked, discover, expectedSource, expectedTarget
         };
 
         cmd.SetAction(async (parseResult, ct) =>
@@ -103,7 +105,7 @@ internal static partial class CommandBuilder
                     return CliOutput.WriteUsageError("Choose one of --pr-url, --base [--head], --commit, --staged, --working-tree [--include-untracked].");
                 if (url != null && repo == null && parseResult.GetValue(discover))
                     repo = await services.ReviewService.DiscoverRepositoryAsync(url, Environment.CurrentDirectory, ct);
-                var result = url != null ? await services.ReviewService.OpenAsync(url, repo, clone, ct)
+                var result = url != null ? await services.ReviewService.OpenAsync(url, repo, clone, ct, parseResult.GetValue(expectedSource), parseResult.GetValue(expectedTarget))
                     : await services.ReviewService.OpenLocalAsync(repo ?? Environment.CurrentDirectory,
                         new LocalReview(modes[1] ? "range" : modes[2] ? "commit" : modes[3] ? "staged" : "working-tree",
                             parseResult.GetValue(basis), parseResult.GetValue(head) ?? parseResult.GetValue(commit), parseResult.GetValue(untracked)), ct);

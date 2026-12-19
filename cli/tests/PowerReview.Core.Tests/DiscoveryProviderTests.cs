@@ -1,0 +1,78 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using PowerReview.Core.Providers.AzureDevOps;
+
+namespace PowerReview.Core.Tests;
+
+public class DiscoveryProviderTests
+{
+    [Fact]
+    public async Task ShortPagesAreNotTerminalAndOffsetCountsRawRows()
+    {
+        var offsets = new List<int>();
+        var client = new AzDoProvider("org", "project", "repo", "Bearer fixture", handler: new FakeHttp(request =>
+        {
+            var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query);
+            var offset = int.Parse(query["$skip"] ?? "0");
+            offsets.Add(offset);
+            return JsonSerializer.Serialize(new { value = Enumerable.Range(1, 211).Skip(offset).Take(73).Select(pullRequestId => new { pullRequestId }) });
+        }));
+        var result = await client.ActiveAsync("project", default);
+        Assert.Equal(211, result.Count);
+        Assert.Equal([0, 73, 146, 211], offsets);
+    }
+
+    [Fact]
+    public async Task RepeatedOffsetPageFailsRatherThanLooping()
+    {
+        var client = new AzDoProvider("org", "project", "repo", "Bearer fixture", handler: new FakeHttp(_ => """{"value":[{"pullRequestId":1}]}"""));
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.ActiveAsync("project", default));
+    }
+
+    [Fact]
+    public async Task ContinuationWinsOverSkipAndDuplicateIdsAreMerged()
+    {
+        var client = new AzDoProvider("org", "project", "repo", "Bearer fixture", handler: new Pages());
+        var result = await client.ActiveAsync("project", default);
+        Assert.Equal([1, 2], result.Select(p => p.PullRequestId));
+    }
+
+    private sealed class Pages : HttpMessageHandler
+    {
+        private int _calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var first = _calls++ == 0;
+            if (!first) Assert.Contains("continuationToken=a%2Bb", request.RequestUri!.Query);
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { value = Enumerable.Range(1, _calls).Select(pullRequestId => new { pullRequestId }) }),
+            };
+            if (first) response.Headers.Add("x-ms-continuationtoken", "a+b");
+            return Task.FromResult(response);
+        }
+    }
+
+    [Fact]
+    public async Task CommentTypesContentEditsAndIdentityBoundMentions()
+    {
+        var client = new AzDoProvider("org", "project", "repo", "Bearer fixture", handler: new FakeHttp(_ => """
+            {"value":[
+              {"id":2,"comments":[{"id":1,"commentType":2,"content":"code"}]},
+              {"id":3,"comments":[{"id":1,"commentType":3,"content":"system"}]},
+              {"id":4,"identities":{"4":{"id":"me"}},"comments":[
+                {"id":1,"commentType":"system"},
+                {"id":2,"commentType":"text","content":"@&lt;4&gt; and <a data-vss-mention='version:2.0,other'>name</a>",
+                 "lastContentUpdatedDate":"original","lastUpdatedDate":"like"},
+                {"id":3,"content":"@Same Name","publishedDate":"published"}]}]}
+            """));
+        var threads = await client.GetThreadsAsync(1);
+        Assert.Equal([2, 4], threads.Select(t => t.Id));
+        Assert.Equal(2, threads[1].Comments.Count);
+        Assert.Equal("original", threads[1].Comments[0].UpdatedAt);
+        Assert.Equal(["me", "other"], threads[1].Comments[0].MentionedIds!);
+        Assert.Null(threads[1].Comments[1].MentionedIds);
+        Assert.Equal("published", threads[1].Comments[1].UpdatedAt);
+    }
+}

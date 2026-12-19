@@ -117,6 +117,9 @@ public sealed class WorkItem
 /// </summary>
 public sealed class ChangedFile
 {
+    [JsonPropertyName("original_object_id")]
+    public string? OriginalObjectId { get; set; }
+
     [JsonPropertyName("change_tracking_id")]
     public int? ChangeTrackingId { get; set; }
 

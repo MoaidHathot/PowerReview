@@ -88,26 +88,152 @@ function M.panel(title, content, ft, reuse)
   return buf
 end
 
+local function inbox_args(cmd)
+  local cfg = config.get().inbox
+  if cfg.org then
+    vim.list_extend(cmd, { "--org", cfg.org })
+  end
+  if cfg.project then
+    vim.list_extend(cmd, { "--project", cfg.project })
+  end
+  return cmd
+end
+
+local function acknowledge(id, cb)
+  if not id then
+    return
+  end
+  M.run({ "events", "--ack", tostring(id) }, function()
+    cb()
+  end)
+end
+
+local function explain(item)
+  local lines = { "# " .. item.title, item.url, "", "## Why this PR?" }
+  for _, reason in ipairs(item.evidence or {}) do
+    local match = { "- " .. reason.kind }
+    if reason.topic or reason.rule then
+      table.insert(match, reason.topic or reason.rule)
+    end
+    if reason.location then
+      table.insert(match, reason.location)
+    end
+    if reason.file then
+      table.insert(match, reason.file .. (reason.line and ":" .. reason.line or ""))
+    end
+    if reason.thread_id then
+      table.insert(match, ("thread #%d comment #%d"):format(reason.thread_id, reason.comment_id))
+    end
+    table.insert(lines, table.concat(match, " · "))
+  end
+  table.insert(lines, "\n## " .. item.state .. "\n" .. item.state_reason)
+  table.insert(lines, "Checkout: " .. item.availability .. "  " .. (item.repo_path or ""))
+  table.insert(lines, "Observed: " .. item.observed_at .. (item.stale and " (stale)" or ""))
+  for _, mention in ipairs(item.mentions or {}) do
+    table.insert(lines, mention.url)
+  end
+  M.panel("Discovery evidence", table.concat(lines, "\n"))
+end
+
+function M.mentions(unread)
+  local buf
+  local function refresh(cached)
+    local cmd = inbox_args({ "mentions", "--refresh", cached and "cached" or "deep" })
+    if unread then
+      table.insert(cmd, "--unread")
+    end
+    M.run(cmd, function(data)
+      local lines, rows = { "Mentions | <CR> discussion   a acknowledge   R refresh   q close", "" }, {}
+      for _, item in ipairs(data.items) do
+        for _, mention in ipairs(item.mentions) do
+          if not unread or not mention.acknowledged then
+            table.insert(rows, mention)
+            table.insert(
+              lines,
+              ("%s %s #%d · %s · thread #%d%s"):format(
+                mention.acknowledged and " " or "*",
+                item.repository,
+                item.id,
+                mention.author,
+                mention.thread_id,
+                item.stale and " · stale" or ""
+              )
+            )
+          end
+        end
+      end
+      if #rows == 0 then
+        table.insert(lines, "No matching mentions")
+      end
+      vim.list_extend(lines, data.warnings or {})
+      buf = M.panel("Mentions", table.concat(lines, "\n"), "power-review-mentions", buf)
+      vim.keymap.set("n", "<CR>", function()
+        local row = rows[vim.fn.line(".") - 2]
+        if row then
+          vim.ui.open(row.url)
+        end
+      end, { buffer = buf })
+      vim.keymap.set("n", "a", function()
+        local row = rows[vim.fn.line(".") - 2]
+        if row then
+          acknowledge(row.event_id, function()
+            refresh(true)
+          end)
+        end
+      end, { buffer = buf })
+      vim.keymap.set("n", "R", function()
+        refresh(false)
+      end, { buffer = buf })
+    end, { timeout = 120000 })
+  end
+  refresh(false)
+end
+
+function M.events()
+  M.run({ "events", "--unacknowledged" }, function(result)
+    M.select("Unread discovery events", result.events, function(evt)
+      return ("#%d %s  %s"):format(evt.id, evt.type, evt.url)
+    end, function(evt)
+      M.select("Event #" .. evt.id, { "Open", "Acknowledge" }, tostring, function(action)
+        if action == "Open" then
+          vim.ui.open(evt.url .. (evt.thread_id and "?discussionId=" .. evt.thread_id or ""))
+        else
+          acknowledge(evt.id, M.events)
+        end
+      end)
+    end)
+  end)
+end
+
 function M.inbox(args)
   local cfg = config.get().inbox
-  local command = { "inbox" }
+  local command = inbox_args({ "inbox" })
+  local requested = args[2]
+  local depth = vim.tbl_contains({ "cached", "fast", "deep" }, requested) and requested or nil
+  if cfg.checks then
+    table.insert(command, "--checks")
+  end
   for name, value in pairs({
-    scope = args[2] or cfg.scope,
+    scope = (not depth and requested) or cfg.scope,
     search = args[3],
-    org = cfg.org,
-    project = cfg.project,
+    state = cfg.state,
     sort = cfg.sort,
   }) do
     vim.list_extend(command, { "--" .. name, value })
   end
   local buf = M.panel("Inbox", "Loading pull requests…", "power-review-inbox")
   local loading = false
-  local function load()
+  local function load(refresh)
     if loading or not vim.api.nvim_buf_is_valid(buf) then
       return
     end
     loading = true
-    cli.run_async(command, function(err, data)
+    local cmd = vim.deepcopy(command)
+    local mode = refresh or depth or cfg.refresh
+    if mode then
+      vim.list_extend(cmd, { "--refresh", mode })
+    end
+    cli.run_async(cmd, function(err, data)
       loading = false
       if not vim.api.nvim_buf_is_valid(buf) then
         return
@@ -116,7 +242,10 @@ function M.inbox(args)
         M.panel("Inbox", err, nil, buf)
         return
       end
-      local lines = { "PowerReview | <CR> open   R refresh   / search   q close", "" }
+      local lines = {
+        "PowerReview | <CR> open   i why   R refresh   D deep   C cache   / search   q close",
+        data.last_refresh or "",
+      }
       for _, item in ipairs(data.items) do
         table.insert(
           lines,
@@ -128,7 +257,7 @@ function M.inbox(args)
             item.title:gsub("[\r\n]", " "),
             item.author,
             item.draft and " [draft]" or "",
-            item.build and " · " .. item.build or ""
+            " · " .. item.state .. (item.stale and " · stale" or "") .. (item.build and " · " .. item.build or "")
           )
         )
       end
@@ -139,6 +268,12 @@ function M.inbox(args)
         table.insert(lines, "Warning: " .. message)
       end
       M.panel("Inbox", table.concat(lines, "\n"), nil, buf)
+      vim.keymap.set("n", "i", function()
+        local item = data.items[vim.fn.line(".") - 2]
+        if item then
+          explain(item)
+        end
+      end, { buffer = buf })
       vim.keymap.set("n", "<CR>", function()
         local pr = data.items[vim.fn.line(".") - 2]
         if not pr then
@@ -155,6 +290,12 @@ function M.inbox(args)
     end, { timeout = 120000, background = true })
   end
   vim.keymap.set("n", "R", load, { buffer = buf })
+  vim.keymap.set("n", "D", function()
+    load("deep")
+  end, { buffer = buf })
+  vim.keymap.set("n", "C", function()
+    load("cached")
+  end, { buffer = buf })
   load()
   if (cfg.refresh_seconds or 0) > 0 then
     local timer = vim.uv.new_timer()

@@ -559,6 +559,9 @@ local commands = {
 
 for _, name in ipairs({
   "inbox",
+  "mentions",
+  "events",
+  "repos",
   "local",
   "dashboard",
   "pr",
@@ -590,7 +593,7 @@ for _, name in ipairs({
   "hunks",
 }) do
   commands[name] = {
-    requires_session = name ~= "inbox" and name ~= "local" and name ~= "doctor" and name ~= "pr",
+    requires_session = not vim.tbl_contains({ "inbox", "mentions", "events", "repos", "local", "doctor", "pr" }, name),
     handler = function(args, opts)
       require("power-review.workspace").dispatch(name, args, opts)
     end,

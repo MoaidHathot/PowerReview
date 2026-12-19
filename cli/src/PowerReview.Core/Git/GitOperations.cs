@@ -24,7 +24,9 @@ public static class GitOperations
         bool raw = false,
         string? indexFile = null,
         string? input = null,
-        int? maxChars = null)
+        int? maxChars = null,
+        bool diffExitCode = false,
+        bool nonInteractive = false)
     {
         var argsList = args.ToList();
         var psi = new ProcessStartInfo
@@ -41,6 +43,11 @@ public static class GitOperations
         };
         if (indexFile != null) psi.Environment["GIT_INDEX_FILE"] = indexFile;
         if (input != null) psi.StandardInputEncoding = new UTF8Encoding(false);
+        if (nonInteractive)
+        {
+            psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
+            psi.Environment["GCM_INTERACTIVE"] = "never";
+        }
 
         foreach (var arg in argsList)
             psi.ArgumentList.Add(arg);
@@ -79,7 +86,7 @@ public static class GitOperations
             throw new GitException($"Git command timed out after {timeoutMs}ms: git {string.Join(' ', argsList)}");
         }
 
-        if (process.ExitCode != 0)
+        if (process.ExitCode != 0 && !(diffExitCode && process.ExitCode == 1))
         {
             throw new GitException(
                 $"Git command failed (exit {process.ExitCode}): git {string.Join(' ', argsList)}\n{await stderrTask}");

@@ -34,6 +34,8 @@ internal static class McpServer
         builder.Services.AddSingleton(new AuthResolver(config.Auth));
         builder.Services.AddSingleton<AzureConnections>();
         builder.Services.AddSingleton<InboxService>();
+        builder.Services.AddSingleton<DiscoveryStore>();
+        builder.Services.AddSingleton<RepositoryInventoryService>();
         builder.Services.AddSingleton<ReviewService>();
         builder.Services.AddSingleton<FixWorktreeService>();
         builder.Services.AddSingleton<ProposalService>();
