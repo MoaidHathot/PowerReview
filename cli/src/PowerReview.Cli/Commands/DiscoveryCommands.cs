@@ -9,7 +9,7 @@ namespace PowerReview.Cli.Commands;
 
 internal static partial class CommandBuilder
 {
-    private sealed record WatchInput(long? Cursor, int[]? Hints, DiscoveryConfig? Discovery);
+    private sealed record WatchInput(long? Cursor, int[]? Hints, DiscoveryConfig? Discovery, DiscoverySweep? Sweep);
     private static readonly JsonSerializerOptions LineOptions = new(CliOutput.JsonOptions) { WriteIndented = false };
 
     private static void AddInboxCommands(RootCommand root, ServiceFactory sv)
@@ -33,7 +33,7 @@ internal static partial class CommandBuilder
             var direct = new Option<bool>("--no-teams");
             var preview = new Option<bool>("--preview") { Description = "Evaluate discovery without committing a snapshot or new events" };
             var expected = new Option<string?>("--expected-user");
-            var cursorInput = new Option<bool>("--cursor-stdin") { Description = "Read {cursor,hints,discovery} JSON on stdin" };
+            var cursorInput = new Option<bool>("--cursor-stdin") { Description = "Read {cursor,hints,discovery,sweep} JSON on stdin" };
             var interval = new Option<int?>("--interval") { Description = "Seconds between scans (default 900, minimum 15)" };
             var once = new Option<bool>("--once");
             var cmd = new Command(name, name == "watch" ? "Emit newline-delimited discovery updates until cancelled." : "Find relevant Azure DevOps PRs and discovery events.")
@@ -55,7 +55,7 @@ internal static partial class CommandBuilder
                     (name is "discover" or "watch" || selected is "mentioned" or "subscribed" || hintIds.Length > 0 ? "deep" : "fast");
                 var query = new DiscoveryQuery(p.GetValue(org), p.GetValue(project), selected, p.GetValue(search), p.GetValue(sort) ?? "attention",
                     depth, p.GetValue(mode) ?? "all", p.GetValue(state), p.GetValue(since) ?? input?.Cursor, hintIds,
-                    p.GetValue(checks), p.GetValue(unread), p.GetValue(expected), p.GetValue(channel) ?? "default", p.GetValue(direct), p.GetValue(preview));
+                    p.GetValue(checks), p.GetValue(unread), p.GetValue(expected), p.GetValue(channel) ?? "default", p.GetValue(direct), p.GetValue(preview), input?.Sweep);
                 var service = sv.Inbox;
                 if (input?.Discovery is { } custom)
                 {

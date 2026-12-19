@@ -74,6 +74,8 @@ powerreview events --ack 124
 
 Tokens separate code revisions, conversations, assignments, health and local availability. `event_token` stays stable across vote-only and checkout-only changes. `change_token` also responds to checkout availability. The same mention will not be reannounced on unchanged polls. Acknowledge a mention's `event_id` via `events --ack`; session `ack` continues to operate independently on discussion replies. No mailbox content is stored.
 
+An existing single-project reviewer watcher can include `"sweep":{"before":"2026-06-01T01:00:00Z","skip":40}` in its stdin request to seed a fresh cache. After the first saved snapshot the engine uses its own position. The response includes the current `sweep` when active, and `pending_ids` for retries. A preview never advances the stored position.
+
 ## Checkouts
 
 ```sh

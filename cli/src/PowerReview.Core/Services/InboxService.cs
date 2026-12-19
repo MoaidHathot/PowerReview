@@ -39,6 +39,9 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
         if (query.HintPrs is { Length: > 0 } && (query.Organization == null || query.Project == null || query.HintPrs.Any(id => id <= 0)))
             throw new ArgumentException("Hints require --org, --project and positive PR numbers.");
         if (query.Since < 0) throw new ArgumentException("Invalid discovery cursor.");
+        if (query.InitialSweep is { } seed && (seed.Skip < 0 || !DateTimeOffset.TryParse(seed.Before, out _) ||
+            query.Organization == null || query.Project == null || query.Mode is "authored" or "health"))
+            throw new ArgumentException("An initial sweep requires an organization, project, timestamp and nonnegative offset for reviewer discovery.");
         if (query.Sort is not ("attention" or "created" or "activity" or "reviewed" or "repository"))
             throw new ArgumentException("Use attention, created, activity, reviewed or repository.");
         if (query.HintPrs is { Length: > 0 } && query.Refresh != "deep") throw new ArgumentException("PR hints require a deep refresh.");
@@ -150,12 +153,15 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
             _ => throw new InvalidOperationException("Unknown sort order."),
         };
         var (cursor, events) = _cache.Events(start, channel, query.Organization, query.Project);
+        var single = query.Organization != null && query.Project != null ? snapshots.SingleOrDefault() : null;
         return new(ordered.ToList(), warnings)
         {
             Cursor = cursor,
             Events = events,
             Refresh = query.Refresh,
             Pending = snapshots.Sum(s => s.Pending.Length),
+            PendingIds = single?.Pending,
+            Sweep = single?.SweepBefore is string before ? new DiscoverySweep(before, single.SweepOffset) : null,
             LastRefresh = snapshots.MaxBy(p => p.ObservedAt)?.ObservedAt
         };
     }
@@ -204,6 +210,9 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
         var project = old.Project;
         var org = old.Organization;
         var options = config.Discovery;
+        // Import an external watcher's position only when this channel has no
+        // saved snapshot. A replayed watcher request must never rewind the scan.
+        var seed = old.Version == 0 ? query.InitialSweep : null;
         var now = DateTimeOffset.UtcNow;
         var next = new ProjectSnapshot
         {
@@ -212,8 +221,8 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
             Owner = old.Owner,
             Account = old.Account,
             ObservedAt = now.ToString("O"),
-            SweepBefore = old.SweepBefore,
-            SweepOffset = old.SweepOffset
+            SweepBefore = seed?.Before ?? old.SweepBefore,
+            SweepOffset = seed?.Skip ?? old.SweepOffset
         };
         var warnings = new ConcurrentBag<string>();
         var rules = options.Repositories.Where(r => Names.Equals(r.Organization, org) && Names.Equals(r.Project, project)).ToDictionary(r => r.Repository, Names);
@@ -275,7 +284,7 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
                 if (page.Count == 0) { next.SweepBefore = null; next.SweepOffset = 0; }
                 else next.SweepOffset += page.Count;
             }
-            catch (Exception ex) when (Unavailable(ex, ct)) { warnings.Add($"{org}/{project}: mention sweep deferred at offset {old.SweepOffset}."); }
+            catch (Exception ex) when (Unavailable(ex, ct)) { warnings.Add($"{org}/{project}: mention sweep deferred at offset {next.SweepOffset}."); }
         }
         if (!authorOnly)
         {

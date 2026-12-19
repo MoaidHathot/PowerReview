@@ -44,6 +44,8 @@ public record InboxResult(List<InboxItem> Items, List<string> Warnings)
     public List<DiscoveryEvent> Events { get; init; } = [];
     public string Refresh { get; init; } = "fast";
     public int Pending { get; init; }
+    public int[]? PendingIds { get; init; }
+    public DiscoverySweep? Sweep { get; init; }
     public string? LastRefresh { get; init; }
 }
 

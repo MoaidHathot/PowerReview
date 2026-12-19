@@ -10,10 +10,12 @@ public record DiscoveryTokens(string RevisionToken, string ConversationToken, st
 public record DiscoveryEvent(long Id, string Url, string Type, string ObservedAt, string? Commit, string? Previous,
     string? Current, int? ThreadId = null, int? CommentId = null, bool Acknowledged = false);
 
+public record DiscoverySweep(string Before, int Skip);
+
 public record DiscoveryQuery(string? Organization = null, string? Project = null, string Scope = "all", string? Search = null,
     string Sort = "attention", string Refresh = "fast", string Mode = "all", string? State = null, long? Since = null,
     int[]? HintPrs = null, bool Checks = false, bool UnreadOnly = false, string? ExpectedUser = null,
-    string Channel = "default", bool DirectOnly = false, bool Preview = false);
+    string Channel = "default", bool DirectOnly = false, bool Preview = false, DiscoverySweep? InitialSweep = null);
 
 public record RepositoryMatch(string Key, string Availability, string? Path, string? WorkingPath, string? Destination, string[] Candidates);
 public record RepositoryInventory(List<RepositoryMatch> Items, List<string> Warnings);

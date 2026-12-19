@@ -152,6 +152,26 @@ public sealed class DiscoveryEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task WatcherSweepResumesOnCutoverAndReplayCannotRewindIt()
+    {
+        _config.Discovery.MentionSweepPageSize = 1;
+        var seed = new DiscoverySweep("2026-06-01T01:00:00Z", 1);
+        var request = new DiscoveryQuery("org", "proj", Mode: "reviewer", Refresh: "deep", Channel: "orchestra", InitialSweep: seed);
+        var preview = await _inbox.DiscoverAsync(request with { Preview = true });
+        Assert.Contains(preview.Items, i => i.Id == 5);
+        Assert.Equal(0, preview.Cursor);
+        var first = await _inbox.DiscoverAsync(request);
+        Assert.Equal(seed with { Skip = 2 }, first.Sweep);
+        var second = await _inbox.DiscoverAsync(request);
+        Assert.Null(second.Sweep);
+        Assert.Empty(second.Events);
+        Assert.Equal(first.Cursor, second.Cursor);
+        var third = await _inbox.DiscoverAsync(request);
+        Assert.Equal(1, third.Sweep!.Skip);
+        Assert.NotEqual(seed.Before, third.Sweep.Before);
+    }
+
+    [Fact]
     public async Task RotatingSweepAcknowledgementFailuresAndContentChanges()
     {
         _config.Discovery.MentionSweepPageSize = 1;
