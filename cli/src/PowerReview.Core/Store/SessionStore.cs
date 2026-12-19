@@ -79,7 +79,7 @@ public sealed class SessionStore
         try
         {
             // Serialize the replace against other writers of the same session.
-            using var writeLock = SessionFileLock.Acquire(GetWriteLockPath(session.Id), TimeSpan.FromSeconds(10));
+            using var writeLock = AcquireWriteLock(path);
             MoveWithRetry(tmpPath, path);
         }
         catch
@@ -90,14 +90,14 @@ public sealed class SessionStore
         }
     }
 
-    private string GetWriteLockPath(string sessionId)
-        => Path.Combine(_sessionsDir, $"{sessionId}.wlock");
+    private static SessionFileLock AcquireWriteLock(string sessionPath)
+        => SessionFileLock.Acquire(Path.ChangeExtension(sessionPath, ".wlock"), TimeSpan.FromSeconds(10));
 
     /// <summary>
     /// Load a session from disk by ID.
     ///
     /// Reads are resilient to a concurrent <see cref="Save"/> replacing the file:
-    /// a transient sharing error or a partial/!valid JSON read (possible only in
+    /// a transient sharing error or a partial/invalid JSON read (possible only in
     /// a narrow window on some platforms) is retried briefly before failing. A
     /// file that disappears between existence check and read is treated as
     /// "not found".
@@ -139,6 +139,11 @@ public sealed class SessionStore
 
         for (var attempt = 0; attempt <= TransientIoRetries; attempt++)
         {
+            // A burst of Windows ReplaceFile calls can collide with every timed
+            // retry. After a sharing/lock violation, take the writer's short-lived
+            // replace lock for the snapshot. Uncontended reads stay lock-free.
+            using var readLock = OperatingSystem.IsWindows() && lastTransient is IOException io && (io.HResult & 0xffff) is 32 or 33
+                ? AcquireWriteLock(path) : null;
             try
             {
                 var json = ReadAllTextShared(path);
@@ -286,9 +291,7 @@ public sealed class SessionStore
         {
             try
             {
-                var json = ReadAllTextShared(file);
-                if (json == null) continue;
-                var session = JsonSerializer.Deserialize<ReviewSession>(json, JsonOptions);
+                var (_, session) = ReadWithRetry(file);
                 if (session == null) continue;
 
                 summaries.Add(new SessionSummary
