@@ -95,7 +95,7 @@ function M.build(item, session)
           local role = ci == 1 and "Author" or "Reply"
           local time_str = M.format_time(comment.created_at)
           local time_label = time_str ~= "" and ("  " .. time_str) or ""
-          local new_marker = helpers.is_new_reply(new_lookup, comment.id) and " [NEW]" or ""
+          local new_marker = helpers.is_new_reply(new_lookup, comment.id, full_thread.id) and " [NEW]" or ""
 
           if ci > 1 then
             add("  " .. string.rep("╌", 56), "Comment")

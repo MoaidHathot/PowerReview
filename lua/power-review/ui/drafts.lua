@@ -1,6 +1,6 @@
 --- PowerReview.nvim draft management UI
 --- A dedicated panel/picker for browsing, approving, editing, and deleting all drafts.
-local M = {}
+local M = require("power-review.tabs").panel("drafts", { _filter = "all" })
 
 local log = require("power-review.utils.log")
 local config = require("power-review.config")
@@ -92,7 +92,7 @@ local function build_nodes(session)
   -- Counts for summary
   local all_counts = helpers.get_draft_counts(session)
   local ai_count = 0
-  for _, d in ipairs(session.drafts) do
+  for _, d in ipairs(session.draft_operations or session.drafts) do
     if (d.author or ""):lower() == "ai" then
       ai_count = ai_count + 1
     end
@@ -101,13 +101,13 @@ local function build_nodes(session)
   local filter_label = M._filter == "ai" and " [AI only]" or ""
   local summary_text = string.format(
     "Draft operations: %d total (%d comments, %d replies, %d actions; %d draft, %d pending, %d submitted) | AI: %d%s",
-    all_counts.total,
+    all_counts.total + all_counts.actions_total,
     all_counts.comments_total,
     all_counts.replies_total,
     all_counts.actions_total,
-    all_counts.draft,
-    all_counts.pending,
-    all_counts.submitted,
+    all_counts.draft + all_counts.actions_draft,
+    all_counts.pending + all_counts.actions_pending,
+    all_counts.submitted + all_counts.actions_submitted,
     ai_count,
     filter_label
   )
@@ -146,7 +146,7 @@ local function build_nodes(session)
       table.insert(
         draft_children,
         NuiTree.Node({
-          text = string.format("[DRAFT]%s %s %s", author_label, loc_label, preview),
+          text = string.format(d.outdated and "[STALE]%s %s %s" or "[DRAFT]%s %s %s", author_label, loc_label, preview),
           node_type = "draft_item",
           draft_id = d.id,
           draft_status = d.status,
@@ -211,7 +211,12 @@ local function build_nodes(session)
       table.insert(
         pending_children,
         NuiTree.Node({
-          text = string.format("[PENDING]%s %s %s", author_label, loc_label, preview),
+          text = string.format(
+            d.outdated and "[STALE]%s %s %s" or "[PENDING]%s %s %s",
+            author_label,
+            loc_label,
+            preview
+          ),
           node_type = "draft_item",
           draft_id = d.id,
           draft_status = d.status,
@@ -513,13 +518,10 @@ function M.refresh(session)
     return
   end
 
-  local NuiTree = require("nui.tree")
-  local nodes = build_nodes(session)
-  M._tree = NuiTree({
-    bufnr = M._split.bufnr,
-    nodes = nodes,
-    prepare_node = prepare_node,
-  })
+  if not M._tree then
+    return
+  end
+  M._tree:set_nodes(build_nodes(session))
   M._expand_all(M._tree)
   M._tree:render()
 end
@@ -623,28 +625,15 @@ function M._setup_keymaps(split, tree, session)
       return
     end
 
-    local ok_appr, err
-    if node.node_type == "draft_action_item" then
-      ok_appr, err = pr.api.approve_draft_action(node.action_id)
-    else
-      ok_appr, err = pr.api.approve_draft(node.draft_id)
-    end
-    if ok_appr then
-      log.info("Draft approved (now pending)")
-      local current = pr.get_current_session() or session
-      session = current
-      M.refresh(current)
-      require("power-review.ui").refresh_neotree()
-    else
-      log.error("Failed to approve: %s", err or "unknown")
-    end
+    require("power-review.cli").draft_action("approve", node.action_id or node.draft_id)
   end, { noremap = true })
 
   -- Approve ALL drafts (A)
   split:map("n", "A", function()
     local helpers = require("power-review.session_helpers")
-    local counts = helpers.get_draft_counts(session)
-    local total_draft = counts.draft
+    local current = pr.get_current_session() or session
+    local counts = helpers.get_draft_counts(current)
+    local total_draft = counts.draft + counts.actions_draft
     if total_draft == 0 then
       log.info("No drafts to approve")
       return
@@ -654,12 +643,7 @@ function M._setup_keymaps(split, tree, session)
       prompt = string.format("Approve all %d draft(s/actions)? (y/n): ", total_draft),
     }, function(input)
       if input == "y" or input == "Y" then
-        local count = pr.api.approve_all_drafts()
-        log.info("Approved %d draft operation(s)", count)
-        local current = pr.get_current_session() or session
-        session = current
-        M.refresh(current)
-        require("power-review.ui").refresh_neotree()
+        require("power-review.cli").draft_action("approve-all", nil, nil, current.revision)
       end
     end)
   end, { noremap = true })
@@ -677,21 +661,7 @@ function M._setup_keymaps(split, tree, session)
       return
     end
 
-    local ok_u, err
-    if node.node_type == "draft_action_item" then
-      ok_u, err = pr.api.unapprove_draft_action(node.action_id)
-    else
-      ok_u, err = pr.api.unapprove_draft(node.draft_id)
-    end
-    if ok_u then
-      log.info("Draft unapproved (reverted to draft)")
-      local current = pr.get_current_session() or session
-      session = current
-      M.refresh(current)
-      require("power-review.ui").refresh_neotree()
-    else
-      log.error("Failed to unapprove: %s", err or "unknown")
-    end
+    require("power-review.cli").draft_action("unapprove", node.action_id or node.draft_id)
   end, { noremap = true })
 
   -- Edit draft (e)
@@ -732,20 +702,7 @@ function M._setup_keymaps(split, tree, session)
 
     vim.ui.input({ prompt = "Delete draft? (y/n): " }, function(input)
       if input == "y" or input == "Y" then
-        local ok_del, err
-        if node.node_type == "draft_action_item" then
-          ok_del, err = pr.api.delete_draft_action(node.action_id)
-        else
-          ok_del, err = pr.api.delete_draft_comment(node.draft_id)
-        end
-        if ok_del then
-          log.info("Draft deleted")
-          local current = pr.get_current_session() or session
-          session = current
-          M.refresh(current)
-        else
-          log.error("Failed to delete: %s", err or "unknown")
-        end
+        require("power-review.cli").draft_action("delete", node.action_id or node.draft_id)
       end
     end)
   end, { noremap = true })
@@ -758,12 +715,13 @@ function M._setup_keymaps(split, tree, session)
     end
 
     local helpers = require("power-review.session_helpers")
+    session = pr.get_current_session() or session
     local draft = node.node_type == "draft_item" and helpers.get_draft(session, node.draft_id) or nil
     local action = node.node_type == "draft_action_item" and helpers.get_draft_action(session, node.action_id) or nil
     if draft then
       local lines = {
         string.format("Draft: %s", draft.id),
-        string.format("File: %s:%d", draft.file_path, draft.line_start),
+        string.format("File: %s:%s", draft.file_path, draft.line_start or "file"),
         draft.line_end and string.format("Range: %d-%d", draft.line_start, draft.line_end) or "",
         string.format("Status: %s", draft.status),
         string.format(
@@ -864,7 +822,12 @@ function M._setup_keymaps(split, tree, session)
     -- Find all drafts with status "draft" for this file
     local file_drafts = {}
     for _, d in ipairs(current.drafts) do
-      if d.status == "draft" and d.file_path and d.file_path:gsub("\\", "/") == target_file:gsub("\\", "/") then
+      if
+        not d.outdated
+        and d.status == "draft"
+        and d.file_path
+        and d.file_path:gsub("\\", "/") == target_file:gsub("\\", "/")
+      then
         table.insert(file_drafts, d)
       end
     end
@@ -878,29 +841,22 @@ function M._setup_keymaps(split, tree, session)
       prompt = string.format("Approve all %d draft(s) in %s? (y/n): ", #file_drafts, target_file),
     }, function(input)
       if input == "y" or input == "Y" then
-        local approved = 0
-        local errors = 0
-        for _, d in ipairs(file_drafts) do
-          local ok_a, err_a = pr.api.approve_draft(d.id)
-          if ok_a then
-            approved = approved + 1
-          else
-            errors = errors + 1
-            log.warn("Failed to approve %s: %s", d.id, err_a or "unknown")
-          end
-        end
-        log.info(
-          "Approved %d draft(s) in %s%s",
-          approved,
+        require("power-review.cli").mutate({
+          "comment",
+          "approve-all",
+          "--pr-url",
+          current.pr_url,
+          "--file",
           target_file,
-          errors > 0 and string.format(" (%d failed)", errors) or ""
-        )
-        local updated = pr.get_current_session()
-        if updated then
-          session = updated
-          M.refresh(updated)
-        end
-        require("power-review.ui").refresh_neotree()
+          "--revision",
+          tostring(current.revision),
+        }, function(err, res)
+          if err then
+            log.error("%s", err)
+          else
+            log.info("Approved %d draft(s)", res.approved)
+          end
+        end)
       end
     end)
   end, { noremap = true })
@@ -932,38 +888,29 @@ function M._setup_keymaps(split, tree, session)
     end
 
     vim.ui.input({
-      prompt = string.format("Delete ALL %d AI draft(s)? This cannot be undone. (yes/no): ", #ai_drafts),
+      prompt = string.format("Delete ALL %d AI draft(s)? (yes/no): ", #ai_drafts),
     }, function(input)
       if input ~= "yes" then
         log.info("Batch delete cancelled")
         return
       end
 
-      local deleted = 0
-      local errors = 0
-      for _, d in ipairs(ai_drafts) do
-        local ok_del, err
-        if d.kind == "action" then
-          ok_del, err = pr.api.delete_draft_action(d.id)
+      require("power-review.cli").mutate({
+        "comment",
+        "delete-all",
+        "--pr-url",
+        current.pr_url,
+        "--author",
+        "ai",
+        "--revision",
+        tostring(current.revision),
+      }, function(err, res)
+        if err then
+          log.error("%s", err)
         else
-          ok_del, err = pr.api.delete_draft_comment(d.id)
+          log.info("Deleted %d draft(s)", res.deleted)
         end
-        if ok_del then
-          deleted = deleted + 1
-        else
-          errors = errors + 1
-          log.warn("Failed to delete %s: %s", d.id, err or "unknown")
-        end
-      end
-
-      log.info("Batch delete: %d deleted, %d failed", deleted, errors)
-      -- Reload session and refresh
-      local updated = pr.get_current_session()
-      if updated then
-        session = updated
-        M.refresh(updated)
-      end
-      require("power-review.ui").refresh_neotree()
+      end)
     end)
   end, { noremap = true })
 
@@ -1070,20 +1017,8 @@ function M._select_fallback(session)
       if not act then
         return
       end
-      local pr = require("power-review")
-
       if act.action == "approve" then
-        local ok_a, err
-        if selected._kind == "action" then
-          ok_a, err = pr.api.approve_draft_action(selected.id)
-        else
-          ok_a, err = pr.api.approve_draft(selected.id)
-        end
-        if ok_a then
-          log.info("Draft approved")
-        else
-          log.error("Failed: %s", err or "unknown")
-        end
+        require("power-review.cli").draft_action("approve", selected.id)
       elseif act.action == "edit" then
         local comment_float = require("power-review.ui.comment_float")
         comment_float.open_comment_editor({
@@ -1095,17 +1030,7 @@ function M._select_fallback(session)
           initial_body = selected.body,
         })
       elseif act.action == "delete" then
-        local ok_d, err
-        if selected._kind == "action" then
-          ok_d, err = pr.api.delete_draft_action(selected.id)
-        else
-          ok_d, err = pr.api.delete_draft_comment(selected.id)
-        end
-        if ok_d then
-          log.info("Draft deleted")
-        else
-          log.error("Failed: %s", err or "unknown")
-        end
+        require("power-review.cli").draft_action("delete", selected.id)
       elseif act.action == "navigate" then
         local ui = require("power-review.ui")
         ui.open_file_diff(session, selected.file_path, function()
@@ -1117,7 +1042,13 @@ function M._select_fallback(session)
         if selected._kind == "action" then
           log.info("[%s ACTION] %s", selected_status:upper(), helpers.draft_action_label(selected))
         else
-          log.info("[%s] %s:%d\n%s", selected.status:upper(), selected.file_path, selected.line_start, selected.body)
+          log.info(
+            "[%s] %s:%s\n%s",
+            selected.status:upper(),
+            selected.file_path,
+            selected.line_start or "file",
+            selected.body
+          )
         end
       end
     end)

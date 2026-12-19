@@ -6,7 +6,7 @@
 ---   editor        — comment editor popup with save, preview, and split support
 ---   preview       — live markdown preview and thread context popups
 ---   layout        — editor visibility toggle and float/split mode switching
-local M = {}
+local M = require("power-review.tabs").panel("comment_float")
 
 local preview_mod = require("power-review.ui.comment_float.preview")
 

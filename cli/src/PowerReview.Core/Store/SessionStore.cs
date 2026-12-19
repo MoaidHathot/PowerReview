@@ -13,6 +13,7 @@ public sealed class SessionStore
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
         PropertyNameCaseInsensitive = true,
     };
@@ -60,6 +61,7 @@ public sealed class SessionStore
     public void Save(ReviewSession session)
     {
         session.NormalizeDraftOperations();
+        session.Revision++;
         session.UpdatedAt = DateTime.UtcNow.ToString("o");
         session.Metadata = ReviewMetadata.FromSession(session);
 
@@ -113,7 +115,7 @@ public sealed class SessionStore
         if (session.Version < ReviewSession.CurrentVersion)
         {
             session = SessionMigration.Migrate(session);
-            Save(session); // Persist migrated version
+            // Persist on the next mutation. A read must not overwrite a concurrent edit.
         }
         else
         {
@@ -284,7 +286,8 @@ public sealed class SessionStore
         {
             try
             {
-                var json = File.ReadAllText(file);
+                var json = ReadAllTextShared(file);
+                if (json == null) continue;
                 var session = JsonSerializer.Deserialize<ReviewSession>(json, JsonOptions);
                 if (session == null) continue;
 
@@ -299,7 +302,7 @@ public sealed class SessionStore
                     Organization = session.Provider.Organization,
                     Project = session.Provider.Project,
                     Repository = session.Provider.Repository,
-                    DraftCount = session.DraftOperations.Count,
+                    DraftCount = session.DraftOperations.Values.Count(o => o.Status != DraftStatus.Submitted),
                     CreatedAt = session.CreatedAt,
                     UpdatedAt = session.UpdatedAt,
                 });

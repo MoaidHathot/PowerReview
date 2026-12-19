@@ -1,7 +1,14 @@
 --- PowerReview.nvim - PR Review plugin for Neovim
 --- Main entry point and public API
 --- All business logic delegates to the `powerreview` CLI tool.
-local M = {}
+local tabs = require("power-review.tabs")
+local M = setmetatable({}, {
+  __index = function(_, key)
+    if key == "_current_session" then
+      return tabs.current().session
+    end
+  end,
+})
 
 local config = require("power-review.config")
 
@@ -12,6 +19,7 @@ M._current_session = nil
 ---@param opts? table User configuration (see config.lua for schema)
 function M.setup(opts)
   config.setup(opts)
+  tabs.setup()
 
   -- Configure CLI bridge
   local cli = require("power-review.cli")
@@ -213,7 +221,16 @@ end
 --- Set the current active review session (used internally)
 ---@param session PowerReview.ReviewSession|nil
 function M._set_current_session(session)
-  M._current_session = session
+  local state = tabs.current()
+  if
+    state.session
+    and session
+    and session.id == state.session.id
+    and (state.session.revision or 0) > (session.revision or 0)
+  then
+    return
+  end
+  state.session = session
 end
 
 --- Public API for external consumers (LLM plugins, MCP server, etc.)
@@ -277,6 +294,9 @@ function M.api.create_draft_comment(opts)
   local cli = require("power-review.cli")
   local result, err = cli.create_draft(session.pr_url, {
     file_path = opts.file_path,
+    side = opts.side,
+    expected_commit = opts.expected_commit,
+    base_iteration = opts.base_iteration,
     line_start = opts.line_start,
     line_end = opts.line_end,
     col_start = opts.col_start,
@@ -303,7 +323,7 @@ function M.api.create_draft_comment(opts)
   end
 
   -- Construct a draft-like return value from CLI result
-  local draft = result.draft or {}
+  local draft = result.operation or result.draft or {}
   draft.id = result.id or draft.id
   return draft, nil
 end

@@ -8,6 +8,24 @@ namespace PowerReview.Core.Models;
 /// </summary>
 public class DraftOperation
 {
+    [JsonPropertyName("finding")]
+    public Finding? Finding { get; set; }
+
+    [JsonPropertyName("side")]
+    public string Side { get; set; } = "right";
+
+    [JsonPropertyName("base_iteration")]
+    public int? BaseIteration { get; set; }
+
+    [JsonPropertyName("reviewed_commit")]
+    public string? ReviewedCommit { get; set; }
+
+    [JsonPropertyName("outdated")]
+    public bool Outdated { get; set; }
+
+    [JsonPropertyName("submission_in_progress")]
+    public bool SubmissionInProgress { get; set; }
+
     [JsonPropertyName("operation_type")]
     public DraftOperationType OperationType { get; set; }
 
@@ -97,7 +115,7 @@ public class DraftOperation
     public bool IsComment => OperationType is DraftOperationType.Comment or DraftOperationType.Reply;
 
     [JsonIgnore]
-    public bool IsReply => OperationType == DraftOperationType.Reply || ThreadId.HasValue;
+    public bool IsReply => OperationType == DraftOperationType.Reply || (OperationType == DraftOperationType.Comment && ThreadId.HasValue);
 
     [JsonIgnore]
     public bool IsAiAuthored => Author == DraftAuthor.Ai;

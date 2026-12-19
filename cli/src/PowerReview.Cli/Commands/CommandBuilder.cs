@@ -9,7 +9,7 @@ namespace PowerReview.Cli.Commands;
 /// <summary>
 /// Builds all CLI commands for the powerreview tool.
 /// </summary>
-internal static class CommandBuilder
+internal static partial class CommandBuilder
 {
     internal static RootCommand Build(ServiceFactory services)
     {
@@ -45,6 +45,7 @@ internal static class CommandBuilder
         root.Subcommands.Add(BuildIdentity(services));
         root.Subcommands.Add(BuildReplies(services));
         root.Subcommands.Add(BuildAck(services));
+        AddWorkspace(root, services);
 
         return root;
     }
@@ -66,7 +67,14 @@ internal static class CommandBuilder
 
     private static Command BuildOpen(ServiceFactory services)
     {
-        var prUrl = PrUrlOption();
+        var prUrl = PrUrlOption(false);
+        var basis = new Option<string?>("--base");
+        var discover = new Option<bool>("--discover-repo") { Description = "Use cwd only when origin matches this PR" };
+        var head = new Option<string?>("--head");
+        var commit = new Option<string?>("--commit");
+        var staged = new Option<bool>("--staged");
+        var working = new Option<bool>("--working-tree");
+        var untracked = new Option<bool>("--include-untracked");
         var repoPath = new Option<string?>("--repo-path")
         {
             Description = "Path to an existing local git repository",
@@ -78,7 +86,7 @@ internal static class CommandBuilder
 
         var cmd = new Command("open", "Open a review for a pull request. Fetches PR data, sets up git, creates/resumes session.")
         {
-            prUrl, repoPath, autoClone
+            prUrl, repoPath, autoClone, basis, head, commit, staged, working, untracked, discover
         };
 
         cmd.SetAction(async (parseResult, ct) =>
@@ -89,7 +97,16 @@ internal static class CommandBuilder
 
             try
             {
-                var result = await services.ReviewService.OpenAsync(url, repo, clone, ct);
+                var modes = new[] { url != null, parseResult.GetValue(basis) != null, parseResult.GetValue(commit) != null,
+                    parseResult.GetValue(staged), parseResult.GetValue(working) };
+                if (modes.Count(m => m) != 1 || (parseResult.GetValue(head) != null && !modes[1]) || (parseResult.GetValue(untracked) && !modes[4]))
+                    return CliOutput.WriteUsageError("Choose one of --pr-url, --base [--head], --commit, --staged, --working-tree [--include-untracked].");
+                if (url != null && repo == null && parseResult.GetValue(discover))
+                    repo = await services.ReviewService.DiscoverRepositoryAsync(url, Environment.CurrentDirectory, ct);
+                var result = url != null ? await services.ReviewService.OpenAsync(url, repo, clone, ct)
+                    : await services.ReviewService.OpenLocalAsync(repo ?? Environment.CurrentDirectory,
+                        new LocalReview(modes[1] ? "range" : modes[2] ? "commit" : modes[3] ? "staged" : "working-tree",
+                            parseResult.GetValue(basis), parseResult.GetValue(head) ?? parseResult.GetValue(commit), parseResult.GetValue(untracked)), ct);
                 var sessionFilePath = services.Store.GetSessionPath(result.Session.Id);
                 CliOutput.WriteJson(new { action = result.Action, session_file_path = sessionFilePath, session = result.Session });
             }
@@ -203,12 +220,16 @@ internal static class CommandBuilder
         };
         var format = new Option<string?>("--format")
         {
-            Description = "Output format: patch (default) or metadata",
+            Description = "Output format: patch (default), raw, metadata or sides",
         };
 
-        var cmd = new Command("diff", "Get the unified diff for a file in a PR session. No auth required.")
+        var since = new Option<bool>("--since-review");
+        var from = new Option<int?>("--from");
+        var to = new Option<int?>("--to");
+        var agent = new Option<string?>("--agent");
+        var cmd = new Command("diff", "Get the unified diff or a pair of immutable snapshots.")
         {
-            prUrl, file, format
+            prUrl, file, format, since, from, to, agent
         };
 
         cmd.SetAction(async (parseResult, ct) =>
@@ -217,12 +238,22 @@ internal static class CommandBuilder
             var filePath = parseResult.GetValue(file)!;
             var outputFormat = (parseResult.GetValue(format) ?? "patch").Trim().ToLowerInvariant();
 
-            if (outputFormat is not ("patch" or "metadata"))
-                return CliOutput.WriteUsageError("Invalid diff format. Use: patch or metadata.");
+            if (outputFormat is not ("patch" or "metadata" or "raw" or "sides"))
+                return CliOutput.WriteUsageError("Invalid diff format. Use patch, raw, sides or metadata.");
 
             try
             {
-                if (outputFormat == "metadata")
+                if (outputFormat == "sides")
+                    CliOutput.WriteJson(await services.ReviewService.GetDiffViewAsync(url, filePath, parseResult.GetValue(since),
+                        parseResult.GetValue(from), parseResult.GetValue(to), parseResult.GetValue(agent), ct));
+                else if (parseResult.GetValue(from) != null || parseResult.GetValue(to) != null || parseResult.GetValue(agent) != null)
+                    return CliOutput.WriteUsageError("Use --format sides for iteration or agent selection.");
+                else if (parseResult.GetValue(since))
+                {
+                    var diff = await services.ReviewService.GetIterationDiffAsync(url, filePath, ct);
+                    if (outputFormat == "raw") Console.Write(diff); else CliOutput.WriteJson(new { file = filePath, diff });
+                }
+                else if (outputFormat == "metadata")
                 {
                     var result = services.ReviewService.GetFileDiff(url, filePath);
                     if (result == null)
@@ -232,7 +263,7 @@ internal static class CommandBuilder
                 else
                 {
                     var result = await services.ReviewService.GetFileDiffWithPatchAsync(url, filePath, ct);
-                    CliOutput.WriteJson(result);
+                    if (outputFormat == "raw") Console.Write(result.Diff); else CliOutput.WriteJson(result);
                 }
             }
             catch (ReviewServiceException ex)
@@ -255,9 +286,11 @@ internal static class CommandBuilder
             Description = "Filter threads by file path",
         };
 
+        var unresolved = new Option<bool>("--unresolved");
+        var search = new Option<string?>("--search");
         var cmd = new Command("threads", "List comment threads in a PR session. No auth required.")
         {
-            prUrl, file
+            prUrl, file, unresolved, search
         };
 
         cmd.SetAction(parseResult =>
@@ -269,6 +302,9 @@ internal static class CommandBuilder
                 var threads = services.ReviewService.GetThreads(url, filePath);
                 if (threads == null)
                     return CliOutput.WriteError("No session found for this PR.");
+                if (parseResult.GetValue(unresolved)) threads.RemoveAll(t => t.IsDeleted || t.Status is not (ThreadStatus.Active or ThreadStatus.Pending));
+                if (parseResult.GetValue(search) is string q) threads.RemoveAll(t => !t.Comments.Any(c =>
+                    $"{c.Author.Name} {c.Body} {t.FilePath} {t.Status}".Contains(q, StringComparison.OrdinalIgnoreCase)));
                 CliOutput.WriteJson(threads);
             }
             catch (ReviewServiceException ex)
@@ -353,6 +389,13 @@ internal static class CommandBuilder
 
     private static Command BuildCommentCreate(ServiceFactory services)
     {
+        var expectedCommit = new Option<string?>("--expected-commit");
+        var baseIteration = new Option<int?>("--base-iteration");
+        var side = new Option<string?>("--side");
+        var severity = new Option<string?>("--severity");
+        var category = new Option<string?>("--category");
+        var confidence = new Option<double?>("--confidence");
+        var blocking = new Option<bool>("--blocking");
         var prUrl = PrUrlOption();
         var filePath = new Option<string?>("--file") { Description = "File path for the comment" };
         var lineStart = new Option<int?>("--line-start") { Description = "Starting line number" };
@@ -369,7 +412,7 @@ internal static class CommandBuilder
         var cmd = new Command("create", "Create a new draft comment")
         {
             prUrl, filePath, lineStart, lineEnd, colStart, colEnd,
-            body, bodyStdin, author, authorName, threadId, parentCommentId
+            body, bodyStdin, author, authorName, threadId, parentCommentId, side, severity, category, confidence, blocking, expectedCommit, baseIteration
         };
 
         cmd.SetAction(parseResult =>
@@ -398,6 +441,12 @@ internal static class CommandBuilder
                 var (id, operation) = services.SessionService.CreateDraft(sessionId, new CreateDraftOperationRequest
                 {
                     FilePath = parseResult.GetValue(filePath),
+                    Side = parseResult.GetValue(side) ?? "right",
+                    BaseIteration = parseResult.GetValue(baseIteration),
+                    ExpectedCommit = parseResult.GetValue(expectedCommit),
+                    Finding = parseResult.GetValue(severity) != null || parseResult.GetValue(blocking) || parseResult.GetValue(category) != null
+                        ? new Finding(parseResult.GetValue(severity) ?? "info", parseResult.GetValue(category) ?? "general",
+                            parseResult.GetValue(confidence), parseResult.GetValue(blocking), commentBody?.Contains("```suggestion") == true) : null,
                     LineStart = parseResult.GetValue(lineStart),
                     LineEnd = parseResult.GetValue(lineEnd),
                     ColStart = parseResult.GetValue(colStart),
@@ -533,10 +582,12 @@ internal static class CommandBuilder
     private static Command BuildCommentApproveAll(ServiceFactory services)
     {
         var prUrl = PrUrlOption();
+        var revision = new Option<long?>("--revision");
+        var file = new Option<string?>("--file") { Description = "Only approve comments/replies on this file" };
 
-        var cmd = new Command("approve-all", "Approve all draft comments (draft -> pending)")
+        var cmd = new Command("approve-all", "Approve all current draft operations except outdated ones")
         {
-            prUrl
+            prUrl, revision, file
         };
 
         cmd.SetAction(parseResult =>
@@ -546,7 +597,7 @@ internal static class CommandBuilder
             try
             {
                 var sessionId = ResolveSessionId(services, url);
-                var count = services.SessionService.ApproveAllDrafts(sessionId);
+                var count = services.SessionService.ApproveAllDrafts(sessionId, parseResult.GetValue(revision), parseResult.GetValue(file));
                 CliOutput.WriteJson(new { approved = count });
             }
             catch (SessionServiceException ex)
@@ -562,6 +613,7 @@ internal static class CommandBuilder
     private static Command BuildCommentDeleteAll(ServiceFactory services)
     {
         var prUrl = PrUrlOption();
+        var revision = new Option<long?>("--revision");
         var authorOpt = new Option<string?>("--author")
         {
             Description = "Filter by author: 'ai' or 'user'. Omit to delete all.",
@@ -569,7 +621,7 @@ internal static class CommandBuilder
 
         var cmd = new Command("delete-all", "Delete all draft comments in 'draft' status. Optionally filter by author.")
         {
-            prUrl, authorOpt
+            prUrl, authorOpt, revision
         };
 
         cmd.SetAction(parseResult =>
@@ -582,13 +634,13 @@ internal static class CommandBuilder
                 "ai" => DraftAuthor.Ai,
                 "user" => DraftAuthor.User,
                 null => null,
-                _ => null,
+                _ => throw new ArgumentException("Use --author ai or user."),
             };
 
             try
             {
                 var sessionId = ResolveSessionId(services, url);
-                var count = services.SessionService.DeleteAllDrafts(sessionId, authorFilter);
+                var count = services.SessionService.DeleteAllDrafts(sessionId, authorFilter, parseResult.GetValue(revision));
                 CliOutput.WriteJson(new { deleted = count, author_filter = authorStr });
             }
             catch (SessionServiceException ex)
@@ -781,9 +833,12 @@ internal static class CommandBuilder
     private static Command BuildSubmit(ServiceFactory services)
     {
         var prUrl = PrUrlOption();
-        var cmd = new Command("submit", "Submit all pending draft comments to the remote provider. Auth required.")
+        var preview = new Option<bool>("--dry-run");
+        var ids = new Option<string?>("--ids") { Description = "Comma-separated operation IDs" };
+        var revision = new Option<long?>("--revision");
+        var cmd = new Command("submit", "Submit approved operations to the remote provider.")
         {
-            prUrl
+            prUrl, preview, ids, revision
         };
 
         cmd.SetAction(async (parseResult, ct) =>
@@ -791,7 +846,13 @@ internal static class CommandBuilder
             var url = parseResult.GetValue(prUrl)!;
             try
             {
-                var result = await services.ReviewService.SubmitAsync(url, ct);
+                var selected = parseResult.GetValue(ids)?.Split(',', StringSplitOptions.TrimEntries).ToHashSet();
+                if (parseResult.GetValue(preview))
+                {
+                    CliOutput.WriteJson(services.ReviewService.PreviewSubmit(url, selected));
+                    return 0;
+                }
+                var result = await services.ReviewService.SubmitAsync(url, ct, selected, parseResult.GetValue(revision));
                 CliOutput.WriteJson(result);
                 return result.Failed > 0 ? 1 : 0;
             }
@@ -872,6 +933,7 @@ internal static class CommandBuilder
                 CliOutput.WriteJson(new
                 {
                     synced = true,
+                    result.Warning,
                     thread_count = result.ThreadCount,
                     iteration_check = result.IterationCheck,
                     silent_priming = result.Deltas == null,
@@ -972,6 +1034,7 @@ internal static class CommandBuilder
         cmd.Subcommands.Add(BuildSessionsList(services));
         cmd.Subcommands.Add(BuildSessionsDelete(services));
         cmd.Subcommands.Add(BuildSessionsClean(services));
+        AddPrune(cmd, services);
 
         return cmd;
     }
@@ -1291,12 +1354,12 @@ internal static class CommandBuilder
             Description = "Maximum number of lines to return (default: all)",
         };
 
-        var cmd = new Command("read-file", "Read the contents of a file from the PR working directory. No auth required.")
+        var cmd = new Command("read-file", "Read a file at the pinned revision. Uses remote content when no checkout is available.")
         {
             prUrl, file, offset, limit
         };
 
-        cmd.SetAction(parseResult =>
+        cmd.SetAction(async (parseResult, ct) =>
         {
             var url = parseResult.GetValue(prUrl)!;
             var filePath = parseResult.GetValue(file)!;
@@ -1305,17 +1368,7 @@ internal static class CommandBuilder
 
             try
             {
-                var result = services.ReviewService.GetSession(url);
-                if (result == null)
-                    return CliOutput.WriteError("No session found for this PR.");
-
-                var session = result.Session;
-                var workingDir = session.Git.WorktreePath ?? session.Git.RepoPath;
-
-                if (string.IsNullOrEmpty(workingDir))
-                    return CliOutput.WriteError("No local git repository available for this session.");
-
-                var readResult = WorktreeFileService.ReadFile(workingDir, filePath, lineOffset ?? 1, lineLimit);
+                var readResult = await services.ReviewService.ReadSnapshotAsync(url, filePath, lineOffset ?? 1, lineLimit, ct);
 
                 if (readResult.IsError)
                     return CliOutput.WriteError(readResult.ErrorMessage!);
@@ -1879,6 +1932,7 @@ internal static class CommandBuilder
         cmd.Subcommands.Add(BuildProposalApplyAll(services));
         cmd.Subcommands.Add(BuildProposalReject(services));
         cmd.Subcommands.Add(BuildProposalDelete(services));
+        AddProposalActions(cmd, services);
 
         return cmd;
     }
@@ -2048,6 +2102,7 @@ internal static class CommandBuilder
                 CliOutput.WriteJson(new
                 {
                     proposal_id = id,
+                    tip_commit = proposal?.Proposal.TipCommit,
                     description = proposal?.Proposal.Description,
                     branch = proposal?.Proposal.BranchName,
                     status = proposal?.Proposal.Status.ToString(),
@@ -2074,6 +2129,7 @@ internal static class CommandBuilder
 
     private static Command BuildProposalApprove(ServiceFactory services)
     {
+        var tip = new Option<string?>("--tip");
         var prUrl = PrUrlOption();
         var proposalId = new Option<string>("--proposal-id")
         {
@@ -2083,7 +2139,7 @@ internal static class CommandBuilder
 
         var cmd = new Command("approve", "Approve a proposed fix (draft -> approved). Linked reply drafts are auto-approved.")
         {
-            prUrl, proposalId
+            prUrl, proposalId, tip
         };
 
         cmd.SetAction(parseResult =>
@@ -2093,7 +2149,7 @@ internal static class CommandBuilder
             try
             {
                 var sessionId = ResolveSessionId(services, url);
-                var proposal = services.ProposalService.ApproveProposal(sessionId, id);
+                var proposal = services.ProposalService.ApproveProposal(sessionId, id, parseResult.GetValue(tip));
                 CliOutput.WriteJson(new { id, proposal });
             }
             catch (ProposalServiceException ex)
@@ -2141,7 +2197,7 @@ internal static class CommandBuilder
             Description = "Push the changes to the remote after applying all proposals",
         };
 
-        var cmd = new Command("apply-all", "Apply all approved proposals by cherry-picking changes into the PR branch.")
+        var cmd = new Command("apply-all", "Cherry-pick all approved proposals onto the isolated integration branch.")
         {
             prUrl, pushOpt
         };
@@ -2160,8 +2216,9 @@ internal static class CommandBuilder
                     failed = result.Failed.Count,
                     applied_ids = result.Applied,
                     failures = result.Failed,
-                    pushed = push,
+                    pushed = push && result.Applied.Count > 0 && result.Failed.Count == 0,
                 });
+                return result.Failed.Count == 0 ? 0 : 1;
             }
             catch (ProposalServiceException ex)
             {
@@ -2171,7 +2228,6 @@ internal static class CommandBuilder
             {
                 return CliOutput.WriteError(ex.Message);
             }
-            return 0;
         });
 
         return cmd;
@@ -2190,7 +2246,7 @@ internal static class CommandBuilder
             Description = "Push the changes to the remote after applying",
         };
 
-        var cmd = new Command("apply", "Apply an approved proposal by cherry-picking changes into the PR branch.")
+        var cmd = new Command("apply", "Cherry-pick the pinned proposal onto the isolated integration branch.")
         {
             prUrl, proposalId, pushOpt
         };

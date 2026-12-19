@@ -53,6 +53,14 @@ public static class SessionMigration
             session.Threads.ThreadAcks ??= new();
         }
 
+        if (session.Version < 9)
+        {
+            session.Threads.SnapshotInitialized = session.Threads.PreviousSyncSnapshot.Count > 0;
+            session.Threads.Unread ??= session.Threads.LastDeltas;
+            foreach (var file in session.Review.ReviewedFiles.Concat(session.Review.ChangedSinceReview))
+                session.Review.Checkpoints.TryAdd(file, new ReviewPoint(session.Review.ReviewedIterationId,
+                    session.Review.ReviewedSourceCommit, null, session.UpdatedAt));
+        }
         session.Version = ReviewSession.CurrentVersion;
         session.DraftOperations ??= new Dictionary<string, DraftOperation>();
         session.Metadata = ReviewMetadata.FromSession(session);

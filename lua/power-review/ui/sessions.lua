@@ -1,6 +1,6 @@
 --- PowerReview.nvim session management UI
 --- A dedicated panel/picker for browsing, resuming, and deleting saved review sessions.
-local M = {}
+local M = require("power-review.tabs").panel("sessions")
 
 local log = require("power-review.utils.log")
 local config = require("power-review.config")

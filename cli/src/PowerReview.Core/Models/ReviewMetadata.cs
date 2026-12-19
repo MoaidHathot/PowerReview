@@ -63,8 +63,9 @@ public sealed class ReviewMetadata
             .ToDictionary(g => g.Key, g => g.Count());
 
         var changedFileCount = files.Count;
-        var reviewedCount = reviewedFiles.Count;
-        var changedCount = changedSinceReview.Count;
+        var paths = files.Select(f => f.Path).ToHashSet();
+        var reviewedCount = reviewedFiles.Count(paths.Contains);
+        var changedCount = changedSinceReview.Count(paths.Contains);
         var unreviewedCount = Math.Max(0, changedFileCount - reviewedCount - changedCount);
 
         return new ReviewMetadata
@@ -104,7 +105,8 @@ public sealed class ReviewMetadata
             },
             DraftOperations = new DraftMetadata
             {
-                Total = operations.Count(o => o.IsComment || o.OperationType == 0),
+                Total = operations.Count(o => o.IsComment), // Legacy comment/reply count
+                OperationTotal = operations.Count,
                 Draft = draftCounts.GetValueOrDefault("draft"),
                 Pending = draftCounts.GetValueOrDefault("pending"),
                 Submitted = draftCounts.GetValueOrDefault("submitted"),
@@ -258,6 +260,9 @@ public sealed class ThreadMetadata
 
 public sealed class DraftMetadata
 {
+    [JsonPropertyName("operation_total")]
+    public int OperationTotal { get; set; }
+
     [JsonPropertyName("total")]
     public int Total { get; set; }
 

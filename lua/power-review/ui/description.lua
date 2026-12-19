@@ -1,6 +1,6 @@
 --- PowerReview.nvim PR description viewer
 --- Read-only floating window showing PR title, metadata, and description body.
-local M = {}
+local M = require("power-review.tabs").panel("description")
 
 local log = require("power-review.utils.log")
 

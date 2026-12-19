@@ -1,197 +1,143 @@
---- PowerReview.nvim session file watcher
---- Monitors the session JSON file for external changes (e.g., AI agents via MCP)
---- and triggers an automatic UI refresh when changes are detected.
 local M = {}
-
-local log = require("power-review.utils.log")
+local tabs = require("power-review.tabs")
 local config = require("power-review.config")
+local cli = require("power-review.cli")
+local log = require("power-review.utils.log")
+local uv = vim.uv or vim.loop
 
----@type userdata|nil UV fs_event handle
-M._handle = nil
-
----@type uv_timer_t|nil Debounce timer
-M._timer = nil
-
----@type string|nil Currently watched file path
-M._watched_path = nil
-
---- Start watching a session file for changes.
---- Debounces rapid changes (e.g., multiple writes from CLI) and reloads the session.
----@param session_path string Absolute path to the session JSON file
----@param pr_url string The PR URL (used to reload the session via CLI)
-function M.start(session_path, pr_url)
-  if not config.get().watcher.enabled then
-    log.debug("Watcher: disabled by config")
+function M.render(state)
+  if state ~= tabs.current() or not state.session then
     return
   end
+  local session = state.session
+  require("power-review.ui").refresh_neotree()
+  for _, name in ipairs({ "drafts" }) do
+    local panel = package.loaded["power-review.ui." .. name]
+    if panel and panel.is_visible() then
+      panel.refresh(session)
+    end
+  end
+  vim.cmd("redrawstatus")
+end
 
-  -- Stop any existing watcher
-  M.stop()
+local function count_ai(session)
+  local count = 0
+  for _, op in ipairs(session.draft_operations or {}) do
+    if op.author == "ai" and op.status == "draft" then
+      count = count + 1
+    end
+  end
+  return count
+end
 
-  local uv = vim.uv or vim.loop
-  local handle = uv.new_fs_event()
-  if not handle then
-    log.warn("Watcher: failed to create fs_event handle")
+function M._on_change(url, state)
+  state = state or tabs.current()
+  local current = state.session
+  if state.disposed or not current or current.pr_url ~= url then
     return
   end
-
-  local debounce_ms = config.get().watcher.debounce_ms or 200
-
-  local ok, err = handle:start(session_path, {}, function(fs_err, filename, events)
-    if fs_err then
-      log.debug("Watcher: fs_event error: %s", fs_err)
+  local args = { "session", "--pr-url", url, "--if-modified-since", current.updated_at }
+  cli.run_async(args, function(err, raw)
+    if err then
+      log.warn("Watcher: %s", err)
       return
     end
-
-    -- Debounce: cancel previous timer, start a new one
-    if M._timer then
-      M._timer:stop()
+    if raw.found == false or state.disposed or not state.session or state.session.id ~= raw.id then
+      return
     end
-
-    M._timer = vim.defer_fn(function()
-      M._on_change(pr_url)
-    end, debounce_ms)
-  end)
-
-  if not ok then
-    log.warn("Watcher: failed to start watching %s: %s", session_path, err or "unknown")
-    handle:close()
-    return
-  end
-
-  M._handle = handle
-  M._watched_path = session_path
-  log.debug("Watcher: monitoring %s (debounce: %dms)", session_path, debounce_ms)
-end
-
---- Stop watching the session file.
-function M.stop()
-  if M._timer then
-    M._timer:stop()
-    M._timer = nil
-  end
-
-  if M._handle then
-    if not M._handle:is_closing() then
-      M._handle:stop()
-      M._handle:close()
+    if raw.revision and raw.revision <= (state.session.revision or 0) then
+      return
     end
-    M._handle = nil
-  end
-
-  if M._watched_path then
-    log.debug("Watcher: stopped monitoring %s", M._watched_path)
-    M._watched_path = nil
-  end
-end
-
---- Sum the lengths of the four actionable buckets in `last_deltas`.
---- Returns counts for: to_ai, to_human (sum = "to me"), in_others_thread, new_thread_others.
----@param deltas table|nil
----@return number to_ai, number to_human, number in_others, number new_threads
-local function delta_counts(deltas)
-  if type(deltas) ~= "table" then
-    return 0, 0, 0, 0
-  end
-  return #(deltas.reply_to_ai or {}),
-    #(deltas.reply_to_human or {}),
-    #(deltas.reply_in_others_thread or {}),
-    #(deltas.new_thread_others or {})
-end
-
---- Handle a detected file change: reload session and refresh UI.
----@param pr_url string
-function M._on_change(pr_url)
-  local pr_mod = require("power-review")
-  local current = pr_mod.get_current_session()
-  if not current then
-    log.debug("Watcher: change detected but no active session, ignoring")
-    return
-  end
-
-  -- Only reload if the change is for the current session
-  if current.pr_url ~= pr_url then
-    log.debug("Watcher: change for different PR URL, ignoring")
-    return
-  end
-
-  log.debug("Watcher: session file changed, reloading")
-
-  -- Capture old session state for diff notifications
-  local old_ai_count = 0
-  for _, d in ipairs(current.drafts or {}) do
-    if (d.author or ""):lower() == "ai" then
-      old_ai_count = old_ai_count + 1
-    end
-  end
-  -- Capture the previous deltas signature so we only fire `replies_to_*`
-  -- notifications when the *current* deltas differ from what we last saw.
-  -- Without this, every session-file write (e.g. an AI draft creation that
-  -- doesn't touch threads) would re-announce the same replies.
-  local prev_deltas = current.last_deltas
-
-  -- Reload the session from disk via CLI
-  local cli = require("power-review.cli")
-  local updated, err = cli.reload_session(pr_url)
-  if not updated then
-    log.warn("Watcher: failed to reload session: %s", err or "unknown")
-    return
-  end
-
-  vim.schedule(function()
-    pr_mod._set_current_session(updated)
-
-    -- Refresh all UI components
-    require("power-review.ui.signs").refresh()
-    require("power-review.ui").refresh_neotree()
-
-    local comments_panel = require("power-review.ui.comments_panel")
-    if comments_panel.is_visible() then
-      comments_panel.refresh(updated)
-    end
-
-    -- Notifications
+    local updated = cli.adapt_session(raw)
+    state.session = updated
+    M.render(state)
     local notifications = require("power-review.notifications")
     notifications.watcher_update(updated)
-
-    -- Check for AI draft count changes
-    local new_ai_count = 0
-    for _, d in ipairs(updated.drafts or {}) do
-      if (d.author or ""):lower() == "ai" then
-        new_ai_count = new_ai_count + 1
-      end
+    if count_ai(current) ~= count_ai(updated) then
+      notifications.ai_drafts_changed(count_ai(current), count_ai(updated))
     end
-    if new_ai_count ~= old_ai_count then
-      notifications.ai_drafts_changed(old_ai_count, new_ai_count)
+    local d = updated.last_deltas
+    if d and d.computed_at ~= (current.last_deltas or {}).computed_at then
+      notifications.replies_to_me(#(d.reply_to_ai or {}), #(d.reply_to_human or {}))
+      notifications.replies_to_others(#(d.reply_in_others_thread or {}), #(d.new_thread_others or {}))
     end
+  end, { background = true })
+end
 
-    -- Check for new replies (CLI-computed deltas in `last_deltas`).
-    -- Only fire if the deltas object actually changed since last reload —
-    -- otherwise unrelated session writes (draft creates, acks) would
-    -- re-announce the same replies repeatedly.
-    local prev_computed = prev_deltas and prev_deltas.computed_at or nil
-    local new_deltas = updated.last_deltas
-    local new_computed = new_deltas and new_deltas.computed_at or nil
-    if new_computed and new_computed ~= prev_computed then
-      local to_ai, to_human, in_others, new_threads = delta_counts(new_deltas)
-      notifications.replies_to_me(to_ai, to_human)
-      notifications.replies_to_others(in_others, new_threads)
+function M.stop(state)
+  state = state or tabs.current()
+  local watch = state.watch
+  if not watch then
+    return
+  end
+  state.watch = nil
+  for _, key in ipairs({ "timer", "event", "poll" }) do
+    local handle = watch[key]
+    if handle and not handle:is_closing() then
+      handle:stop()
+      handle:close()
     end
+  end
+end
 
-    log.debug("Watcher: session reloaded (%d drafts, %d threads)", #(updated.drafts or {}), #(updated.threads or {}))
+function M.start(path, url)
+  local state = tabs.current()
+  M.stop(state)
+  local cfg = config.get().watcher
+  if not cfg.enabled then
+    return
+  end
+  local watch = { path = path, event = uv.new_fs_event(), timer = uv.new_timer() }
+  state.watch = watch
+  local name = vim.fs.basename(path)
+  -- File.Replace changes the inode. Observe the containing directory so the
+  -- second, third, ... atomic write still reaches the same listener.
+  local ok, err = watch.event:start(vim.fs.dirname(path), {}, function(fs_err, changed)
+    if fs_err or state.watch ~= watch or (changed and changed ~= name) then
+      return
+    end
+    watch.timer:start(
+      cfg.debounce_ms,
+      0,
+      vim.schedule_wrap(function()
+        if state.watch == watch then
+          M._on_change(url, state)
+        end
+      end)
+    )
   end)
+  if not ok then
+    M.stop(state)
+    log.warn("Watcher: %s", err)
+    return
+  end
+  if (cfg.sync_seconds or 0) > 0 and not state.session.local_review then
+    watch.poll = uv.new_timer()
+    local interval = math.max(15, cfg.sync_seconds) * 1000
+    watch.poll:start(
+      interval,
+      interval,
+      vim.schedule_wrap(function()
+        if watch.syncing or state.watch ~= watch then
+          return
+        end
+        watch.syncing = true
+        cli.run_async({ "sync", "--pr-url", url }, function(failure)
+          watch.syncing = false
+          if failure then
+            log.warn("Background sync: %s", failure)
+          end
+        end, { background = true, timeout = config.get().cli.timeouts.sync })
+      end)
+    )
+  end
 end
 
---- Check if the watcher is currently active.
----@return boolean
 function M.is_active()
-  return M._handle ~= nil and M._watched_path ~= nil
+  return tabs.current().watch ~= nil
 end
-
---- Get the currently watched file path.
----@return string|nil
 function M.get_watched_path()
-  return M._watched_path
+  return (tabs.current().watch or {}).path
 end
 
 return M

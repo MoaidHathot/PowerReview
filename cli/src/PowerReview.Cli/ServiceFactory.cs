@@ -43,4 +43,6 @@ internal sealed class ServiceFactory
     internal ReviewService ReviewService => _reviewService.Value;
     internal FixWorktreeService FixWorktreeService => _fixWorktreeService.Value;
     internal ProposalService ProposalService => _proposalService.Value;
+    internal AzureConnections Connections => new(Config, new AuthResolver(Config.Auth));
+    internal InboxService Inbox => new(Connections, Store, Config);
 }

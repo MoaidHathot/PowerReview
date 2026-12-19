@@ -1,5 +1,7 @@
 # Incoming Comment Response System
 
+For v9, follow [the proposal workflow](workspace.md#proposals-and-worktree-maintenance). Branch names in examples below are illustrative: always use the branch returned by `create-branch`. Approval pins the inspected tip and application takes place on a dedicated integration branch. Only an explicit push updates the PR source.
+
 When someone comments on your pull request, AI agents can automatically read those comments and respond with draft replies, proposed code fixes, explanations, or draft review actions. Everything stays in draft until you approve it -- no changes reach your branch or the remote provider without your explicit approval.
 
 This document covers the full system: architecture, setup, AI agent workflow, user workflow, CLI command reference, and ActionView integration.
@@ -66,9 +68,9 @@ This document covers the full system: architecture, setup, AI agent workflow, us
 
 1. **Incoming**: AzDO -> `powerreview sync` -> session file (threads updated)
 2. **AI processing**: AI reads threads via MCP -> creates draft operations and/or proposals -> session file updated
-3. **Code changes**: AI writes code in fix worktree -> commits to temp branch (`powerreview/fix/thread-{id}`)
+3. **Code changes**: AI writes code in fix worktree -> commits to temp branch (`powerreview/fix/{prId}/thread-{id}`)
 4. **User review**: User runs `proposal list` / `proposal diff` via ActionView or CLI
-5. **Approval**: User runs `proposal approve` + `proposal apply --push` -> cherry-pick into PR branch -> push
+5. **Approval**: User runs `proposal approve` + `proposal apply --push` -> cherry-pick into integration branch -> push to PR source
 6. **Submission**: User runs `submit` -> approved draft operations are applied to AzDO
 
 ---
@@ -143,7 +145,7 @@ After the AI agent has processed comments, you review its work:
 1. List proposals       -> see what the AI suggested
 2. View diffs           -> inspect the actual code changes
 3. Approve or reject    -> make your decision
-4. Apply (if approved)  -> cherry-pick into PR branch, optionally push
+4. Apply (if approved)  -> cherry-pick into integration branch, optionally push
 5. Submit operations      -> post approved replies and apply approved remote actions to AzDO
 ```
 
@@ -159,7 +161,7 @@ Draft ──> Approved ──> Applied
 |--------|---------|--------|
 | **Draft** | AI-created, awaiting your review | View diff, approve, reject, delete |
 | **Approved** | You approved it, ready to apply | Apply (merge into PR branch), view diff |
-| **Applied** | Cherry-picked into PR branch | Done. Branch cleanup happens automatically. |
+| **Applied** | Cherry-picked into integration branch | Push separately if needed. |
 | **Rejected** | You decided against it | Delete |
 
 When you approve a proposal that has a linked reply draft (`reply_draft_id`), the reply is automatically moved from `Draft` to `Pending` status, ready for submission.
@@ -201,7 +203,7 @@ When the worktree already exists, `created` is `false`.
 
 #### `fix-worktree cleanup`
 
-Remove the fix worktree and delete all `powerreview/fix/*` branches.
+Remove the clean fix worktree and attempt non-forced deletion of branches owned by this session. Pending proposals and unpushed integration commits prevent cleanup.
 
 ```bash
 powerreview fix-worktree cleanup --pr-url <url>
@@ -433,7 +435,7 @@ powerreview proposal approve --pr-url <url> --proposal-id <uuid>
 
 #### `proposal apply`
 
-Apply an approved proposal by cherry-picking the fix branch commits into the PR source branch. Optionally pushes to remote.
+Apply an approved proposal by cherry-picking the pinned commits onto the isolated integration branch. Optionally push to the PR source branch.
 
 ```bash
 powerreview proposal apply --pr-url <url> --proposal-id <uuid> --push

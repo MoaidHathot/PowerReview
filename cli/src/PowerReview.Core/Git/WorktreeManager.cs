@@ -22,8 +22,7 @@ public sealed class WorktreeManager
     /// </param>
     /// <param name="alwaysSeparate">
     /// If true, always create a separate linked worktree even when the main
-    /// repo is already on the target branch. The main repo's HEAD will be
-    /// detached as needed so the branch can be moved into the new worktree.
+    /// repo is already on the target branch. Only the linked tree is detached.
     /// </param>
     public WorktreeManager(string repoRoot, string worktreeDir = DefaultWorktreeDir, bool alwaysSeparate = false)
     {
@@ -51,11 +50,10 @@ public sealed class WorktreeManager
     /// Create a worktree for reviewing a PR branch.
     /// If <c>alwaysSeparate</c> is false and the main repo is already on the
     /// target branch, returns the main repo path. Otherwise always creates a
-    /// linked worktree (detaching the main repo's HEAD if needed so the
-    /// branch can be checked out elsewhere).
+    /// linked worktree at the requested commit.
     /// If a worktree already exists at the expected path, returns it.
     /// </summary>
-    public async Task<CreateResult> CreateAsync(string branch, int prId, CancellationToken ct = default)
+    public async Task<CreateResult> CreateAsync(string branch, int prId, CancellationToken ct = default, string? commit = null)
     {
         // Check if the main worktree is already on the target branch
         string? currentBranch = null;
@@ -70,7 +68,8 @@ public sealed class WorktreeManager
 
         var alreadyOnBranch = currentBranch == branch;
 
-        if (alreadyOnBranch && !_alwaysSeparate)
+        if (alreadyOnBranch && !_alwaysSeparate && (commit == null ||
+            await GitOperations.RunAsync(["rev-parse", "HEAD"], _repoRoot, ct: ct) == commit))
         {
             return new CreateResult { WorktreePath = _repoRoot, ReusedMain = true };
         }
@@ -86,45 +85,18 @@ public sealed class WorktreeManager
         var existing = await ListAsync(ct);
         if (existing.Any(w => NormalizePath(w.Path) == NormalizePath(worktreePath)))
         {
-            return new CreateResult { WorktreePath = worktreePath };
+            if (Directory.Exists(worktreePath)) return new CreateResult { WorktreePath = worktreePath };
+            // Remove just this stale registration, never unrelated worktrees.
+            await GitOperations.RunAsync(["worktree", "remove", worktreePath], _repoRoot, ct: ct);
         }
 
-        // If the main repo currently has the target branch checked out, git will
-        // refuse to add another worktree for the same branch. Detach the main
-        // repo's HEAD so the branch is free to move into the linked worktree.
-        if (alreadyOnBranch && _alwaysSeparate)
+        if (commit == null)
         {
-            await GitOperations.TryRunAsync(
-                ["checkout", "--detach"],
-                _repoRoot,
-                timeoutMs: 15_000,
-                ct: ct);
+            var remote = await GitOperations.TryRunAsync(["rev-parse", "--verify", $"refs/remotes/origin/{branch}"], _repoRoot, ct: ct);
+            commit = remote.Success ? remote.Stdout : await GitOperations.RunAsync(["rev-parse", "--verify", $"refs/heads/{branch}"], _repoRoot, ct: ct);
         }
-
-        // Try creating the worktree
-        var (success, _, stderr) = await GitOperations.TryRunAsync(
-            ["worktree", "add", worktreePath, branch],
-            _repoRoot,
-            timeoutMs: 30_000,
-            ct: ct);
-
-        if (success)
-            return new CreateResult { WorktreePath = worktreePath };
-
-        // If branch ref is invalid, try creating with remote tracking
-        if (stderr.Contains("not a valid", StringComparison.OrdinalIgnoreCase) ||
-            stderr.Contains("invalid reference", StringComparison.OrdinalIgnoreCase))
-        {
-            await GitOperations.RunAsync(
-                ["worktree", "add", "--track", "-b", branch, worktreePath, $"origin/{branch}"],
-                _repoRoot,
-                timeoutMs: 30_000,
-                ct: ct);
-
-            return new CreateResult { WorktreePath = worktreePath };
-        }
-
-        throw new GitException($"Failed to create worktree: {stderr}");
+        await GitOperations.RunAsync(["worktree", "add", "--detach", worktreePath, commit], _repoRoot, ct: ct);
+        return new CreateResult { WorktreePath = worktreePath };
     }
 
     /// <summary>
@@ -132,35 +104,14 @@ public sealed class WorktreeManager
     /// </summary>
     public async Task RemoveAsync(string worktreePath, CancellationToken ct = default)
     {
-        // Get the main repo root from the worktree
-        string mainRoot;
-        try
-        {
-            var commonDir = await GitOperations.RunAsync(
-                ["rev-parse", "--git-common-dir"], worktreePath, 10_000, ct);
-            mainRoot = Path.GetFullPath(Path.Combine(commonDir, ".."));
-        }
-        catch
-        {
-            mainRoot = _repoRoot;
-        }
-
-        var (success, _, _) = await GitOperations.TryRunAsync(
-            ["worktree", "remove", "--force", worktreePath],
-            mainRoot,
-            timeoutMs: 15_000,
-            ct: ct);
-
-        if (!success)
-        {
-            // Fallback: delete directory and prune
-            if (Directory.Exists(worktreePath))
-            {
-                try { Directory.Delete(worktreePath, recursive: true); } catch { /* best effort */ }
-            }
-            await GitOperations.TryRunAsync(["worktree", "prune"], mainRoot, 10_000, ct);
-        }
+        if (!Directory.Exists(worktreePath)) return;
+        if (await IsDirtyAsync(worktreePath, ct))
+            throw new GitException($"Preserved worktree with local changes: {worktreePath}");
+        await GitOperations.RunAsync(["worktree", "remove", worktreePath], _repoRoot, 15_000, ct);
     }
+
+    public static async Task<bool> IsDirtyAsync(string path, CancellationToken ct = default) =>
+        !string.IsNullOrEmpty(await GitOperations.RunAsync(["status", "--porcelain", "--untracked-files=normal"], path, ct: ct));
 
     /// <summary>
     /// List all worktrees for the repository.
@@ -303,7 +254,8 @@ public sealed class WorktreeManager
 
     private static string NormalizePath(string path)
     {
-        return path.Replace('\\', '/').TrimEnd('/');
+        var canonical = Path.GetFullPath(path).Replace('\\', '/').TrimEnd('/');
+        return OperatingSystem.IsWindows() ? canonical.ToLowerInvariant() : canonical;
     }
 }
 

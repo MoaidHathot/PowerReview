@@ -403,7 +403,7 @@ function M.build_sections(session, panel_width, collapsed)
               -- Mark unacked new/edited replies with a [NEW] tag (suppresses
               -- self_echo entries via session_helpers.is_new_reply).
               local new_marker = ""
-              if helpers.is_new_reply(new_lookup, comment.id) then
+              if helpers.is_new_reply(new_lookup, comment.id, thread.id) then
                 new_marker = "[NEW] "
               end
 

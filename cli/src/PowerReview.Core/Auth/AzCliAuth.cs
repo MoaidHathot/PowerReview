@@ -133,6 +133,7 @@ public sealed class AzCliAuth : IAuthStrategy
             Arguments = isWindows ? $"/c az {azArgs}" : azArgs,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            RedirectStandardInput = true,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
@@ -142,6 +143,7 @@ public sealed class AzCliAuth : IAuthStrategy
         try
         {
             process.Start();
+            process.StandardInput.Close();
         }
         catch (System.ComponentModel.Win32Exception)
         {

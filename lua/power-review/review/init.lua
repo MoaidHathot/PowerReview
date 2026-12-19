@@ -10,22 +10,6 @@ local config = require("power-review.config")
 local watcher = require("power-review.watcher")
 local progress = require("power-review.progress")
 
---- Detect the git repository root from the current working directory.
---- Returns the repo root path, or nil if not inside a git repo.
----@return string|nil
-local function find_git_root()
-  local cwd = vim.fn.getcwd()
-  local git_dir = vim.fn.finddir(".git", cwd .. ";")
-  if git_dir == "" then
-    return nil
-  end
-  local root = vim.fn.fnamemodify(git_dir, ":h")
-  if root == "." then
-    root = cwd
-  end
-  return root
-end
-
 --- Prompt for a URL, or offer a session picker if sessions exist, then open/resume.
 --- Shared by the :PowerReview open command and the open_review keymap.
 ---@param url? string Optional PR URL (skips picker/prompt if provided)
@@ -92,10 +76,9 @@ end
 function M.start_review(pr_url, callback)
   log.info("Starting review for: %s", pr_url)
 
-  local repo_path = find_git_root()
   local handle = progress.start("Opening review...")
 
-  cli.open(pr_url, repo_path, function(err, session)
+  cli.open(pr_url, nil, function(err, session)
     if err then
       progress.fail(handle, "Failed to open review")
       callback("CLI: " .. err)
@@ -103,6 +86,10 @@ function M.start_review(pr_url, callback)
     end
 
     -- Set as current session
+    local active = require("power-review").get_current_session()
+    if active and active.id ~= session.id then
+      vim.cmd("tabnew")
+    end
     local pr_mod = require("power-review")
     pr_mod._set_current_session(session)
 
@@ -155,15 +142,17 @@ function M.resume_session(session_id_or_url, callback)
     end
 
     -- Use open to re-fetch and resume (CLI handles existing session merging)
-    local repo_path = find_git_root()
-
-    cli.open(pr_url, repo_path, function(err, session)
+    cli.open(pr_url, nil, function(err, session)
       if err then
         callback("Resume failed: " .. err)
         return
       end
 
       -- Set as current session
+      local active = require("power-review").get_current_session()
+      if active and active.id ~= session.id then
+        vim.cmd("tabnew")
+      end
       local pr_mod = require("power-review")
       pr_mod._set_current_session(session)
 
@@ -193,20 +182,28 @@ function M.close_review(callback)
     return
   end
 
+  local state = require("power-review.tabs").current()
+  require("power-review.workspace").remember(session)
   -- Teardown UI
   local ui = require("power-review.ui")
   pcall(ui.teardown_all)
 
   -- Stop file watcher
   watcher.stop()
+  if state.previous_cwd and vim.fn.isdirectory(state.previous_cwd) == 1 then
+    vim.cmd("tcd " .. vim.fn.fnameescape(state.previous_cwd))
+  end
 
   -- Tell CLI to close (handles git cleanup)
   cli.close(session.pr_url, function(err)
     if err then
-      log.warn("CLI close warning: %s", err)
+      M._start_watcher(session)
+      callback(err)
+      return
     end
 
     pr_mod._set_current_session(nil)
+    state.previous_cwd = nil
     log.info("Review session closed: %s", session.id)
     callback(nil)
   end)
@@ -252,7 +249,7 @@ end
 ---@param session PowerReview.ReviewSession
 ---@param callback fun(err?: string, result?: PowerReview.SubmitResult)
 ---@param progress_cb? fun(status: string, pending_count: number)
-function M.submit_pending(session, callback, progress_cb)
+function M.submit_pending(session, callback, progress_cb, ids)
   local pending_count = 0
   for _, a in ipairs(session.draft_operations or {}) do
     if a.status == "pending" then
@@ -276,11 +273,10 @@ function M.submit_pending(session, callback, progress_cb)
       return
     end
 
-    -- Reload session to get updated draft statuses
-    M._reload_current_session(session.pr_url, result)
-
-    callback(nil, result)
-  end)
+    M.reload_async(session.pr_url, function()
+      callback(nil, result)
+    end)
+  end, ids, session.revision)
 end
 
 --- Retry failed submissions (re-submit all pending).
@@ -288,8 +284,17 @@ end
 ---@param failed_drafts table[]
 ---@param callback fun(err?: string, result?: PowerReview.SubmitResult)
 function M.retry_failed_submissions(session, failed_drafts, callback)
-  -- Just re-submit; the CLI will pick up any still-pending drafts
-  M.submit_pending(session, callback)
+  local ids = {}
+  for _, failure in ipairs(failed_drafts) do
+    if failure.operation_id then
+      table.insert(ids, failure.operation_id)
+    end
+  end
+  if #ids == 0 then
+    callback("No failed operation IDs")
+    return
+  end
+  M.submit_pending(session, callback, nil, ids)
 end
 
 --- Set the review vote.
@@ -305,10 +310,9 @@ function M.set_vote(session, vote, callback)
       return
     end
 
-    -- Reload session to get updated vote
-    M._reload_current_session(session.pr_url)
-
-    callback(nil, true)
+    M.reload_async(session.pr_url, function()
+      callback(nil, true)
+    end)
   end)
 end
 
@@ -334,17 +338,8 @@ function M.sync_threads(callback)
 
     local thread_count = result and result.thread_count or 0
 
-    -- Reload session to get updated threads
-    M._reload_current_session(session.pr_url, result)
-
-    -- Refresh UI
-    require("power-review.ui.signs").refresh()
-    local comments_panel = require("power-review.ui.comments_panel")
-    if comments_panel.is_visible() then
-      local updated_session = pr_mod.get_current_session()
-      if updated_session then
-        comments_panel.refresh(updated_session)
-      end
+    if result and result.warning then
+      vim.notify(result.warning, vim.log.levels.WARN)
     end
 
     -- Check if a new iteration was detected during sync
@@ -365,7 +360,9 @@ function M.sync_threads(callback)
     log.info("Synced %d remote thread(s)", thread_count)
     progress.done(handle, string.format("Synced %d thread(s)", thread_count))
     require("power-review.notifications").sync_complete(thread_count)
-    callback(nil, thread_count)
+    M.reload_async(session.pr_url, function(reload_err)
+      callback(reload_err, thread_count)
+    end)
   end)
 end
 
@@ -383,6 +380,10 @@ function M.get_all_threads(session)
       file_path = thread.file_path,
       line_start = thread.line_start,
       line_end = thread.line_end,
+      left_line_start = thread.left_line_start,
+      left_line_end = thread.left_line_end,
+      col_start = thread.col_start,
+      col_end = thread.col_end,
       status = thread.status,
       comments = thread.comments or {},
       is_deleted = thread.is_deleted,
@@ -472,14 +473,7 @@ function M.mark_reviewed(file_path, callback)
       return
     end
 
-    -- Reload session to get updated review state
-    M._reload_current_session(session.pr_url, _result)
-
-    -- Refresh all file list UIs
-    require("power-review.ui").refresh_neotree()
-
-    log.info("Marked as reviewed: %s", file_path)
-    callback(nil)
+    M.reload_async(session.pr_url, callback)
   end)
 end
 
@@ -500,11 +494,7 @@ function M.unmark_reviewed(file_path, callback)
       return
     end
 
-    M._reload_current_session(session.pr_url, _result)
-    require("power-review.ui").refresh_neotree()
-
-    log.info("Unmarked as reviewed: %s", file_path)
-    callback(nil)
+    M.reload_async(session.pr_url, callback)
   end)
 end
 
@@ -544,11 +534,7 @@ function M.mark_all_reviewed(callback)
       return
     end
 
-    M._reload_current_session(session.pr_url, _result)
-    require("power-review.ui").refresh_neotree()
-
-    log.info("Marked all %d files as reviewed", #session.files)
-    callback(nil)
+    M.reload_async(session.pr_url, callback)
   end)
 end
 
@@ -569,12 +555,6 @@ function M.check_iteration(callback)
       return
     end
 
-    -- Reload session to get updated iteration/review state
-    M._reload_current_session(session.pr_url, result)
-
-    -- Refresh all UIs
-    require("power-review.ui").refresh_neotree()
-
     if result and result.has_new_iteration then
       local changed_count = result.changed_files and #result.changed_files or 0
       local msg = string.format(
@@ -589,7 +569,9 @@ function M.check_iteration(callback)
     end
 
     log.info("Iteration check complete: has_new=%s", tostring(result and result.has_new_iteration or false))
-    callback(nil, result)
+    M.reload_async(session.pr_url, function(reload_err)
+      callback(reload_err, result)
+    end)
   end)
 end
 
@@ -607,25 +589,7 @@ function M.iteration_diff(file_path, callback)
     return
   end
 
-  -- We need the reviewed_source_commit and current source_commit
-  if not session.reviewed_source_commit then
-    callback("No previous review point found. Mark files as reviewed first, then check for new iterations.")
-    return
-  end
-
-  if not session.source_commit then
-    callback("No current source commit found. Try syncing first.")
-    return
-  end
-
-  if session.reviewed_source_commit == session.source_commit then
-    callback("No iteration changes. The reviewed commit matches the current commit.")
-    return
-  end
-
-  -- Open a native diff between the two commits for this file
-  local diff_mod = require("power-review.ui.diff")
-  diff_mod.open_iteration_diff(session, file_path, session.reviewed_source_commit, session.source_commit, callback)
+  require("power-review.ui.diff").open_file(session, file_path, callback, { since = true })
 end
 
 -- ===== Internal helpers =====
@@ -633,10 +597,30 @@ end
 --- Navigate to the review location (worktree or repo root).
 ---@param session PowerReview.ReviewSession
 function M._navigate_to_review(session)
+  local state = require("power-review.tabs").current()
+  state.previous_cwd = state.previous_cwd or vim.fn.getcwd()
+  if session.git_warning then
+    vim.notify(session.git_warning, vim.log.levels.WARN)
+  end
+  require("power-review.workspace").restore(session)
   if session.worktree_path and vim.fn.isdirectory(session.worktree_path) == 1 then
     vim.cmd("tcd " .. vim.fn.fnameescape(session.worktree_path))
     log.info("Working directory set to worktree: %s", session.worktree_path)
+  elseif session.repo_path and vim.fn.isdirectory(session.repo_path) == 1 then
+    vim.cmd("tcd " .. vim.fn.fnameescape(session.repo_path))
   end
+end
+
+function M.reload_async(pr_url, callback)
+  cli.get_session(pr_url, function(err, updated)
+    if updated then
+      require("power-review")._set_current_session(updated)
+      watcher.render(require("power-review.tabs").current())
+    end
+    if callback then
+      callback(err)
+    end
+  end)
 end
 
 --- Reload the current session from CLI after a mutation.

@@ -247,6 +247,10 @@ function M.add_comment(opts)
 
   comment_float.open_comment_editor({
     file_path = file_path,
+    side = vim.b[bufnr].power_review_side or "right",
+    expected_commit = vim.b[bufnr].power_review_source,
+    base_iteration = vim.b[bufnr].power_review_base_iteration,
+    initial_body = opts.initial_body,
     line = line_start,
     line_end = line_end,
     col_start = col_start,
@@ -273,6 +277,9 @@ end
 ---@param line number Cursor line (1-indexed)
 ---@return boolean
 local function draft_matches_line(draft, line)
+  if (draft.side or "right") ~= (vim.b.power_review_side or "right") then
+    return false
+  end
   if not draft.line_start then
     return false
   end
@@ -406,12 +413,7 @@ function M.delete_comment_at_cursor()
   local function do_delete(draft)
     vim.ui.input({ prompt = "Delete draft? (y/n): " }, function(input)
       if input == "y" or input == "Y" then
-        local ok_del, err = pr.api.delete_draft_comment(draft.id)
-        if ok_del then
-          log.info("Draft deleted")
-        else
-          log.error("Failed to delete draft: %s", err or "unknown")
-        end
+        require("power-review.cli").draft_action("delete", draft.id)
       end
     end)
   end
@@ -476,13 +478,7 @@ function M.approve_comment_at_cursor()
   end
 
   local function do_approve(draft)
-    local ok_appr, err = pr.api.approve_draft(draft.id)
-    if ok_appr then
-      log.info("Draft approved (now pending)")
-      M.refresh_neotree()
-    else
-      log.error("Failed to approve: %s", err or "unknown")
-    end
+    require("power-review.cli").draft_action("approve", draft.id)
   end
 
   if #line_drafts == 1 then
@@ -546,13 +542,7 @@ function M.unapprove_comment_at_cursor()
   end
 
   local function do_unapprove(draft)
-    local ok_un, err = pr.api.unapprove_draft(draft.id)
-    if ok_un then
-      log.info("Draft unapproved (back to draft)")
-      M.refresh_neotree()
-    else
-      log.error("Failed to unapprove: %s", err or "unknown")
-    end
+    require("power-review.cli").draft_action("unapprove", draft.id)
   end
 
   if #pending_drafts == 1 then
@@ -849,7 +839,12 @@ function M.teardown_all()
   -- 4. Detach all signs and clear extmarks
   local ok_signs, signs_mod = pcall(require, "power-review.ui.signs")
   if ok_signs then
-    pcall(signs_mod.detach_all)
+    local session = require("power-review").get_current_session()
+    for buf, info in pairs(signs_mod._attached_bufs) do
+      if session and info.session_id == session.id then
+        pcall(signs_mod.detach, buf)
+      end
+    end
   end
 
   -- 5. Close neo-tree power_review source if open
@@ -866,9 +861,11 @@ function M.teardown_all()
     pcall(desc_mod.close)
   end
 
-  -- 7. Clean up all buffer keymaps
-  for bufnr, _ in pairs(M._keymap_bufs) do
-    M._keymap_bufs[bufnr] = nil
+  for _, name in ipairs({ "files_panel", "drafts" }) do
+    local panel = package.loaded["power-review.ui." .. name]
+    if panel and panel.is_visible() then
+      panel.close()
+    end
   end
 
   log.info("All PowerReview UI elements closed")

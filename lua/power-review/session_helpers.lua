@@ -183,14 +183,15 @@ end
 ---@return table<number, string> bucket_by_comment_id Empty if no deltas / silent priming.
 function M.get_new_replies_lookup(session)
   local lookup = {}
-  local deltas = session.last_deltas
+  local deltas = session.unread or session.last_deltas
   if type(deltas) ~= "table" then
     return lookup
   end
   local function fill(list, bucket)
     for _, entry in ipairs(list or {}) do
       if entry.comment_id then
-        lookup[entry.comment_id] = bucket
+        local key = entry.thread_id and (entry.thread_id .. ":" .. entry.comment_id) or entry.comment_id
+        lookup[key] = bucket
       end
     end
   end
@@ -207,8 +208,11 @@ end
 ---@param lookup table<number, string> from `get_new_replies_lookup`
 ---@param comment_id number
 ---@return boolean
-function M.is_new_reply(lookup, comment_id)
-  local bucket = lookup[comment_id]
+function M.is_new_reply(lookup, comment_id, thread_id)
+  if comment_id == nil then
+    return false
+  end
+  local bucket = (thread_id and lookup[thread_id .. ":" .. comment_id]) or lookup[comment_id]
   return bucket ~= nil and bucket ~= "self_echo"
 end
 
@@ -219,7 +223,7 @@ end
 function M.count_new_replies_on_thread(lookup, thread)
   local count = 0
   for _, c in ipairs(thread.comments or {}) do
-    if M.is_new_reply(lookup, c.id) then
+    if M.is_new_reply(lookup, c.id, thread.id) then
       count = count + 1
     end
   end

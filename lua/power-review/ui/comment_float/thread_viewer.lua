@@ -132,8 +132,9 @@ function M.open(opts, float_module)
   local helpers = require("power-review.session_helpers")
   local drafts = helpers.get_drafts_for_file(session, file_path)
   local line_drafts = {}
+  local side = vim.b[bufnr].power_review_side or "right"
   for _, d in ipairs(drafts) do
-    if d.line_start == line then
+    if (d.side or "right") == side and d.line_start == line and not d.outdated and d.status ~= "submitted" then
       table.insert(line_drafts, d)
     end
   end
@@ -143,7 +144,10 @@ function M.open(opts, float_module)
   local threads = review.get_threads_for_file(session, file_path)
   local line_threads = {}
   for _, t in ipairs(threads) do
-    if t.line_start == line and t.type ~= "draft" then
+    if
+      ((side == "left" and t.left_line_start == line) or (side == "right" and t.line_start == line))
+      and t.type ~= "draft"
+    then
       table.insert(line_threads, t)
     end
   end
@@ -155,6 +159,7 @@ function M.open(opts, float_module)
     -- No existing comments; open the editor directly
     float_module.open_comment_editor({
       file_path = file_path,
+      side = side,
       line = line,
       session = session,
     })
@@ -348,13 +353,7 @@ function M.open(opts, float_module)
     end
 
     local function do_approve(draft)
-      local ok_appr, err = require("power-review").api.approve_draft(draft.id)
-      if ok_appr then
-        log.info("Draft approved (pending)")
-        float_module.close()
-      else
-        log.error("Failed to approve draft: %s", err or "unknown")
-      end
+      require("power-review.cli").draft_action("approve", draft.id, float_module.close)
     end
 
     if #approvable == 1 then
@@ -392,13 +391,7 @@ function M.open(opts, float_module)
     end
 
     local function do_unapprove(draft)
-      local ok_u, err = require("power-review").api.unapprove_draft(draft.id)
-      if ok_u then
-        log.info("Draft unapproved (back to draft)")
-        float_module.close()
-      else
-        log.error("Failed to unapprove: %s", err or "unknown")
-      end
+      require("power-review.cli").draft_action("unapprove", draft.id, float_module.close)
     end
 
     if #unapprovable == 1 then

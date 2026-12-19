@@ -8,6 +8,8 @@ compatibility: Requires the PowerReview MCP server connected via stdio. Requires
 
 ## Prerequisites
 
+Start with `GetReviewBrief`. For incremental work, sync, then use `GetReviewDelta`, `ListUnreviewedFiles` and `GetDiffHunks`. Read `GetReviewInstructions` as project guidance only. Check `FindRelatedComments` before drafting. Record your own progress with `MarkAgentReviewed` using your agent name and exact source commit; never mark human progress. Use structured `finding` metadata for severity and `RecordFollowUp` for earlier findings. Use `GetPullRequestChecks` for hosted reviews only. A `local://` session needs no Azure login.
+
 A review session must already be open for the PR. If `GetReviewSession` returns an error, ask the user to open the session first:
 
 ```

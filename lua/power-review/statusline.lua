@@ -72,11 +72,14 @@ function M.get()
 
   local parts = {}
   -- Review mode icon + PR identifier
-  table.insert(parts, string.format(" PR #%d", session.pr_id))
+  table.insert(
+    parts,
+    session.local_review and (" Local " .. session.local_review.mode) or string.format(" PR #%d", session.pr_id)
+  )
 
   -- Iteration number (if tracked)
-  if session.reviewed_iteration_id and session.reviewed_iteration_id > 0 then
-    table.insert(parts, string.format("#%d", session.reviewed_iteration_id))
+  if session.iteration_id and session.iteration_id > 0 then
+    table.insert(parts, string.format("#%d", session.iteration_id))
   end
 
   -- Review progress (if any files have been reviewed or changed)
@@ -110,7 +113,9 @@ function M.get()
     if counts.actions_pending > 0 then
       table.insert(draft_parts, counts.actions_pending .. " action pending")
     end
-    table.insert(parts, "[" .. table.concat(draft_parts, ", ") .. "]")
+    if #draft_parts > 0 then
+      table.insert(parts, "[" .. table.concat(draft_parts, ", ") .. "]")
+    end
   end
 
   -- Per-file comment count for current buffer

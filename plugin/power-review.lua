@@ -74,6 +74,12 @@ local function handle_submit()
 
   local helpers = require("power-review.session_helpers")
   local counts = helpers.get_draft_counts(session)
+  counts.pending = counts.pending + counts.actions_pending
+  counts.draft = counts.draft + counts.actions_draft
+  if session.local_review then
+    vim.notify("[PowerReview] Local review: export drafts or transfer them to a PR.", vim.log.levels.INFO)
+    return
+  end
 
   if counts.pending == 0 then
     if counts.draft > 0 then
@@ -91,7 +97,11 @@ local function handle_submit()
   end
 
   vim.ui.input({
-    prompt = string.format("Submit %d pending comment(s) to remote? (y/n): ", counts.pending),
+    prompt = string.format(
+      "Submit %d operation(s), including %d action(s), to remote? (y/n): ",
+      counts.pending,
+      counts.actions_pending
+    ),
   }, function(input)
     if input ~= "y" and input ~= "Y" then
       vim.notify("[PowerReview] Submit cancelled", vim.log.levels.INFO)
@@ -106,6 +116,13 @@ local function handle_submit()
       end)
     end
 
+    if pr.get_current_session() ~= session then
+      vim.notify(
+        "[PowerReview] Session changed during confirmation. Check pending operations again.",
+        vim.log.levels.WARN
+      )
+      return
+    end
     pr.api.submit_pending(function(err, result)
       vim.schedule(function()
         if not result then
@@ -165,13 +182,9 @@ local function handle_approve(args)
   local pr = require("power-review")
   local draft_id = args[2]
   if draft_id then
-    local ok_appr, err = pr.api.approve_draft(draft_id)
-    if ok_appr then
+    require("power-review.cli").draft_action("approve", draft_id, function()
       vim.notify("[PowerReview] Draft approved (now pending)", vim.log.levels.INFO)
-      require("power-review.ui").refresh_neotree()
-    else
-      vim.notify("[PowerReview] " .. (err or "Failed to approve"), vim.log.levels.ERROR)
-    end
+    end)
   else
     require("power-review.ui").approve_comment_at_cursor()
   end
@@ -183,6 +196,7 @@ local function handle_approve_all()
   local helpers = require("power-review.session_helpers")
   local session = pr.get_current_session()
   local counts = helpers.get_draft_counts(session)
+  counts.draft = counts.draft + counts.actions_draft
   if counts.draft == 0 then
     vim.notify("[PowerReview] No drafts to approve", vim.log.levels.INFO)
     return
@@ -191,9 +205,9 @@ local function handle_approve_all()
     prompt = string.format("Approve all %d draft(s)? (y/n): ", counts.draft),
   }, function(input)
     if input == "y" or input == "Y" then
-      local count = pr.api.approve_all_drafts()
-      vim.notify(string.format("[PowerReview] Approved %d draft(s)", count), vim.log.levels.INFO)
-      require("power-review.ui").refresh_neotree()
+      require("power-review.cli").draft_action("approve-all", nil, function(result)
+        vim.notify(string.format("[PowerReview] Approved %d operation(s)", result.approved), vim.log.levels.INFO)
+      end, session.revision)
     end
   end)
 end
@@ -542,6 +556,46 @@ local commands = {
     requires_session = true,
   },
 }
+
+for _, name in ipairs({
+  "inbox",
+  "local",
+  "dashboard",
+  "pr",
+  "commits",
+  "preview",
+  "transfer",
+  "readiness",
+  "catchup",
+  "checks",
+  "proposals",
+  "findings",
+  "unresolved",
+  "search",
+  "ack",
+  "replies",
+  "history",
+  "iterations",
+  "compare",
+  "suggest",
+  "template",
+  "permalink",
+  "diagnostics",
+  "undo",
+  "reanchor",
+  "worktree",
+  "work_items",
+  "doctor",
+  "unreviewed",
+  "hunks",
+}) do
+  commands[name] = {
+    requires_session = name ~= "inbox" and name ~= "local" and name ~= "doctor" and name ~= "pr",
+    handler = function(args, opts)
+      require("power-review.workspace").dispatch(name, args, opts)
+    end,
+  }
+end
 
 -- Sorted list of subcommand names for tab completion
 local subcommand_names = {}

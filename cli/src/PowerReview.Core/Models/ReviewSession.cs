@@ -4,11 +4,26 @@ namespace PowerReview.Core.Models;
 
 /// <summary>
 /// The complete review session persisted to disk.
-/// This is the v7 session format — the source of truth for all review state.
+/// The persisted review state. Client-specific presentation belongs outside this model.
 /// </summary>
 public sealed class ReviewSession
 {
-    public const int CurrentVersion = 8;
+    public const int CurrentVersion = 9;
+
+    [JsonPropertyName("revision")]
+    public long Revision { get; set; }
+
+    [JsonPropertyName("local_review")]
+    public LocalReview? LocalReview { get; set; }
+
+    [JsonPropertyName("history")]
+    public List<ReviewEvent> History { get; set; } = [];
+
+    [JsonPropertyName("deleted_drafts")]
+    public Dictionary<string, DraftOperation> DeletedDrafts { get; set; } = new();
+
+    [JsonPropertyName("checks")]
+    public CheckReport? Checks { get; set; }
 
     [JsonPropertyName("version")]
     public int Version { get; set; } = CurrentVersion;
@@ -127,6 +142,14 @@ public sealed class ProviderInfo
 /// </summary>
 public sealed class PullRequestInfo
 {
+    [JsonPropertyName("fork_url")]
+    public string? ForkUrl { get; set; }
+
+    [JsonPropertyName("project_id")]
+    public string? ProjectId { get; set; }
+
+    [JsonPropertyName("repository_id")]
+    public string? RepositoryId { get; set; }
     [JsonPropertyName("id")]
     public int Id { get; set; }
 
@@ -178,6 +201,12 @@ public sealed class PullRequestInfo
 /// </summary>
 public sealed class GitInfo
 {
+    [JsonPropertyName("worktree_commit")]
+    public string? WorktreeCommit { get; set; }
+
+    [JsonPropertyName("warning")]
+    public string? Warning { get; set; }
+
     [JsonPropertyName("repo_path")]
     public string? RepoPath { get; set; }
 
@@ -193,6 +222,12 @@ public sealed class GitInfo
 /// </summary>
 public sealed class ThreadsInfo
 {
+    [JsonPropertyName("snapshot_initialized")]
+    public bool SnapshotInitialized { get; set; }
+
+    [JsonPropertyName("unread")]
+    public ReplyDeltas? Unread { get; set; }
+
     /// <summary>
     /// When threads were last synced from the remote provider.
     /// Null means threads have never been synced.

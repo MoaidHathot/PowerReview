@@ -25,7 +25,9 @@ public sealed class DraftTools
         [Description("Optional end line for range comments (1-indexed)")] int? lineEnd = null,
         [Description("Optional starting column (character offset) within the start line for highlighting a specific word or expression")] int? colStart = null,
         [Description("Optional ending column (character offset) within the end line")] int? colEnd = null,
-        [Description("Optional name identifying this agent (e.g. 'SecurityReviewer', 'StyleChecker'). Helps distinguish comments when multiple AI agents review the same PR.")] string? agentName = null)
+        [Description("Optional name identifying this agent.")] string? agentName = null,
+        [Description("Use left for deleted code or right for the source revision.")] string side = "right",
+        [Description("Optional severity, category, confidence and blocking flag.")] Finding? finding = null)
     {
         try
         {
@@ -40,6 +42,8 @@ public sealed class DraftTools
                 Body = body,
                 Author = DraftAuthor.Ai,
                 AuthorName = agentName,
+                Side = side,
+                Finding = finding,
             });
 
             return ToolHelpers.ToJson(new

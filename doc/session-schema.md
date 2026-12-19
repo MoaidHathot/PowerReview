@@ -1,9 +1,9 @@
-# PowerReview Session File Schema (v8)
+# PowerReview Session File Schema (v9)
 
 This document defines the JSON schema for PowerReview session state files as stored by the CLI tool.
-External tools that create or consume these files **must** conform to this specification.
+Treat the files as read-only. Use `powerreview contract` for the authoritative JSON Schema and [the client protocol](workspace.md) to mutate the session. CLI and persisted enums use .NET names (`Draft`, `Pending`, `Submitted`, `Ai`, `User`). Earlier examples below illustrate legacy spellings.
 
-> **Neovim adapter**: The CLI outputs v8 (nested) JSON. The Neovim plugin's `cli.adapt_session()` converts
+> **Neovim adapter**: The CLI outputs v9 (nested) JSON. The Neovim plugin's `cli.adapt_session()` converts
 > this to a flat v2-compatible shape for UI code. See `lua/power-review/cli.lua` for the mapping.
 
 ## File Location
@@ -40,11 +40,16 @@ Writes are atomic: data is written to a `.tmp` file first, then renamed to the f
 
 ## Top-Level Object: `ReviewSession`
 
-The v7 format uses a nested structure with logical groupings.
+The session uses a nested structure with logical groupings.
 
 | Field          | Type                             | Required | Description                                           |
 |----------------|----------------------------------|----------|-------------------------------------------------------|
-| `version`      | `number`                         | yes      | Schema version. Must be `8`.                          |
+| `version`      | `number`                         | yes      | Schema version. Current version is `9`. |
+| `revision` | `number` | yes | Incremented on each save. Use for optimistic approval and submission. |
+| `history` | `ReviewEvent[]` | yes | Iteration, progress and draft lifecycle events. |
+| `deleted_drafts` | `object` | yes | Last 100 locally deleted draft operations, keyed by UUID. |
+| `local_review` | `LocalReview` | no | Pinned Git comparison mode and input refs. |
+| `checks` | `CheckReport` | no | Last build and policy report for the current commit. |
 | `id`           | `string`                         | yes      | Session identifier.                                   |
 | `provider`     | `ProviderInfo`                   | yes      | Provider metadata.                                    |
 | `local_identity` | `LocalIdentity \| null`        | no       | Locally-resolved identity of the authenticated user. Captured on session open; null on legacy sessions until next sync or `pr identity --refresh`. |
@@ -210,10 +215,10 @@ unmark files that actually changed between iterations.
 
 When a new iteration is detected (via `check-iteration` or during `sync`), the system:
 
-1. Compares the new source commit against `reviewed_source_commit` using `git diff --name-only`.
+1. Compares consecutive source revisions with Git, Azure iteration changes, or recorded object IDs.
 2. Populates `changed_since_review` with the list of changed file paths.
 3. Removes any files in `reviewed_files` that appear in `changed_since_review` (smart reset).
-4. Updates `reviewed_iteration_id` and `reviewed_source_commit` to the new iteration's values.
+4. Retains outstanding changes and the last reviewed commit per file in `review.checkpoints`. Only marking a file advances that checkpoint. Each named agent has an independent `review.agent_checkpoints` map. `review.iterations` stores known comparison endpoints.
 
 Files that were not modified between iterations retain their "reviewed" mark.
 
@@ -254,7 +259,9 @@ Files that were not modified between iterations retain their "reviewed" mark.
 |---------------------------|-------------------------------------|----------|-----------------------------------------------------------------|
 | `items`                   | `CommentThread[]`                   | yes      | Array of remote comment threads.                                |
 | `synced_at`               | `string \| null`                    | no       | ISO 8601 UTC timestamp of last sync.                            |
-| `previous_sync_snapshot`  | `CommentSnapshotEntry[]`            | no (v8+) | Compact snapshot of comments from the previous sync, used by the reply-classifier to detect new/edited comments. Empty list = "no prior snapshot" (silent priming on next sync). |
+| `previous_sync_snapshot` | `CommentSnapshotEntry[]` | no (v8+) | Comments keyed by `(thread_id, comment_id)` and update timestamp. |
+| `snapshot_initialized` | `boolean` | yes | Distinguishes a synchronized empty PR from an uninitialized snapshot. |
+| `unread` | `ReplyDeltas` | no | Durable, actionable, unacknowledged replies across syncs. |
 | `thread_acks`             | `object`                            | no (v8+) | Per-thread acknowledgement watermarks. Keyed by thread id (as string). |
 | `last_deltas`             | `ReplyDeltas \| null`               | no (v8+) | Reply-classification result computed on the most recent sync. Null after silent priming. |
 
@@ -610,7 +617,7 @@ Proposals follow a lifecycle: `draft` -> `approved` -> `applied` (or `rejected`)
 | `status`            | `string`         | yes      | Proposal lifecycle status. See Proposal Status Values.                       |
 | `author`            | `string`         | yes      | Who created the proposal. See Draft Author Values.                           |
 | `author_name`       | `string \| null` | no       | Display name of the agent (e.g. "CodeFixer").                                |
-| `branch_name`       | `string`         | yes      | Temporary branch holding the fix commits (e.g. `powerreview/fix/thread-42`). |
+| `branch_name`       | `string`         | yes      | Session-owned fix branch (e.g. `powerreview/fix/123/thread-42`). |
 | `files_changed`     | `string[]`       | yes      | List of file paths modified by this fix.                                     |
 | `reply_draft_id`    | `string \| null` | no       | UUID of a linked draft reply. Auto-approved when proposal is approved.       |
 | `created_at`        | `string`         | yes      | ISO 8601 UTC timestamp.                                                      |
@@ -959,6 +966,10 @@ The Neovim plugin's `cli.adapt_session()` function converts the nested v7 format
 ---
 
 ## Schema Migrations
+
+### v8 → v9
+
+On load, derive initial human checkpoints from the old baseline and preserve unread replies from the last sync. New operations carry `side`, `base_iteration`, `reviewed_commit`, `outdated`, `submission_in_progress` and optional `finding` metadata. `fix_worktree.owned_branches` tracks ownership; historic unscoped branches are not automatically claimed. Proposals carry `base_commit`, `tip_commit`, `applied_commit`, `revisions`, `revision_request`, `conflict` and `validation`. Recreate unpinned legacy proposals on a session-owned branch before applying them. Migrated data is written on the next mutation.
 
 ### v3 -> v4
 

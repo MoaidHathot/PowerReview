@@ -54,21 +54,18 @@ public sealed class FixWorktreeService
 
         var session = LoadOrThrow(sessionId);
 
-        // If fix worktree already exists, validate and return it
-        if (session.FixWorktree != null)
-        {
-            if (Directory.Exists(session.FixWorktree.Path))
-            {
-                return new FixWorktreePrepareResult
-                {
-                    WorktreePath = session.FixWorktree.Path,
-                    BaseBranch = session.FixWorktree.BaseBranch,
-                    Created = false,
-                };
-            }
+        if (session.LocalReview != null || session.PullRequest.ForkUrl != null)
+            throw new FixWorktreeServiceException("Fix branches require a same-repository hosted PR.");
 
-            // Worktree directory was deleted externally — clean up and recreate
-            session.FixWorktree = null;
+        // If fix worktree already exists, validate and return it
+        if (session.FixWorktree != null && Directory.Exists(session.FixWorktree.Path))
+        {
+            return new FixWorktreePrepareResult
+            {
+                WorktreePath = session.FixWorktree.Path,
+                BaseBranch = session.FixWorktree.BaseBranch,
+                Created = false,
+            };
         }
 
         // We need a repo path to create worktrees from
@@ -80,54 +77,17 @@ public sealed class FixWorktreeService
         if (string.IsNullOrEmpty(sourceBranch))
             throw new FixWorktreeServiceException("PR source branch is not set.");
 
-        // Fetch the latest source branch
-        var branchManager = new BranchManager(repoPath);
-        await branchManager.FetchAsync(sourceBranch, "origin", ct);
-
         // Resolve the fix worktree path (honors absolute worktree_dir for external isolation)
         var fixDir = ResolveFixWorktreeDir();
-        var (worktreePath, _) = WorktreeManager.ResolveWorktreePath(
-            repoPath, fixDir, session.PullRequest.Id);
+        var worktreeManager = new WorktreeManager(repoPath, fixDir, alwaysSeparate: true);
+        var result = await worktreeManager.CreateAsync(sourceBranch, session.PullRequest.Id, ct, session.Iteration.SourceCommit);
+        var actualWorktreePath = result.WorktreePath;
 
-        // Create the worktree
-        var worktreeManager = new WorktreeManager(repoPath, fixDir);
-        var result = await worktreeManager.CreateAsync(sourceBranch, session.PullRequest.Id, ct);
-
-        // If reused main, we can't use the main repo for fixes — that defeats the purpose
-        if (result.ReusedMain)
-        {
-            // Force create a separate worktree by using a detached branch
-            var fixBaseBranch = $"powerreview/fix-base/{session.PullRequest.Id}";
-            var (success, _, stderr) = await GitOperations.TryRunAsync(
-                ["branch", fixBaseBranch, $"origin/{sourceBranch}"],
-                repoPath, ct: ct);
-
-            if (!success && !stderr.Contains("already exists", StringComparison.OrdinalIgnoreCase))
-            {
-                // Try without origin/ prefix
-                (success, _, stderr) = await GitOperations.TryRunAsync(
-                    ["branch", fixBaseBranch, sourceBranch],
-                    repoPath, ct: ct);
-
-                if (!success && !stderr.Contains("already exists", StringComparison.OrdinalIgnoreCase))
-                    throw new FixWorktreeServiceException($"Failed to create fix base branch: {stderr}");
-            }
-
-            // Ensure parent directory exists
-            var parentDir = Path.GetDirectoryName(worktreePath);
-            if (parentDir != null)
-                Directory.CreateDirectory(parentDir);
-
-            await GitOperations.RunAsync(
-                ["worktree", "add", worktreePath, fixBaseBranch],
-                repoPath, timeoutMs: 30_000, ct: ct);
-        }
-
-        var actualWorktreePath = result.ReusedMain ? worktreePath : result.WorktreePath;
-
-        // Record in session
+        // Keep branch ownership across recreation after an external removal.
         session.FixWorktree = new FixWorktreeInfo
         {
+            OwnedBranches = session.FixWorktree?.OwnedBranches ?? [],
+            IntegrationCommit = session.FixWorktree?.IntegrationCommit,
             Path = actualWorktreePath,
             BaseBranch = sourceBranch,
             CreatedAt = Timestamp(),
@@ -158,6 +118,7 @@ public sealed class FixWorktreeService
     /// <returns>The branch name created.</returns>
     public async Task<string> CreateFixBranchAsync(string sessionId, int threadId, CancellationToken ct = default)
     {
+        using var lck = _store.AcquireLock(sessionId);
         var session = LoadOrThrow(sessionId);
 
         if (session.FixWorktree == null)
@@ -169,16 +130,19 @@ public sealed class FixWorktreeService
             throw new FixWorktreeServiceException(
                 $"Fix worktree directory does not exist: {worktreePath}. Call PrepareAsync to recreate.");
 
-        var branchName = $"powerreview/fix/thread-{threadId}";
+        if (session.Proposals.Values.Any(p => p.Conflict) || await WorktreeManager.IsDirtyAsync(worktreePath, ct))
+            throw new FixWorktreeServiceException("Commit or stash outstanding edits before switching fix branches.");
+        var branchName = $"powerreview/fix/{session.PullRequest.Id}/thread-{threadId}";
 
         // Check if branch already exists
         var (exists, _, _) = await GitOperations.TryRunAsync(
-            ["rev-parse", "--verify", branchName],
+            ["rev-parse", "--verify", $"refs/heads/{branchName}"],
             worktreePath, ct: ct);
 
         if (exists)
         {
-            // Branch exists, just checkout
+            if (!session.FixWorktree.OwnedBranches.Contains(branchName))
+                throw new FixWorktreeServiceException($"Fix branch already exists outside this session: {branchName}");
             await GitOperations.RunAsync(
                 ["checkout", branchName],
                 worktreePath, ct: ct);
@@ -186,25 +150,9 @@ public sealed class FixWorktreeService
             return branchName;
         }
 
-        // Create new branch from the source branch
-        var sourceBranch = session.FixWorktree.BaseBranch;
-
-        // Try origin/sourceBranch first, fall back to sourceBranch
-        var (success, _1, stderr) = await GitOperations.TryRunAsync(
-            ["checkout", "-b", branchName, $"origin/{sourceBranch}"],
-            worktreePath, ct: ct);
-
-        if (!success)
-        {
-            (success, _, stderr) = await GitOperations.TryRunAsync(
-                ["checkout", "-b", branchName, sourceBranch],
-                worktreePath, ct: ct);
-
-            if (!success)
-                throw new FixWorktreeServiceException(
-                    $"Failed to create fix branch '{branchName}': {stderr}");
-        }
-
+        await GitOperations.RunAsync(["checkout", "-b", branchName, session.Iteration.SourceCommit ?? "HEAD"], worktreePath, ct: ct);
+        session.FixWorktree.OwnedBranches.Add(branchName);
+        _store.Save(session);
         return branchName;
     }
 
@@ -223,46 +171,17 @@ public sealed class FixWorktreeService
         var worktreePath = session.FixWorktree.Path;
         var repoPath = session.Git.RepoPath ?? ".";
 
-        // Remove the worktree
-        if (Directory.Exists(worktreePath))
-        {
-            var worktreeManager = new WorktreeManager(repoPath, ResolveFixWorktreeDir());
-            try
-            {
-                await worktreeManager.RemoveAsync(worktreePath, ct);
-            }
-            catch
-            {
-                // Best effort — try direct delete
-                try { Directory.Delete(worktreePath, recursive: true); } catch { /* best effort */ }
-                await GitOperations.TryRunAsync(["worktree", "prune"], repoPath, 10_000, ct);
-            }
-        }
-
-        // Clean up fix branches
-        var (success, stdout, _) = await GitOperations.TryRunAsync(
-            ["branch", "--list", "powerreview/fix/*"],
-            repoPath, ct: ct);
-
-        if (success && !string.IsNullOrWhiteSpace(stdout))
-        {
-            foreach (var branch in stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            {
-                var trimmed = branch.Trim().TrimStart('*').Trim();
-                if (!string.IsNullOrEmpty(trimmed))
-                {
-                    await GitOperations.TryRunAsync(
-                        ["branch", "-D", trimmed],
-                        repoPath, ct: ct);
-                }
-            }
-        }
-
-        // Clean up fix-base branch
-        var fixBaseBranch = $"powerreview/fix-base/{session.PullRequest.Id}";
-        await GitOperations.TryRunAsync(
-            ["branch", "-D", fixBaseBranch],
-            repoPath, ct: ct);
+        if (session.Proposals.Values.Any(p => p.Status is ProposalStatus.Draft or ProposalStatus.Approved))
+            throw new FixWorktreeServiceException("Preserved fix worktree: proposals still need review or application.");
+        if (session.FixWorktree.IntegrationCommit is string applied && !(
+            await GitOperations.TryRunAsync(["merge-base", "--is-ancestor", applied, $"refs/remotes/origin/{session.PullRequest.SourceBranch}"], repoPath, ct: ct)).Success)
+            throw new FixWorktreeServiceException("Preserved local integration commits. Push and sync before cleanup.");
+        await new WorktreeManager(repoPath, ResolveFixWorktreeDir()).RemoveAsync(worktreePath, ct);
+        foreach (var branch in session.FixWorktree.OwnedBranches)
+            if (branch.StartsWith($"powerreview/fix/{session.PullRequest.Id}/", StringComparison.Ordinal))
+                await GitOperations.TryRunAsync(["branch", "-d", "--", branch], repoPath, ct: ct);
+        if (session.FixWorktree.IntegrationCommit is { } integrated)
+            await GitOperations.TryRunAsync(["update-ref", "-d", $"refs/heads/powerreview/applied/{session.PullRequest.Id}", integrated], repoPath, ct: ct);
 
         // Clear fix worktree from session
         session.FixWorktree = null;

@@ -9,6 +9,7 @@ namespace PowerReview.Cli;
 /// </summary>
 internal static class CliOutput
 {
+    internal static string Format { get; set; } = "json";
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -21,8 +22,34 @@ internal static class CliOutput
     /// </summary>
     internal static void WriteJson<T>(T value)
     {
+        if (Format != "json")
+        {
+            var data = JsonSerializer.SerializeToElement(value, JsonOptions);
+            Render(data, "", 0);
+            return;
+        }
         var json = JsonSerializer.Serialize(value, JsonOptions);
         Console.WriteLine(json);
+    }
+
+    private static void Render(JsonElement value, string name, int depth)
+    {
+        var indent = new string(' ', depth * 2);
+        var container = value.ValueKind is JsonValueKind.Array or JsonValueKind.Object;
+        if (name != "")
+        {
+            var label = name.Replace('_', ' ');
+            if (Format == "markdown") Console.WriteLine($"{indent}- **{label}**: {(container ? "" : value.ToString())}");
+            else Console.WriteLine($"{indent}{label,-24} {(container ? "" : value.ToString())}");
+        }
+        if (value.ValueKind == JsonValueKind.Object)
+            foreach (var field in value.EnumerateObject()) Render(field.Value, field.Name, depth + 1);
+        else if (value.ValueKind == JsonValueKind.Array)
+        {
+            var i = 0;
+            foreach (var item in value.EnumerateArray()) Render(item, (++i).ToString(), depth + 1);
+        }
+        else if (name == "") Console.WriteLine(value);
     }
 
     /// <summary>

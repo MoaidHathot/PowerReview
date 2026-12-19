@@ -26,7 +26,7 @@ CONTENTS                                             *power-review-contents*
 1. INTRODUCTION                                  *power-review-introduction*
 
 PowerReview.nvim is a Neovim plugin for reviewing Pull Requests from Azure
-DevOps (with GitHub support planned) directly inside your editor. It supports
+DevOps Services, Azure DevOps Server and local Git from your editor. It supports
 manual and LLM-assisted review with draft comment staging, rich UI panels,
 diff views, and an MCP server for external AI agent integration.
 
@@ -152,7 +152,7 @@ CLI Configuration File ~
 
   `auth.azdo.method`        "auto" | "az_cli" | "pat" (default: "auto")
   `auth.azdo.pat_env_var`   Env var name for AzDO PAT (default: "AZDO_PAT")
-  `auth.github.pat_env_var` Env var name for GitHub token (default: "GITHUB_TOKEN")
+  `providers.azdo.profiles` Organization and Server collection profiles.
   `git.strategy`            "worktree" | "checkout" (default: "worktree")
   `git.worktree_dir`        Directory hosting review worktrees. Relative
                             paths (default: ".power-review-worktrees") are
@@ -169,6 +169,26 @@ CLI Configuration File ~
 
 ==============================================================================
 5. COMMANDS                                          *power-review-commands*
+
+:PowerReview inbox [scope]                                 *:PowerReview-inbox*
+    Discover active PRs across profiles. Scopes: assigned, required, mine,
+    team, replies, rereview, recent, all. <CR> opens; R refreshes.
+
+:PowerReview local [mode]                                  *:PowerReview-local*
+    Use staged, working-tree, commit <ref>, or <base> [head].
+
+:PowerReview dashboard                                 *:PowerReview-dashboard*
+:PowerReview catchup                                     *:PowerReview-catchup*
+:PowerReview checks                                       *:PowerReview-checks*
+    Review overview, outstanding changes, and Azure build and policy results.
+
+:PowerReview proposals                                 *:PowerReview-proposals*
+    <CR> view diff; a approve; r reject; p apply; P apply and push; t test;
+    e edit; u register revision; s select file/hunks; R request changes.
+
+Other workspace commands: findings, diagnostics, unreviewed, hunks, history,
+iterations, compare, search, unresolved, replies, ack, suggest, template,
+permalink, undo, reanchor, worktree, work_items, doctor. See doc/workspace.md.
 
 All commands use the `:PowerReview` prefix.
 
@@ -489,17 +509,17 @@ The data directory is resolved in this order:
 
 SCHEMA OVERVIEW ~
                                                 *power-review-state-schema*
-The CLI outputs v6 JSON format with a nested structure (pull_request,
+The CLI outputs v9 JSON format with a nested structure (pull_request,
 provider, git, review, proposals groupings). The full schema is documented
 in `doc/session-schema.md`.
 
-The Neovim plugin adapter converts v4 to a flat Lua shape:
+The Neovim plugin adapter converts v9 to a flat Lua shape:
   - `pull_request.id` -> `pr_id`
   - `pull_request.title` -> `pr_title`
   - `provider.type` -> `provider_type`
   - `git.worktree_path` -> `worktree_path`
   - `threads.items` -> `threads` (array)
-  - `drafts` map `{uuid: draft}` -> `drafts` (sorted array)
+  - `draft_operations` map -> `draft_operations`, `drafts`, `draft_actions`
   - `vote` string enum -> numeric value
   - `review.reviewed_files` -> `reviewed_files`
   - `review.changed_since_review` -> `changed_since_review`

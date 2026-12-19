@@ -290,6 +290,96 @@ public class ReviewServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ReopenRestoresMissingWorktreeAndKeepsMainCheckoutOnItsBranch()
+    {
+        var initial = await CreateAndSaveGitBackedSessionAsync();
+        initial.Git.Strategy = GitStrategy.Worktree;
+        _store.Save(initial);
+        await RunGitAsync(["checkout", "main"], _repoDir);
+        var service = CreateService(new FakeProvider
+        {
+            PullRequest = new()
+            {
+                Id = 42,
+                SourceBranch = "feature/test",
+                TargetBranch = "main",
+                Title = "PR",
+            },
+            Files = initial.Files,
+            Iteration = initial.Iteration
+        });
+        var first = (await service.OpenAsync(TestPrUrl)).Session;
+        Assert.True(Directory.Exists(first.Git.WorktreePath));
+        await service.CloseAsync(TestPrUrl);
+        Assert.False(Directory.Exists(first.Git.WorktreePath));
+        var reopened = (await service.OpenAsync(TestPrUrl)).Session;
+        Assert.True(Directory.Exists(reopened.Git.WorktreePath));
+        Assert.Equal(first.Git.WorktreePath, reopened.Git.WorktreePath);
+        Assert.Equal(initial.Iteration.SourceCommit, await RunGitAsync(["rev-parse", "HEAD"], reopened.Git.WorktreePath!));
+        Assert.Equal("main", await RunGitAsync(["branch", "--show-current"], _repoDir));
+        await service.CloseAsync(TestPrUrl);
+    }
+
+    [Fact]
+    public async Task RefreshPreservesDraftWrittenWhileProviderCallIsInFlight()
+    {
+        var s = CreateAndSaveSession();
+        var provider = new FakeProvider
+        {
+            Files = s.Files,
+            Iteration = s.Iteration,
+            BeforeThreads = () => _sessionService.CreateDraft(s.Id, new() { Author = DraftAuthor.Ai, Body = "concurrent" }),
+        };
+        var updated = await CreateService(provider).RefreshAsync(TestPrUrl);
+        Assert.Contains(updated.DraftOperations.Values, o => o.Body == "concurrent");
+    }
+
+    [Fact]
+    public async Task InterruptedSubmissionRequiresReconciliationAndPreservesConcurrentFeedback()
+    {
+        var s = CreateAndSaveSession();
+        var draft = _sessionService.CreateDraft(s.Id, new() { Body = "publish" });
+        _sessionService.ApproveDraft(s.Id, draft.Id);
+        var provider = new FakeProvider
+        {
+            BeforePublish = () =>
+            {
+                _sessionService.CreateDraft(s.Id, new() { Body = "other client", Author = DraftAuthor.Ai });
+                throw new HttpRequestException("Response lost");
+            },
+        };
+        var service = CreateService(provider);
+        Assert.Equal(1, (await service.SubmitAsync(TestPrUrl)).Failed);
+        provider.BeforePublish = null;
+        Assert.Equal(1, (await service.SubmitAsync(TestPrUrl)).Failed);
+        Assert.Equal(1, provider.CreateThreadCalls);
+        Assert.Contains(_store.Load(s.Id)!.DraftOperations.Values, o => o.Body == "other client");
+        Assert.Equal(DraftStatus.Draft, service.Reconcile(TestPrUrl, draft.Id, false).Status);
+        _sessionService.ApproveDraft(s.Id, draft.Id);
+        Assert.Equal(1, (await service.SubmitAsync(TestPrUrl)).Submitted);
+    }
+
+    [Fact]
+    public async Task PartialFailureRetriesOnlyRequestedOperationEvenAfterNewApproval()
+    {
+        var s = CreateAndSaveSession();
+        var first = _sessionService.CreateDraft(s.Id, new() { Body = "one" });
+        var second = _sessionService.CreateDraft(s.Id, new() { Body = "two" });
+        _sessionService.ApproveDraft(s.Id, first.Id);
+        _sessionService.ApproveDraft(s.Id, second.Id);
+        var provider = new FakeProvider { RejectBody = "two" };
+        var service = CreateService(provider);
+        var result = await service.SubmitAsync(TestPrUrl);
+        Assert.Equal(1, result.Submitted);
+        Assert.Equal(second.Id, result.Errors.Single().OperationId);
+        var third = _sessionService.CreateDraft(s.Id, new() { Body = "three" });
+        _sessionService.ApproveDraft(s.Id, third.Id);
+        provider.RejectBody = null;
+        Assert.Equal(1, (await service.SubmitAsync(TestPrUrl, ids: new HashSet<string> { second.Id })).Submitted);
+        Assert.Equal(DraftStatus.Pending, _store.Load(s.Id)!.DraftOperations[third.Id].Status);
+    }
+
+    [Fact]
     public async Task OpenAsync_NewSession_ReturnsOpenedAction()
     {
         var provider = new FakeProvider
@@ -664,6 +754,9 @@ public class ReviewServiceTests : IDisposable
         public int GetChangedFilesCalls { get; private set; }
         public int GetThreadsCalls { get; private set; }
         public int CreateThreadCalls { get; private set; }
+        public Action? BeforeThreads { get; set; }
+        public Action? BeforePublish { get; set; }
+        public string? RejectBody { get; set; }
         public int UpdateThreadStatusCalls { get; private set; }
         public int SetCommentReactionCalls { get; private set; }
         public ThreadStatus? LastThreadStatus { get; private set; }
@@ -684,12 +777,15 @@ public class ReviewServiceTests : IDisposable
         public Task<List<CommentThread>> GetThreadsAsync(int prId, CancellationToken ct = default)
         {
             GetThreadsCalls++;
+            BeforeThreads?.Invoke();
             return Task.FromResult(Threads);
         }
 
         public Task<CommentThread> CreateThreadAsync(int prId, CreateThreadRequest request, CancellationToken ct = default)
         {
             CreateThreadCalls++;
+            BeforePublish?.Invoke();
+            if (request.Body == RejectBody) throw new ReviewServiceException("rejected");
             return Task.FromResult(new CommentThread
             {
                 Id = CreateThreadCalls,

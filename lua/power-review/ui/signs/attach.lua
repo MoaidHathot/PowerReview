@@ -28,7 +28,7 @@ function M.attach(bufnr, file_path, session, build_indicators, set_indicators)
     session_id = session.id,
   }
 
-  local indicators = build_indicators(session, file_path)
+  local indicators = build_indicators(session, file_path, vim.b[bufnr].power_review_side)
   set_indicators(bufnr, indicators)
 
   local ui = require("power-review.ui")
@@ -84,7 +84,7 @@ function M.refresh(build_indicators, set_indicators)
 
   for bufnr, info in pairs(M.attached_bufs) do
     if info.session_id == session.id then
-      local indicators = build_indicators(session, info.file_path)
+      local indicators = build_indicators(session, info.file_path, vim.b[bufnr].power_review_side)
       set_indicators(bufnr, indicators)
     end
   end
@@ -101,12 +101,10 @@ function M.refresh_file(file_path, build_indicators, set_indicators)
     return
   end
 
-  local indicators = build_indicators(session, file_path)
-
   for bufnr, info in pairs(M.attached_bufs) do
     if info.file_path == file_path and info.session_id == session.id then
       if vim.api.nvim_buf_is_valid(bufnr) then
-        set_indicators(bufnr, indicators)
+        set_indicators(bufnr, build_indicators(session, file_path, vim.b[bufnr].power_review_side))
       end
     end
   end
@@ -121,6 +119,9 @@ function M.resolve_review_file_path(bufnr, session)
     return nil
   end
 
+  if vim.b[bufnr].power_review_path then
+    return vim.b[bufnr].power_review_path
+  end
   local buf_name = vim.api.nvim_buf_get_name(bufnr)
   if buf_name == "" then
     return nil
@@ -129,6 +130,9 @@ function M.resolve_review_file_path(bufnr, session)
   buf_name = buf_name:gsub("\\", "/")
 
   local bases = {}
+  if session.repo_path then
+    table.insert(bases, (session.repo_path:gsub("\\", "/")))
+  end
   if session.worktree_path then
     table.insert(bases, (session.worktree_path:gsub("\\", "/")))
   end
@@ -171,7 +175,8 @@ function M._is_review_file(session, rel_path)
   rel_path = rel_path:gsub("\\", "/")
 
   -- Rebuild the set if the session changed
-  if M._file_set_session_id ~= session.id or not M._file_set then
+  if M._file_set_session_id ~= session.id or M._revision ~= session.revision or not M._file_set then
+    M._revision = session.revision
     M._file_set = {}
     for _, file in ipairs(session.files) do
       local fp = file.path:gsub("\\", "/")

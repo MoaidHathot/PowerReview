@@ -14,23 +14,6 @@ function M.is_available()
   return ok
 end
 
---- Strip refs/heads/ prefix from branch names.
----@param branch string
----@return string
-local function normalize_branch(branch)
-  return (branch:gsub("^refs/heads/", ""))
-end
-
---- Get the working directory for diff operations.
----@param session PowerReview.ReviewSession
----@return string
-local function get_diff_cwd(session)
-  if session.worktree_path and vim.fn.isdirectory(session.worktree_path) == 1 then
-    return session.worktree_path
-  end
-  return vim.fn.getcwd()
-end
-
 -- ============================================================================
 -- Changed files picker
 -- ============================================================================
@@ -54,9 +37,6 @@ function M.changed_files(opts)
   opts = opts or {}
 
   local icon_map = { add = "A", edit = "M", delete = "D", rename = "R" }
-  local diff_cwd = get_diff_cwd(session)
-  local target = normalize_branch(session.target_branch)
-  local source = normalize_branch(session.source_branch)
   local helpers = require("power-review.session_helpers")
 
   -- Build entries: display string -> file object mapping
@@ -103,25 +83,15 @@ function M.changed_files(opts)
     vim.api.nvim_buf_set_lines(tmpbuf, 0, -1, false, { "Loading diff..." })
     self:set_preview_buf(tmpbuf)
 
-    -- Run git diff async
-    local git_cmd = { "git", "diff", target .. ".." .. source, "--", file.path }
-    vim.system(
-      git_cmd,
-      { cwd = diff_cwd, text = true },
-      vim.schedule_wrap(function(result)
-        if not vim.api.nvim_buf_is_valid(tmpbuf) then
+    self.review_path = file.path
+    require("power-review.cli").run_async(
+      { "diff", "--pr-url", session.pr_url, "--file", file.path },
+      vim.schedule_wrap(function(err, result)
+        if not vim.api.nvim_buf_is_valid(tmpbuf) or self.review_path ~= file.path then
           return
         end
 
-        local diff_lines = {}
-        if result.code == 0 and result.stdout and result.stdout ~= "" then
-          for line in (result.stdout .. "\n"):gmatch("([^\n]*)\n") do
-            table.insert(diff_lines, line)
-          end
-          while #diff_lines > 0 and diff_lines[#diff_lines] == "" do
-            table.remove(diff_lines)
-          end
-        end
+        local diff_lines = vim.split(err or result.diff or "", "\n", { plain = true })
 
         if #diff_lines == 0 then
           if file.change_type == "add" then

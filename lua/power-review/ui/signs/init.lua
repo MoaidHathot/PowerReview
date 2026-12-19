@@ -56,6 +56,9 @@ function M.attach(bufnr, file_path, session)
 end
 
 function M.detach(bufnr)
+  if vim.api.nvim_buf_is_valid(bufnr) then
+    vim.diagnostic.reset(extmarks.diagnostics_ns, bufnr)
+  end
   attach_mod.detach(bufnr, extmarks.ns)
 end
 
@@ -91,7 +94,7 @@ function M.get_indicators_at_line(bufnr, line)
     return {}
   end
 
-  local all_indicators = indicators_mod.build(session, info.file_path)
+  local all_indicators = indicators_mod.build(session, info.file_path, vim.b[bufnr].power_review_side)
   local at_line = {}
   for _, ind in ipairs(all_indicators) do
     if ind.line == line then

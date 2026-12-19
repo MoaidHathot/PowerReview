@@ -124,6 +124,7 @@ public enum GitStrategy
     Worktree,
     Clone,
     Cwd,
+    Checkout = Clone,
 }
 
 /// <summary>
@@ -153,4 +154,5 @@ public enum ProviderType
 {
     AzDo,
     GitHub,
+    Local,
 }

@@ -8,6 +8,8 @@ compatibility: Requires the PowerReview MCP server connected via stdio. Requires
 
 ## Prerequisites
 
+Start with `GetReviewBrief` and check capabilities before preparing a fix. `GetNewReplies` now reads persistent unread replies even if the last sync delta was empty. Use `GetProposalContext` to check existing revisions and user requests. Use the exact branch returned by `CreateFixBranch`; never guess a branch name. Leave approval, test execution, application and publishing to the human.
+
 A review session must already be open for the PR. If `GetReviewSession` returns an error, ask the user to open the session first:
 
 ```

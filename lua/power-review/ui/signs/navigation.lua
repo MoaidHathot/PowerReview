@@ -22,7 +22,7 @@ function M.goto_next(direction, attached_bufs, build_indicators)
     return
   end
 
-  local indicators = build_indicators(session, info.file_path)
+  local indicators = build_indicators(session, info.file_path, vim.b[vim.api.nvim_get_current_buf()].power_review_side)
   if #indicators == 0 then
     log.info("No comments in this file")
     return

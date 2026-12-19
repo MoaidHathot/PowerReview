@@ -21,6 +21,12 @@ public sealed class SessionService
         using var _ = _store.AcquireLock(sessionId);
         var session = LoadOrThrow(sessionId);
 
+        var operation = MakeComment(session, request);
+        return SaveNewOperation(session, operation);
+    }
+
+    private static DraftOperation MakeComment(ReviewSession session, CreateDraftOperationRequest request)
+    {
         var body = request.Body ?? "";
         if (string.IsNullOrWhiteSpace(body))
             throw new SessionServiceException("Comment body cannot be empty.");
@@ -39,6 +45,21 @@ public sealed class SessionService
         }
 
         var operation = CreateBaseOperation(DraftOperationType.Comment, request);
+        if (request.Side is not ("left" or "right")) throw new SessionServiceException("Side must be left or right.");
+        if (request.LineStart <= 0 || request.LineEnd < request.LineStart || request.ColStart <= 0 || request.ColEnd <= 0 ||
+            request.LineEnd.HasValue && !request.LineStart.HasValue)
+            throw new SessionServiceException("Invalid comment range.");
+        if (request.Finding is { } finding && (finding.Severity is not ("info" or "low" or "medium" or "high" or "critical")
+            || finding.Confidence is < 0 or > 1 || string.IsNullOrWhiteSpace(finding.Category)))
+            throw new SessionServiceException("Invalid severity, category or confidence.");
+        operation.Finding = request.Finding;
+        operation.ReviewedCommit = session.Iteration.SourceCommit;
+        if (request.ExpectedCommit != null && request.ExpectedCommit != operation.ReviewedCommit)
+            throw new SessionServiceException("The diff is no longer current. Reopen the current revision to comment.");
+        if (request.BaseIteration is int basis && (basis < 1 || basis > session.Iteration.Id))
+            throw new SessionServiceException("Invalid base iteration.");
+        operation.BaseIteration = request.BaseIteration;
+        operation.Side = request.Side;
         operation.FilePath = filePath;
         operation.LineStart = request.LineStart;
         operation.LineEnd = request.LineEnd;
@@ -46,7 +67,28 @@ public sealed class SessionService
         operation.ColEnd = request.ColEnd;
         operation.Body = body;
 
-        return SaveNewOperation(session, operation);
+        return operation;
+    }
+
+    public string[] CreateDraftBatch(string sessionId, IEnumerable<CreateDraftOperationRequest> requests,
+        DraftAuthor? author, string? expectedCommit = null)
+    {
+        using var lck = _store.AcquireLock(sessionId);
+        var session = LoadOrThrow(sessionId);
+        if (expectedCommit != null && expectedCommit != session.Iteration.SourceCommit)
+            throw new SessionServiceException("The reviewed commit has changed.");
+        var ids = new List<string>();
+        foreach (var request in requests)
+        {
+            if (ids.Count >= 100) throw new SessionServiceException("At most 100 drafts per batch.");
+            var op = MakeComment(session, request);
+            op.Author = author ?? op.Author;
+            var id = Guid.NewGuid().ToString("D");
+            session.DraftOperations.Add(id, op);
+            ids.Add(id);
+        }
+        if (ids.Count > 0) _store.Save(session);
+        return ids.ToArray();
     }
 
     public (string Id, DraftOperation Operation) CreateDraftReply(string sessionId, CreateDraftOperationRequest request)
@@ -151,6 +193,7 @@ public sealed class SessionService
         var session = LoadOrThrow(sessionId);
         var operation = GetOperationOrThrow(session, operationId);
 
+        if (operation.SubmissionInProgress) throw new SessionServiceException("Submission not yet reconciled.");
         if (!operation.IsComment)
             throw new SessionServiceException($"Cannot edit draft operation {operationId}: operation type is '{operation.OperationType}'");
 
@@ -173,6 +216,7 @@ public sealed class SessionService
 
         operation.Body = newBody;
         operation.UpdatedAt = Timestamp();
+        session.History.Add(new(operation.UpdatedAt, "edited", operation.FilePath, session.Iteration.SourceCommit, callerAuthor?.ToString() ?? "human", operationId));
         _store.Save(session);
         return operation;
     }
@@ -191,7 +235,7 @@ public sealed class SessionService
             throw new SessionServiceException(
                 $"Cannot delete draft {operationId}: status is '{operation.Status}' (only 'Draft' operations can be deleted)");
 
-        session.DraftOperations.Remove(operationId);
+        Archive(session, operationId);
         _store.Save(session);
     }
 
@@ -205,8 +249,10 @@ public sealed class SessionService
             throw new SessionServiceException(
                 $"Cannot approve draft {operationId}: status is '{operation.Status}' (expected 'Draft')");
 
+        if (operation.Outdated) throw new SessionServiceException("Re-anchor this outdated draft before approval.");
         operation.Status = DraftStatus.Pending;
         operation.UpdatedAt = Timestamp();
+        session.History.Add(new(operation.UpdatedAt, "approved", operation.FilePath, session.Iteration.SourceCommit, "human", operationId));
         _store.Save(session);
         return operation;
     }
@@ -221,25 +267,30 @@ public sealed class SessionService
             throw new SessionServiceException(
                 $"Cannot unapprove draft {operationId}: status is '{operation.Status}' (expected 'Pending')");
 
+        if (operation.SubmissionInProgress) throw new SessionServiceException("Reconcile the previous submission first.");
         operation.Status = DraftStatus.Draft;
         operation.UpdatedAt = Timestamp();
         _store.Save(session);
         return operation;
     }
 
-    public int ApproveAllDrafts(string sessionId)
+    public int ApproveAllDrafts(string sessionId, long? expectedRevision = null, string? file = null)
     {
         using var _ = _store.AcquireLock(sessionId);
         var session = LoadOrThrow(sessionId);
+        if (expectedRevision != null && expectedRevision != session.Revision)
+            throw new SessionServiceException("Drafts changed. Review the updated list before approving.");
         var now = Timestamp();
         var count = 0;
 
-        foreach (var operation in session.DraftOperations.Values)
+        foreach (var (id, operation) in session.DraftOperations)
         {
-            if (operation.Status == DraftStatus.Draft)
+            if (file != null && (!operation.IsComment || NormalizePath(operation.FilePath) != NormalizePath(file))) continue;
+            if (operation.Status == DraftStatus.Draft && !operation.Outdated)
             {
                 operation.Status = DraftStatus.Pending;
                 operation.UpdatedAt = now;
+                session.History.Add(new(now, "approved", operation.FilePath, session.Iteration.SourceCommit, "human", id));
                 count++;
             }
         }
@@ -250,10 +301,12 @@ public sealed class SessionService
         return count;
     }
 
-    public int DeleteAllDrafts(string sessionId, DraftAuthor? authorFilter = null)
+    public int DeleteAllDrafts(string sessionId, DraftAuthor? authorFilter = null, long? expectedRevision = null)
     {
         using var _ = _store.AcquireLock(sessionId);
         var session = LoadOrThrow(sessionId);
+        if (expectedRevision.HasValue && expectedRevision != session.Revision)
+            throw new SessionServiceException("Drafts changed. Refresh before deleting.");
         var toDelete = session.DraftOperations
             .Where(kvp => kvp.Value.Status == DraftStatus.Draft)
             .Where(kvp => !authorFilter.HasValue || kvp.Value.Author == authorFilter.Value)
@@ -262,13 +315,56 @@ public sealed class SessionService
 
         foreach (var id in toDelete)
         {
-            session.DraftOperations.Remove(id);
+            Archive(session, id);
         }
 
         if (toDelete.Count > 0)
             _store.Save(session);
 
         return toDelete.Count;
+    }
+
+    private static void Archive(ReviewSession session, string id)
+    {
+        session.DeletedDrafts[id] = session.DraftOperations[id];
+        session.DraftOperations.Remove(id);
+        session.History.Add(new(Timestamp(), "deleted", Id: id));
+        while (session.DeletedDrafts.Count > 100) session.DeletedDrafts.Remove(session.DeletedDrafts.Keys.First());
+    }
+
+    public DraftOperation RestoreDraft(string sessionId, string? id)
+    {
+        using var lck = _store.AcquireLock(sessionId);
+        var session = LoadOrThrow(sessionId);
+        id ??= session.DeletedDrafts.Keys.LastOrDefault();
+        if (id == null || !session.DeletedDrafts.Remove(id, out var operation)) throw new SessionServiceException("Deleted draft not found.");
+        if (operation.ReviewedCommit != null && operation.ReviewedCommit != session.Iteration.SourceCommit) operation.Outdated = true;
+        session.DraftOperations.Add(id, operation);
+        session.History.Add(new(Timestamp(), "restored", Id: id));
+        _store.Save(session);
+        return operation;
+    }
+
+    public DraftOperation Reanchor(string sessionId, string id, string file, int? start, int? end, string side)
+    {
+        using var lck = _store.AcquireLock(sessionId);
+        var session = LoadOrThrow(sessionId);
+        var op = GetOperationOrThrow(session, id);
+        if (op.OperationType != DraftOperationType.Comment || op.Status == DraftStatus.Submitted || op.SubmissionInProgress)
+            throw new SessionServiceException("Only unpublished comments can be re-anchored.");
+        var updated = MakeComment(session, new() { Body = op.Body, FilePath = file, LineStart = start, LineEnd = end, Side = side });
+        op.FilePath = updated.FilePath;
+        op.LineStart = start;
+        op.LineEnd = end;
+        op.ColStart = op.ColEnd = null;
+        op.Side = side;
+        op.Outdated = false;
+        op.BaseIteration = null;
+        op.ReviewedCommit = updated.ReviewedCommit;
+        op.Status = DraftStatus.Draft;
+        op.UpdatedAt = Timestamp();
+        _store.Save(session);
+        return op;
     }
 
     public DraftOperation ApproveDraftAction(string sessionId, string actionId) => ApproveDraft(sessionId, actionId);
@@ -437,17 +533,11 @@ public sealed class SessionService
 
         if (changed > 0)
         {
-            // Re-run classification against the current threads so the just-recorded
-            // acks immediately remove those comments from LastDeltas. We diff
-            // against the SAME previous snapshot (don't re-snapshot) so this is
-            // purely an ack-side update, not a sync.
-            var (deltas, _) = ReplyClassifier.Classify(
-                session.Threads.Items,
-                session.Threads.PreviousSyncSnapshot,
-                session.Threads.ThreadAcks,
-                session.LocalIdentity,
-                session.DraftOperations.Values);
-            session.Threads.LastDeltas = deltas;
+            var info = session.Threads;
+            var snapshot = ReplyClassifier.BuildSnapshot(info.Items);
+            info.LastDeltas = ReplyClassifier.MergeUnread(info.LastDeltas, null, snapshot, info.ThreadAcks)
+                ?? new ReplyDeltas { ComputedAt = now };
+            info.Unread = ReplyClassifier.MergeUnread(info.Unread ?? info.LastDeltas, null, snapshot, info.ThreadAcks);
 
             _store.Save(session);
         }
@@ -476,6 +566,7 @@ public sealed class SessionService
     {
         var id = Guid.NewGuid().ToString("D");
         session.DraftOperations[id] = operation;
+        session.History.Add(new(operation.CreatedAt, "drafted", operation.FilePath, session.Iteration.SourceCommit, operation.AuthorName ?? operation.Author.ToString(), id));
         _store.Save(session);
         return (id, operation);
     }
@@ -514,6 +605,10 @@ public sealed class SessionService
 
 public class CreateDraftOperationRequest
 {
+    public string? ExpectedCommit { get; set; }
+    public int? BaseIteration { get; set; }
+    public string Side { get; set; } = "right";
+    public Finding? Finding { get; set; }
     public string? FilePath { get; set; }
     public int? LineStart { get; set; }
     public int? LineEnd { get; set; }

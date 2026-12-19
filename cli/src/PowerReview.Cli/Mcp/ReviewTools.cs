@@ -219,24 +219,16 @@ public sealed class ReviewTools
         "The file does not need to be in the changed files list — you can read any file in the repository. " +
         "Useful for understanding context, checking callers, reviewing types/interfaces, or reading test files. " +
         "Supports optional offset and limit for reading sections of large files.")]
-    public static string ReadFile(
+    public static async Task<string> ReadFile(
         ReviewService reviewService,
         [Description("The pull request URL")] string prUrl,
         [Description("Relative file path within the repository (e.g., 'src/Services/UserService.cs')")] string filePath,
         [Description("Line number to start reading from (1-indexed, default: 1)")] int? offset = null,
-        [Description("Maximum number of lines to return (default: all lines)")] int? limit = null)
+        [Description("Maximum number of lines to return (default: all lines)")] int? limit = null, CancellationToken ct = default)
     {
-        var result = reviewService.GetSession(prUrl);
-        if (result == null)
-            return ToolHelpers.ToJson(new { error = "No session found for this PR." });
-
-        var session = result.Session;
-        var workingDir = session.Git.WorktreePath ?? session.Git.RepoPath;
-
-        if (string.IsNullOrEmpty(workingDir))
-            return ToolHelpers.ToJson(new { error = "No local git repository available for this session." });
-
-        var readResult = WorktreeFileService.ReadFile(workingDir, filePath, offset ?? 1, limit);
+        ReadFileResult readResult;
+        try { readResult = await reviewService.ReadSnapshotAsync(prUrl, filePath, offset ?? 1, limit, ct); }
+        catch (Exception ex) { return McpError.FromException(ex); }
 
         if (readResult.IsError)
             return ToolHelpers.ToJson(new { error = readResult.ErrorMessage });
@@ -256,24 +248,16 @@ public sealed class ReviewTools
         "Can list all files or filter by subdirectory and/or glob pattern. " +
         "Useful for discovering project structure and finding related files beyond the PR diff. " +
         "Set recursive to true to list all files recursively.")]
-    public static string ListRepositoryFiles(
+    public static async Task<string> ListRepositoryFiles(
         ReviewService reviewService,
         [Description("The pull request URL")] string prUrl,
         [Description("Optional: subdirectory path to list (e.g., 'src/Services'). Omit to list from root.")] string? directory = null,
         [Description("Optional: glob pattern to filter files (e.g., '*.cs', '*.ts'). Omit to list all files.")] string? pattern = null,
-        [Description("Whether to list files recursively (default: false). When true, lists all files in subdirectories.")] bool recursive = false)
+        [Description("Whether to list files recursively.")] bool recursive = false, int offset = 0, int? limit = null, CancellationToken ct = default)
     {
-        var result = reviewService.GetSession(prUrl);
-        if (result == null)
-            return ToolHelpers.ToJson(new { error = "No session found for this PR." });
-
-        var session = result.Session;
-        var workingDir = session.Git.WorktreePath ?? session.Git.RepoPath;
-
-        if (string.IsNullOrEmpty(workingDir))
-            return ToolHelpers.ToJson(new { error = "No local git repository available for this session." });
-
-        var listResult = WorktreeFileService.ListFiles(workingDir, directory, pattern, recursive);
+        ListFilesResult listResult;
+        try { listResult = await reviewService.SnapshotFilesAsync(prUrl, directory, pattern, recursive, ct); }
+        catch (Exception ex) { return McpError.FromException(ex); }
 
         if (listResult.IsError)
             return ToolHelpers.ToJson(new { error = listResult.ErrorMessage });
@@ -282,7 +266,7 @@ public sealed class ReviewTools
         {
             base_path = listResult.BasePath,
             count = listResult.Entries.Count,
-            entries = listResult.Entries.Select(e => new
+            entries = listResult.Entries.Skip(offset).Take(limit ?? int.MaxValue).Select(e => new
             {
                 name = e.Name,
                 type = e.Type,
@@ -312,6 +296,7 @@ public sealed class ReviewTools
             result => ToolHelpers.ToJson(new
             {
                 synced = true,
+                result.Warning,
                 thread_count = result.ThreadCount,
                 iteration_check = result.IterationCheck,
                 // Counts only — call GetNewReplies to fetch the actual entries.
@@ -330,8 +315,8 @@ public sealed class ReviewTools
     }
 
     [McpServerTool, Description(
-        "Get the new/edited comments since the previous sync, classified by who " +
-        "they're addressed to. Always reads from the cached `last_deltas` " +
+        "Get unacknowledged comments across syncs, classified by who " +
+        "they're addressed to. Reads from the persisted unread queue " +
         "(populated by `SyncThreads`); does NOT hit the remote. " +
         "Scope values: " +
         "`to_ai` = replies on threads where AI participated (most relevant for AI follow-up); " +

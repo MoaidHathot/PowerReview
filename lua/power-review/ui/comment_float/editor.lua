@@ -90,6 +90,7 @@ function M.open(opts, float_module)
   })
 
   editor:mount()
+  require("power-review.workspace").completion(editor.bufnr, opts.session)
 
   -- Set initial content if editing
   if opts.initial_body and opts.initial_body ~= "" then
@@ -103,7 +104,11 @@ function M.open(opts, float_module)
   end
 
   -- Save action
+  local saving = false
   local function save()
+    if saving then
+      return
+    end
     local body_lines = vim.api.nvim_buf_get_lines(editor.bufnr, 0, -1, false)
     local body = table.concat(body_lines, "\n")
 
@@ -115,21 +120,32 @@ function M.open(opts, float_module)
       return
     end
 
-    local pr = require("power-review")
-
-    if is_edit then
-      -- Edit existing draft
-      local ok_edit, err = pr.api.edit_draft_comment(opts.draft_id, body)
-      if ok_edit then
-        log.info("Draft updated")
-        float_module.close_editor()
-      else
-        log.error("Failed to update draft: %s", err or "unknown")
+    local cli = require("power-review.cli")
+    local session = opts.session or require("power-review").get_current_session()
+    saving = true
+    local function saved(err)
+      saving = false
+      if err then
+        log.error("Draft save failed: %s", err)
+        return
       end
+      if float_module._editor == editor then
+        float_module.close_editor()
+      end
+    end
+    if is_edit then
+      cli.mutate(
+        { "comment", "edit", "--pr-url", session.pr_url, "--draft-id", opts.draft_id, "--body-stdin" },
+        saved,
+        { stdin = body }
+      )
     else
       -- Create new draft
       local create_opts = {
         file_path = opts.file_path,
+        side = opts.side,
+        expected_commit = opts.expected_commit,
+        base_iteration = opts.base_iteration,
         line_start = opts.line,
         line_end = opts.line_end,
         col_start = opts.col_start,
@@ -140,13 +156,7 @@ function M.open(opts, float_module)
       if opts.thread_id then
         create_opts.thread_id = opts.thread_id
       end
-      local draft, err = pr.api.create_draft_comment(create_opts)
-      if draft then
-        log.info("Draft comment created: %s", draft.id)
-        float_module.close_editor()
-      else
-        log.error("Failed to create comment: %s", err or "unknown")
-      end
+      cli.create_draft(session.pr_url, create_opts, saved)
     end
   end
 
@@ -331,6 +341,9 @@ function M.fallback(opts)
     else
       local create_opts = {
         file_path = opts.file_path,
+        side = opts.side,
+        expected_commit = opts.expected_commit,
+        base_iteration = opts.base_iteration,
         line_start = opts.line,
         line_end = opts.line_end,
         body = body,

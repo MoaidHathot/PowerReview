@@ -8,7 +8,7 @@ namespace PowerReview.Core.Services;
 /// Manages proposed code fix operations within a review session.
 /// All mutations acquire a file lock, load the session, mutate, save, and release.
 /// </summary>
-public sealed class ProposalService
+public sealed partial class ProposalService
 {
     private readonly SessionStore _store;
     private readonly SessionService _sessionService;
@@ -73,6 +73,12 @@ public sealed class ProposalService
             UpdatedAt = now,
         };
 
+        if (session.FixWorktree != null)
+        {
+            proposal.BaseCommit = session.Iteration.SourceCommit;
+            proposal.TipCommit = ResolveTip(session, proposal);
+            proposal.FilesChanged = ChangedPaths(session, proposal);
+        }
         session.Proposals[id] = proposal;
         _store.Save(session);
 
@@ -84,7 +90,7 @@ public sealed class ProposalService
     /// If a linked reply draft exists, it is auto-approved (Draft -> Pending).
     /// User-only operation.
     /// </summary>
-    public ProposedFix ApproveProposal(string sessionId, string proposalId)
+    public ProposedFix ApproveProposal(string sessionId, string proposalId, string? expectedTip = null)
     {
         using var lck = _store.AcquireLock(sessionId);
 
@@ -97,6 +103,7 @@ public sealed class ProposalService
             throw new ProposalServiceException(
                 $"Cannot approve proposal {proposalId}: status is '{proposal.Status}' (expected 'Draft')");
 
+        VerifyApproval(session, proposal, expectedTip);
         proposal.Status = ProposalStatus.Approved;
         proposal.UpdatedAt = Timestamp();
 
@@ -139,113 +146,42 @@ public sealed class ProposalService
     }
 
     /// <summary>
-    /// Apply an approved proposal by cherry-picking the fix branch commits
-    /// into the PR source branch, optionally pushing to remote.
+    /// Cherry-pick pinned commits on the integration branch and optionally push to the PR source.
     /// Transitions the proposal from Approved to Applied.
     /// User-only operation.
     /// </summary>
     public async Task<ProposedFix> ApplyProposalAsync(
         string sessionId, string proposalId, bool push = false, CancellationToken ct = default)
     {
-        ProposedFix proposal;
-
-        // First, read and validate (without holding the lock during git operations)
-        {
-            var session = LoadOrThrow(sessionId);
-
-            if (!session.Proposals.TryGetValue(proposalId, out proposal!))
-                throw new ProposalServiceException($"Proposal not found: {proposalId}");
-
-            if (!proposal.CanApply)
-                throw new ProposalServiceException(
-                    $"Cannot apply proposal {proposalId}: status is '{proposal.Status}' (expected 'Approved')");
-        }
-
-        // We need the fix worktree to perform the merge
-        var session2 = LoadOrThrow(sessionId);
-        var worktreePath = session2.FixWorktree?.Path
-            ?? throw new ProposalServiceException("No fix worktree exists. Cannot apply proposal.");
-
-        if (!Directory.Exists(worktreePath))
-            throw new ProposalServiceException(
-                $"Fix worktree directory does not exist: {worktreePath}");
-
-        var repoPath = session2.Git.RepoPath
-            ?? throw new ProposalServiceException("No git repository path available.");
-
-        var sourceBranch = session2.PullRequest.SourceBranch;
-
-        // Perform the cherry-pick in the fix worktree
-        // 1. Checkout the source branch in the worktree
-        await GitOperations.RunAsync(
-            ["checkout", sourceBranch],
-            worktreePath, ct: ct);
-
-        // 2. Try to pull latest from remote to avoid conflicts
-        await GitOperations.TryRunAsync(
-            ["pull", "origin", sourceBranch, "--ff-only"],
-            worktreePath, ct: ct);
-
-        // 3. Cherry-pick the fix branch's commits
-        var branchName = proposal.BranchName;
-
-        // Get the merge base to know which commits to cherry-pick
-        var (mbSuccess, mergeBase, _) = await GitOperations.TryRunAsync(
-            ["merge-base", sourceBranch, branchName],
-            repoPath, ct: ct);
-
-        if (mbSuccess && !string.IsNullOrWhiteSpace(mergeBase))
-        {
-            // Cherry-pick all commits from the fix branch that are not in source
-            var (cpSuccess, _, cpStderr) = await GitOperations.TryRunAsync(
-                ["cherry-pick", $"{mergeBase.Trim()}..{branchName}"],
-                worktreePath, ct: ct);
-
-            if (!cpSuccess)
-                throw new ProposalServiceException(
-                    $"Cherry-pick failed. You may need to resolve conflicts manually: {cpStderr}");
-        }
+        using var lck = _store.AcquireLock(sessionId);
+        var session = LoadOrThrow(sessionId);
+        var proposal = Require(session, proposalId);
+        if (!proposal.CanApply || proposal.Conflict || proposal.TipCommit == null || proposal.BaseCommit == null)
+            throw new ProposalServiceException("Approve a pinned proposal before applying, or recover the interrupted apply.");
+        VerifyApproval(session, proposal, proposal.TipCommit);
+        var path = RequirePath(session);
+        if (await WorktreeManager.IsDirtyAsync(path, ct)) throw new ProposalServiceException("Fix worktree is dirty.");
+        // Never take over a source branch checked out by another client. Accumulate
+        // reviewed commits on a session-owned integration branch, then optionally push.
+        var branch = IntegrationBranch(session);
+        var previous = session.FixWorktree!.IntegrationCommit;
+        if (previous == null)
+            await GitOperations.RunAsync(["checkout", "-b", branch, proposal.BaseCommit], path, ct: ct);
         else
         {
-            // Fallback: merge the fix branch
-            var (mrgSuccess, _, mrgStderr) = await GitOperations.TryRunAsync(
-                ["merge", branchName, "--no-edit"],
-                worktreePath, ct: ct);
-
-            if (!mrgSuccess)
-                throw new ProposalServiceException(
-                    $"Merge failed. You may need to resolve conflicts manually: {mrgStderr}");
+            await GitOperations.RunAsync(["checkout", branch], path, ct: ct);
+            if (await GitOperations.RunAsync(["rev-parse", "HEAD"], path, ct: ct) != previous)
+                throw new ProposalServiceException("Integration branch changed outside PowerReview.");
+            await GitOperations.RunAsync(["merge", "--ff-only", proposal.BaseCommit], path, ct: ct);
         }
-
-        // 4. Optionally push
-        if (push)
-        {
-            var (pushSuccess, _, pushStderr) = await GitOperations.TryRunAsync(
-                ["push", "origin", sourceBranch],
-                worktreePath, ct: ct);
-
-            if (!pushSuccess)
-                throw new ProposalServiceException($"Push failed: {pushStderr}");
-        }
-
-        // 5. Clean up the fix branch
-        await GitOperations.TryRunAsync(
-            ["branch", "-D", branchName],
-            repoPath, ct: ct);
-
-        // 6. Update proposal status
-        using var lck = _store.AcquireLock(sessionId);
-        var finalSession = _store.Load(sessionId)
-            ?? throw new ProposalServiceException($"Session disappeared during apply: {sessionId}");
-
-        if (finalSession.Proposals.TryGetValue(proposalId, out var finalProposal))
-        {
-            finalProposal.Status = ProposalStatus.Applied;
-            finalProposal.UpdatedAt = Timestamp();
-        }
-
-        _store.Save(finalSession);
-        return finalProposal ?? proposal;
+        session.FixWorktree.IntegrationCommit = await GitOperations.RunAsync(["rev-parse", "HEAD"], path, ct: ct);
+        proposal.Conflict = true;
+        _store.Save(session);
+        var result = await GitOperations.TryRunAsync(["cherry-pick", $"{proposal.BaseCommit}..{proposal.TipCommit}"], path, ct: ct);
+        if (!result.Success) throw new ProposalServiceException($"Review conflicts in {path}; use proposal continue or abort. {result.Stderr}");
+        await FinishApplyAsync(session, proposal, ct);
+        if (push) await PushAsync(session, ct);
+        return proposal;
     }
 
     /// <summary>
@@ -308,6 +244,9 @@ public sealed class ProposalService
         if (!session.Proposals.TryGetValue(proposalId, out var proposal))
             throw new ProposalServiceException($"Proposal not found: {proposalId}");
 
+        if (proposal.TipCommit != null && proposal.BaseCommit != null && session.Git.RepoPath != null)
+            return await GitOperations.RunAsync(["diff", "--no-ext-diff", "--no-color", $"{proposal.BaseCommit}...{proposal.TipCommit}"],
+                session.Git.RepoPath, ct: ct, raw: true, maxChars: 2_000_000);
         return await _fixWorktreeService.GetFixBranchDiffAsync(
             sessionId, proposal.BranchName, ct);
     }
@@ -363,6 +302,7 @@ public sealed class ProposalService
             if (proposal.Status != ProposalStatus.Draft)
                 continue;
 
+            VerifyApproval(session, proposal, null);
             proposal.Status = ProposalStatus.Approved;
             proposal.UpdatedAt = now;
             count++;
@@ -411,28 +351,11 @@ public sealed class ProposalService
                 await ApplyProposalAsync(sessionId, proposalId, shouldPush, ct);
                 result.Applied.Add(proposalId);
             }
-            catch (ProposalServiceException ex)
+            catch (Exception ex) when (ex is ProposalServiceException or GitException)
             {
                 result.Failed.Add(new BulkApplyFailure { ProposalId = proposalId, Error = ex.Message });
+                break;
             }
-        }
-
-        // If push was requested and we skipped it during individual applies, push now
-        if (push && result.Applied.Count > 0 && approvedIds.Count > 1)
-        {
-            try
-            {
-                var s = LoadOrThrow(sessionId);
-                var worktreePath = s.FixWorktree?.Path;
-                var sourceBranch = s.PullRequest.SourceBranch;
-                if (worktreePath != null && Directory.Exists(worktreePath))
-                {
-                    await Git.GitOperations.TryRunAsync(
-                        ["push", "origin", sourceBranch],
-                        worktreePath, ct: ct);
-                }
-            }
-            catch { /* best effort push */ }
         }
 
         return result;

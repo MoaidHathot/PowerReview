@@ -117,6 +117,12 @@ public sealed class WorkItem
 /// </summary>
 public sealed class ChangedFile
 {
+    [JsonPropertyName("change_tracking_id")]
+    public int? ChangeTrackingId { get; set; }
+
+    [JsonPropertyName("object_id")]
+    public string? ObjectId { get; set; }
+
     [JsonPropertyName("path")]
     public string Path { get; set; } = "";
 
@@ -132,6 +138,9 @@ public sealed class ChangedFile
 /// </summary>
 public sealed class IterationMeta
 {
+    [JsonPropertyName("common_commit")]
+    public string? CommonCommit { get; set; }
+
     [JsonPropertyName("id")]
     public int? Id { get; set; }
 
@@ -148,6 +157,15 @@ public sealed class IterationMeta
 /// </summary>
 public sealed class ReviewState
 {
+    [JsonPropertyName("checkpoints")]
+    public Dictionary<string, ReviewPoint> Checkpoints { get; set; } = new();
+
+    [JsonPropertyName("agent_checkpoints")]
+    public Dictionary<string, Dictionary<string, ReviewPoint>> AgentCheckpoints { get; set; } = new();
+
+    [JsonPropertyName("iterations")]
+    public List<IterationMeta> Iterations { get; set; } = [];
+
     /// <summary>
     /// The iteration ID the reviewer last reviewed against.
     /// Null means no review pass has been started yet.

@@ -10,6 +10,27 @@ namespace PowerReview.Core.Models;
 /// </summary>
 public sealed class ProposedFix
 {
+    [JsonPropertyName("base_commit")]
+    public string? BaseCommit { get; set; }
+
+    [JsonPropertyName("tip_commit")]
+    public string? TipCommit { get; set; }
+
+    [JsonPropertyName("applied_commit")]
+    public string? AppliedCommit { get; set; }
+
+    [JsonPropertyName("revisions")]
+    public List<ProposalRevision> Revisions { get; set; } = [];
+
+    [JsonPropertyName("revision_request")]
+    public string? RevisionRequest { get; set; }
+
+    [JsonPropertyName("conflict")]
+    public bool Conflict { get; set; }
+
+    [JsonPropertyName("validation")]
+    public ProposalValidation? Validation { get; set; }
+
     /// <summary>
     /// The remote thread ID this proposal responds to.
     /// </summary>
@@ -36,7 +57,7 @@ public sealed class ProposedFix
 
     /// <summary>
     /// Name of the temporary branch holding the fix commits.
-    /// Convention: powerreview/fix/thread-{threadId}
+    /// Convention: powerreview/fix/{prId}/thread-{threadId}
     /// </summary>
     [JsonPropertyName("branch_name")]
     public string BranchName { get; set; } = "";
@@ -91,6 +112,12 @@ public sealed class ProposedFix
 /// </summary>
 public sealed class FixWorktreeInfo
 {
+    [JsonPropertyName("integration_commit")]
+    public string? IntegrationCommit { get; set; }
+
+    [JsonPropertyName("owned_branches")]
+    public List<string> OwnedBranches { get; set; } = [];
+
     /// <summary>
     /// Filesystem path to the worktree directory.
     /// </summary>
@@ -106,3 +133,6 @@ public sealed class FixWorktreeInfo
     [JsonPropertyName("created_at")]
     public string CreatedAt { get; set; } = "";
 }
+
+public record ProposalRevision(string At, string Branch, string? Commit, string? Request);
+public record ProposalValidation(string At, string Commit, int ExitCode, string Output);

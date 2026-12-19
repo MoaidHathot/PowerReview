@@ -9,6 +9,12 @@ namespace PowerReview.Core.Configuration;
 /// </summary>
 public sealed class PowerReviewConfig
 {
+    [JsonPropertyName("max_diff_chars")]
+    public int MaxDiffChars { get; set; } = 2_000_000;
+
+    [JsonPropertyName("test_command")]
+    public List<string> TestCommand { get; set; } = [];
+
     [JsonPropertyName("git")]
     public GitConfig Git { get; set; } = new();
 
@@ -27,6 +33,9 @@ public sealed class PowerReviewConfig
 
 public sealed class GitConfig
 {
+    [JsonPropertyName("repositories")]
+    public Dictionary<string, string> Repositories { get; set; } = new();
+
     [JsonPropertyName("strategy")]
     public GitStrategy Strategy { get; set; } = GitStrategy.Worktree;
 
@@ -142,6 +151,31 @@ public sealed class ProvidersConfig
 
 public sealed class AzDoProviderConfig
 {
+    [JsonPropertyName("profiles")]
+    public List<AzureProfile> Profiles { get; set; } = [];
+
     [JsonPropertyName("api_version")]
     public string ApiVersion { get; set; } = "7.1";
+}
+
+public sealed class AzureProfile
+{
+    [JsonPropertyName("organization")]
+    public string Organization { get; set; } = "";
+
+    [JsonPropertyName("projects")]
+    public List<string> Projects { get; set; } = [];
+
+    [JsonPropertyName("api_version")]
+    public string? ApiVersion { get; set; }
+
+    [JsonPropertyName("auth")]
+    public AzDoAuthConfig? Auth { get; set; }
+
+    [JsonPropertyName("teams")]
+    public List<string>? Teams { get; set; }
+
+    [JsonIgnore]
+    public string Collection => Organization.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+        ? new Uri(Organization).AbsoluteUri.TrimEnd('/') : $"https://dev.azure.com/{Uri.EscapeDataString(Organization)}";
 }

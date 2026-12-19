@@ -27,6 +27,10 @@ internal static class AzDoApiModels
 
     internal sealed class PullRequestResponse
     {
+        public RepositoryRef? Repository { get; set; }
+        public ForkRef? ForkSource { get; set; }
+        public CommitRef? LastMergeSourceCommit { get; set; }
+        public CommitRef? LastMergeTargetCommit { get; set; }
         [JsonPropertyName("pullRequestId")]
         public int PullRequestId { get; set; }
 
@@ -88,6 +92,19 @@ internal static class AzDoApiModels
         public bool IsRequired { get; set; }
     }
 
+    internal sealed class ForkRef
+    {
+        public RepositoryRef? Repository { get; set; }
+    }
+
+    internal sealed class RepositoryRef
+    {
+        public string? Id { get; set; }
+        public string? Name { get; set; }
+        public string? RemoteUrl { get; set; }
+        public RepositoryRef? Project { get; set; }
+    }
+
     internal sealed class LabelResponse
     {
         [JsonPropertyName("name")]
@@ -100,6 +117,7 @@ internal static class AzDoApiModels
 
     internal sealed class IterationResponse
     {
+        public CommitRef? CommonRefCommit { get; set; }
         [JsonPropertyName("id")]
         public int Id { get; set; }
 
@@ -118,12 +136,15 @@ internal static class AzDoApiModels
 
     internal sealed class IterationChangesResponse
     {
+        public int NextSkip { get; set; }
+        public int NextTop { get; set; }
         [JsonPropertyName("changeEntries")]
         public List<ChangeEntry>? ChangeEntries { get; set; }
     }
 
     internal sealed class ChangeEntry
     {
+        public int? ChangeTrackingId { get; set; }
         [JsonPropertyName("changeType")]
         [JsonConverter(typeof(JsonStringOrNumberConverter))]
         public object? ChangeType { get; set; }
@@ -137,6 +158,7 @@ internal static class AzDoApiModels
 
     internal sealed class ChangeItem
     {
+        public string? ObjectId { get; set; }
         [JsonPropertyName("path")]
         public string? Path { get; set; }
 

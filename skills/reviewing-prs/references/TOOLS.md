@@ -6,6 +6,31 @@ The MCP server name is `PowerReview`. Tools are listed below by their short name
 
 All tools return JSON. Errors are returned as `{ "error": "message" }`.
 
+## Workspace tools (client protocol v1)
+
+Use `tools/list` for wire names (for example `get_review_brief`) and argument schemas. Use an opened `local://…` session URL for local review. Local review has no remote submit or votes. Cache reads share state with every client.
+
+| Tool | Inputs in addition to `prUrl` | Result |
+|---|---|---|
+| GetReviewBrief | — | Compact metadata, capabilities and readiness |
+| GetReviewDelta | agent?, offset?, limit? | Outstanding work, unread count and stale finding IDs |
+| GetReviewInstructions | — | Repository guidance and review filters |
+| ListUnreviewedFiles | agent?, offset?, limit?, includeIgnored? | Files remaining for the selected reviewer |
+| MarkAgentReviewed | agent, files[], commit | Independent progress; requires the exact current source commit |
+| GetDiffHunks | filePath, incremental?, offset?, limit? | Paged hunks |
+| GetCodeContext | filePath, line, radius?, side? | Lines from pinned left or right revision |
+| ListUnresolvedThreads | offset?, limit? | Active and pending discussions |
+| FindRelatedComments | query?, filePath?, offset?, limit? | Matching published comments and drafts |
+| CreateDraftBatch | comments[], commit? | Atomic batch of at most 100 AI draft comments |
+| RecordFollowUp | draftId, outcome | Local finding annotation: addressed, partial, open, obsolete, needs_human |
+| GetPullRequestInbox | organization?, project?, scope?, search?, offset?, limit? (no prUrl) | Discover active PRs by identity |
+| GetPullRequestChecks | details? | Status, policies and builds |
+| GetFailedTests | offset?, limit? | Failed tests and diagnostics |
+| GetReviewReadiness | — | Cached blockers and warnings |
+| GetProposalContext | proposalId | Linked discussion, validation and pinned diff |
+
+`CreateComment` accepts `side` and `finding`. Findings include `severity` (`info`, `low`, `medium`, `high`, `critical`), `category`, optional `confidence` (0–1) and `blocking`. `GetNewReplies` reads `threads.unread` across syncs; `last_deltas` only drives notifications. Use both thread and comment ID to identify a reply.
+
 ## Contents
 
 - Read-only tools (session, PR description, files, diff, threads, draft counts)
@@ -943,7 +968,7 @@ Get the filesystem path to the fix worktree. Returns the path where the AI agent
 
 ## CreateFixBranch
 
-Create a new fix branch in the worktree for a specific comment thread. The branch is created from the PR's source branch and named `powerreview/fix/thread-{threadId}`. After creating the branch, make your code changes in the worktree path and commit them. Then call CreateProposal to register the fix.
+Create a new fix branch from the reviewed source commit, named `powerreview/fix/{prId}/thread-{threadId}`. Use the returned branch verbatim, commit in the fix worktree, then call CreateProposal.
 
 **Parameters:**
 

@@ -110,13 +110,14 @@ function M.run_async(args, callback, opts)
 
   log.debug("CLI async: %s", table.concat(cmd, " "))
 
-  vim.system(cmd, {
-    text = true,
-    stdin = opts.stdin,
-    timeout = timeout,
-  }, function(result)
+  if not opts.background then
+    callback = require("power-review.tabs").bind(callback)
+  end
+  local function complete(result)
     vim.schedule(function()
-      if result.code ~= 0 then
+      if
+        result.code ~= 0 and not (args[1] == "submit" and result.code == 1 and (result.stdout or ""):find('"failed"'))
+      then
         local err_msg = M._parse_error(result.stderr, result.code)
         log.debug("CLI async error (exit %d): %s", result.code, err_msg)
         callback(err_msg)
@@ -137,7 +138,16 @@ function M.run_async(args, callback, opts)
 
       callback(nil, parsed)
     end)
-  end)
+  end
+  if config.get().cli.persistent and args[1] ~= "open" then
+    return require("power-review.rpc").request(build_command_prefix(), args, opts.stdin, timeout, complete)
+  end
+  local ok, job = pcall(vim.system, cmd, { text = true, stdin = opts.stdin, timeout = timeout }, complete)
+  if not ok then
+    callback(tostring(job))
+  else
+    return job
+  end
 end
 
 -- ============================================================================
@@ -171,6 +181,8 @@ function M.adapt_session(cli_session)
   local raw_operations = cli_session.draft_operations or {}
   for id, operation in pairs(raw_operations) do
     operation.id = id
+    operation.status = (operation.status or "Draft"):lower()
+    operation.author = (operation.author or "User"):lower()
     local operation_type = operation.operation_type or operation.action_type
     table.insert(draft_operations, operation)
     if
@@ -210,29 +222,54 @@ function M.adapt_session(cli_session)
     return (a.created_at or "") < (b.created_at or "")
   end)
 
+  for _, file in ipairs(cli_session.files or {}) do
+    if type(file) == "table" and file.change_type then
+      file.change_type = file.change_type:lower()
+    end
+  end
+  for _, thread in ipairs(threads_info.items or {}) do
+    thread.status = (thread.status or "active"):lower()
+    for _, comment in ipairs(thread.comments or {}) do
+      if type(comment.author) == "table" then
+        comment.identity = comment.author
+        comment.author = comment.identity.name or comment.identity.display_name or "Unknown"
+      end
+    end
+  end
   ---@type PowerReview.ReviewSession
   local session = {
+    revision = cli_session.revision,
+    history = cli_session.history,
+    checks = cli_session.checks,
+    local_review = cli_session.local_review,
+    proposals = cli_session.proposals or {},
+    fix_worktree = cli_session.fix_worktree,
+    repo_path = git.repo_path,
+    git_warning = git.warning,
+    checkpoints = review.checkpoints or {},
+    agent_checkpoints = review.agent_checkpoints or {},
+    common_commit = iteration.common_commit,
     version = cli_session.version or 3,
     id = cli_session.id or "",
     pr_id = pr.id or 0,
-    provider_type = provider.type or "azdo",
+    provider_type = (provider.type or "azdo"):lower(),
     org = provider.organization or "",
     project = provider.project or "",
     repo = provider.repository or "",
     pr_url = pr.url or "",
     pr_title = pr.title or "",
     pr_description = pr.description or "",
-    pr_author = (pr.author and pr.author.display_name) or "",
-    pr_status = pr.status or "active",
+    pr_author = (pr.author and (pr.author.name or pr.author.display_name)) or "",
+    pr_status = (pr.status or "active"):lower(),
     pr_is_draft = pr.is_draft or false,
     pr_closed_at = pr.closed_at,
     source_branch = pr.source_branch or "",
     target_branch = pr.target_branch or "",
-    merge_status = pr.merge_status,
+    merge_status = pr.merge_status and pr.merge_status:lower(),
     reviewers = pr.reviewers or {},
     labels = pr.labels or {},
     work_items = pr.work_items or {},
-    iteration_id = iteration.iteration_id,
+    iteration_id = iteration.id or iteration.iteration_id,
     source_commit = iteration.source_commit,
     target_commit = iteration.target_commit,
     reviewed_iteration_id = review.reviewed_iteration_id,
@@ -240,7 +277,7 @@ function M.adapt_session(cli_session)
     reviewed_files = review.reviewed_files or {},
     changed_since_review = review.changed_since_review or {},
     worktree_path = git.worktree_path,
-    git_strategy = git.strategy or "worktree",
+    git_strategy = (git.strategy or "worktree"):lower(),
     created_at = cli_session.created_at or "",
     updated_at = cli_session.updated_at or "",
     vote = M._vote_string_to_number(cli_session.vote),
@@ -256,6 +293,7 @@ function M.adapt_session(cli_session)
     local_identity = cli_session.local_identity,
     thread_acks = threads_info.thread_acks or {},
     last_deltas = threads_info.last_deltas,
+    unread = threads_info.unread,
   }
 
   return session
@@ -275,8 +313,9 @@ end
 function M.open(pr_url, repo_path, callback)
   local args = { "open", "--pr-url", pr_url }
   if repo_path then
-    table.insert(args, "--repo-path")
-    table.insert(args, repo_path)
+    vim.list_extend(args, { "--repo-path", repo_path })
+  else
+    table.insert(args, "--discover-repo")
   end
 
   M.run_async(args, function(err, result)
@@ -392,8 +431,17 @@ end
 ---@param pr_url string
 ---@param opts table { file_path?: string, line_start?: number, line_end?: number, col_start?: number, col_end?: number, body: string, author?: string, author_name?: string, thread_id?: number, parent_comment_id?: number }
 ---@return table|nil result { id: string, draft: table }, string|nil error
-function M.create_draft(pr_url, opts)
+function M.create_draft(pr_url, opts, callback)
   local args = { "comment", "create", "--pr-url", pr_url }
+  if opts.expected_commit then
+    vim.list_extend(args, { "--expected-commit", opts.expected_commit })
+  end
+  if opts.base_iteration then
+    vim.list_extend(args, { "--base-iteration", tostring(opts.base_iteration) })
+  end
+  if opts.side then
+    vim.list_extend(args, { "--side", opts.side })
+  end
   if opts.file_path then
     table.insert(args, "--file")
     table.insert(args, opts.file_path)
@@ -432,7 +480,54 @@ function M.create_draft(pr_url, opts)
   end
   -- Use stdin for body to handle multi-line
   table.insert(args, "--body-stdin")
+  if callback then
+    return M.mutate(args, callback, { stdin = opts.body or "" })
+  end
   return M.run(args, { stdin = opts.body or "" })
+end
+
+function M.mutate(args, callback, opts)
+  local current = require("power-review").get_current_session()
+  if not current then
+    return callback("No active review")
+  end
+  M.run_async(args, function(err, result)
+    if err then
+      return callback(err)
+    end
+    M.get_session(current.pr_url, function(reload_err, session)
+      if session then
+        require("power-review")._set_current_session(session)
+        require("power-review.watcher").render(require("power-review.tabs").current())
+      elseif reload_err then
+        log.warn("Refresh failed: %s", reload_err)
+      end
+      callback(nil, result)
+    end)
+  end, opts)
+end
+
+function M.draft_action(verb, id, callback, revision)
+  local session = require("power-review").get_current_session()
+  if not session then
+    return
+  end
+  local args = { "comment", verb, "--pr-url", session.pr_url }
+  if verb == "approve-all" and revision then
+    vim.list_extend(args, { "--revision", tostring(revision) })
+  end
+  if id then
+    vim.list_extend(args, { "--draft-id", id })
+  end
+  M.mutate(args, function(err, result)
+    if err then
+      vim.notify("[PowerReview] " .. err, vim.log.levels.ERROR)
+      return
+    end
+    if callback then
+      callback(result)
+    end
+  end)
 end
 
 --- Edit a draft comment.
@@ -523,8 +618,15 @@ end
 --- Submit all pending drafts.
 ---@param pr_url string
 ---@param callback fun(err?: string, result?: PowerReview.SubmitResult)
-function M.submit(pr_url, callback)
-  M.run_async({ "submit", "--pr-url", pr_url }, function(err, result)
+function M.submit(pr_url, callback, ids, revision)
+  local args = { "submit", "--pr-url", pr_url }
+  if ids then
+    vim.list_extend(args, { "--ids", table.concat(ids, ",") })
+  end
+  if revision then
+    vim.list_extend(args, { "--revision", tostring(revision) })
+  end
+  M.run_async(args, function(err, result)
     if err then
       callback(err)
       return
@@ -727,9 +829,9 @@ function M._adapt_session_summaries(result)
       pr_url = (s.pull_request and s.pull_request.url) or s.pr_url or "",
       pr_status = (s.pull_request and s.pull_request.status) or s.pr_status,
       provider_type = (s.provider and s.provider.type) or s.provider_type or "azdo",
-      org = (s.provider and s.provider.organization) or s.org or "",
+      org = (s.provider and s.provider.organization) or s.organization or s.org or "",
       project = (s.provider and s.provider.project) or s.project or "",
-      repo = (s.provider and s.provider.repository) or s.repo or "",
+      repo = (s.provider and s.provider.repository) or s.repository or s.repo or "",
       draft_count = s.draft_count or 0,
       created_at = s.created_at or "",
       updated_at = s.updated_at or "",
@@ -858,7 +960,7 @@ function M._vote_string_to_number(vote_str)
     return nil
   end
   -- Normalize: lowercase for case-insensitive matching
-  local normalized = vote_str:lower():gsub("[_%-]", "")
+  local normalized = tostring(vote_str):lower():gsub("[_%-]", "")
   local map = {
     approve = 10,
     approved = 10,

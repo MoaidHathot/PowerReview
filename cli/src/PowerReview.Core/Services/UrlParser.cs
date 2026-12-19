@@ -46,6 +46,8 @@ public static partial class UrlParser
 
         // Strip query string and fragment
         var cleanUrl = url.Split('?', '#')[0];
+        if (Regex.IsMatch(cleanUrl, "^local://[a-f0-9]{32}$"))
+            return new ParsedUrl { ProviderType = ProviderType.Local, Organization = "local", Project = "git", Repository = cleanUrl[8..] };
 
         // Try Azure DevOps (dev.azure.com)
         var match = AzDoDevPattern().Match(cleanUrl);
@@ -91,6 +93,28 @@ public static partial class UrlParser
             };
         }
 
+        // A collection URI, including its virtual directory, is part of Server
+        // identity. The connection resolver requires a configured profile before I/O.
+        if (Uri.TryCreate(cleanUrl, UriKind.Absolute, out var server) && server.Scheme == "https" &&
+            server.UserInfo == "" && !server.Host.Equals("dev.azure.com", StringComparison.OrdinalIgnoreCase) &&
+            !server.Host.EndsWith(".visualstudio.com", StringComparison.OrdinalIgnoreCase) && server.Host != "github.com")
+        {
+            var parts = server.AbsolutePath.Trim('/').Split('/');
+            int git = Array.FindIndex(parts, x => x.Equals("_git", StringComparison.OrdinalIgnoreCase));
+            if (git >= 1 && parts.Length >= git + 4 && parts[git + 2].Equals("pullrequest", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(parts[git + 3], out var id) && id > 0)
+            {
+                var collection = (server.GetLeftPart(UriPartial.Authority) + "/" + string.Join('/', parts.Take(git - 1))).TrimEnd('/');
+                return new ParsedUrl
+                {
+                    ProviderType = ProviderType.AzDo,
+                    Organization = collection,
+                    Project = Uri.UnescapeDataString(parts[git - 1]),
+                    Repository = Uri.UnescapeDataString(parts[git + 1]),
+                    PrId = id
+                };
+            }
+        }
         return null;
     }
 
@@ -109,7 +133,7 @@ public static partial class UrlParser
         if (url.Contains("github.com", StringComparison.OrdinalIgnoreCase))
             return ProviderType.GitHub;
 
-        return null;
+        return Parse(url)?.ProviderType;
     }
 
     /// <summary>
@@ -121,6 +145,7 @@ public static partial class UrlParser
     {
         return parsed.ProviderType switch
         {
+            ProviderType.AzDo when parsed.Organization.StartsWith("https://") => $"{parsed.Organization}/{Uri.EscapeDataString(parsed.Project)}/_git/{Uri.EscapeDataString(parsed.Repository)}",
             ProviderType.AzDo => $"https://dev.azure.com/{parsed.Organization}/{parsed.Project}/_git/{parsed.Repository}",
             ProviderType.GitHub => $"https://github.com/{parsed.Organization}/{parsed.Repository}.git",
             _ => throw new ArgumentException($"Unsupported provider type: {parsed.ProviderType}"),

@@ -14,6 +14,7 @@ local function defaults()
   return {
     -- CLI tool configuration
     cli = {
+      persistent = false, -- Use the optional JSON-RPC service for asynchronous requests.
       executable = { "dnx", "--yes", "--add-source", "https://api.nuget.org/v3/index.json", "PowerReview", "--" },
       -- CLI executable command; uses .NET 10 dnx runner by default.
       -- --yes: skip interactive confirmation prompts.
@@ -36,7 +37,7 @@ local function defaults()
         provider = "neo-tree", -- "neo-tree" | "builtin" (| "telescope" future)
       },
       pickers = {
-        provider = "telescope", -- "telescope" | "fzf-lua"
+        provider = "telescope", -- "telescope" | "fzf-lua" | "snacks" | "mini.pick"
       },
       comments = {
         float = {
@@ -57,7 +58,8 @@ local function defaults()
         preview_debounce = 150, -- Debounce delay (ms) for live markdown preview in comment editor
       },
       diff = {
-        provider = "native", -- "native" | "codediff" (codediff has a cleanup bug, see README)
+        reuse_tab = true,
+        provider = "native", -- "native" | "codediff" | "diffview"
       },
       virtual_text = {
         max_length = 80, -- Max length of inline virtual text previews (signs)
@@ -136,7 +138,11 @@ local function defaults()
     watcher = {
       enabled = true, -- Watch the session file for changes
       debounce_ms = 200, -- Debounce delay before reloading session on file change
+      sync_seconds = 0, -- Opt-in remote refresh
     },
+    inbox = { refresh_seconds = 0 },
+    diagnostics = false,
+    remember_layout = true,
 
     -- Notifications
     notifications = {

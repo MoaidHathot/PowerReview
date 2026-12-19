@@ -10,7 +10,7 @@ namespace PowerReview.Core.Providers.AzureDevOps;
 /// <summary>
 /// Azure DevOps REST API provider for pull request operations.
 /// </summary>
-public sealed class AzDoProvider : IProvider
+public sealed partial class AzDoProvider : IProvider
 {
     private readonly HttpClient _http;
     private readonly string _org;
@@ -18,6 +18,8 @@ public sealed class AzDoProvider : IProvider
     private readonly string _repo;
     private readonly string _baseUrl;
     private readonly string _apiVersion;
+    private readonly string _collection;
+    private readonly string _projectUrl;
 
     public ProviderType ProviderType => ProviderType.AzDo;
 
@@ -27,7 +29,8 @@ public sealed class AzDoProvider : IProvider
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    public AzDoProvider(string org, string project, string repo, string authHeader, string apiVersion = "7.1")
+    public AzDoProvider(string org, string project, string repo, string authHeader, string apiVersion = "7.1",
+        string? collection = null, HttpMessageHandler? handler = null)
     {
         _org = org;
         _project = project;
@@ -37,11 +40,11 @@ public sealed class AzDoProvider : IProvider
         var encodedOrg = Uri.EscapeDataString(org);
         var encodedProject = Uri.EscapeDataString(project);
         var encodedRepo = Uri.EscapeDataString(repo);
-        _baseUrl = $"https://dev.azure.com/{encodedOrg}/{encodedProject}/_apis/git/repositories/{encodedRepo}";
+        _collection = collection?.TrimEnd('/') ?? $"https://dev.azure.com/{encodedOrg}";
+        _projectUrl = $"{_collection}/{encodedProject}";
+        _baseUrl = $"{_projectUrl}/_apis/git/repositories/{encodedRepo}";
 
-        _http = new HttpClient();
-        _http.DefaultRequestHeaders.Authorization = AuthenticationHeaderValue.Parse(authHeader);
-        _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        _http = AzureHttp.Create(authHeader, handler);
     }
 
     private string BuildUrl(string path, Dictionary<string, string>? queryParams = null)
@@ -109,7 +112,7 @@ public sealed class AzDoProvider : IProvider
     /// </summary>
     private async Task<T> GetOrgLevelAsync<T>(string fullPath, CancellationToken ct = default)
     {
-        var url = $"https://dev.azure.com/{Uri.EscapeDataString(_org)}{fullPath}";
+        var url = $"{_collection}{fullPath}";
         var response = await _http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<T>(JsonOptions, ct))!;
@@ -159,7 +162,7 @@ public sealed class AzDoProvider : IProvider
                             IterationPath = wi.Fields?.IterationPath ?? "",
                         }).ToList() ?? [];
                     }
-                    catch
+                    catch when (!ct.IsCancellationRequested)
                     {
                         // Fall back to IDs only if title fetch fails
                         pr.WorkItems = ids.Select(id => new WorkItem
@@ -172,7 +175,7 @@ public sealed class AzDoProvider : IProvider
                 }
             }
         }
-        catch
+        catch when (!ct.IsCancellationRequested)
         {
             // Work item fetch is non-critical; leave as empty list
         }
@@ -185,6 +188,9 @@ public sealed class AzDoProvider : IProvider
         return new PullRequest
         {
             Id = data.PullRequestId,
+            RepositoryId = data.Repository?.Id,
+            ProjectId = data.Repository?.Project?.Id,
+            ForkUrl = data.ForkSource?.Repository?.RemoteUrl,
             Title = data.Title ?? "",
             Description = data.Description ?? "",
             Author = new PersonIdentity
@@ -238,40 +244,51 @@ public sealed class AzDoProvider : IProvider
         if (iterations.Value == null || iterations.Value.Count == 0)
             return ([], new IterationMeta());
 
-        var lastIteration = iterations.Value[^1];
+        var lastIteration = iterations.Value.MaxBy(i => i.Id)!;
         var iterMeta = new IterationMeta
         {
             Id = lastIteration.Id,
+            CommonCommit = lastIteration.CommonRefCommit?.CommitId,
             SourceCommit = lastIteration.SourceRefCommit?.CommitId,
             TargetCommit = lastIteration.TargetRefCommit?.CommitId,
         };
 
-        // Step 2: Get changes for the last iteration
-        var changes = await GetAsync<AzDoApiModels.IterationChangesResponse>(
-            $"/pullrequests/{prId}/iterations/{lastIteration.Id}/changes", ct: ct);
+        return (await GetIterationChangesAsync(prId, lastIteration.Id, 0, ct), iterMeta);
+    }
 
+    public async Task<List<ChangedFile>> GetIterationChangesAsync(int prId, int iteration, int compareTo, CancellationToken ct)
+    {
         var files = new List<ChangedFile>();
-        if (changes.ChangeEntries != null)
+        int skip = 0, top = 1000;
+        while (true)
         {
-            foreach (var entry in changes.ChangeEntries)
+            var changes = await GetAsync<AzDoApiModels.IterationChangesResponse>(
+                $"/pullrequests/{prId}/iterations/{iteration}/changes",
+                new() { ["$skip"] = skip.ToString(), ["$top"] = top.ToString(), ["$compareTo"] = compareTo.ToString() }, ct);
+            foreach (var entry in changes.ChangeEntries ?? [])
             {
                 // Skip folders
                 if (entry.Item?.GitObjectType == "tree")
                     continue;
 
                 var path = StripLeadingSlash(entry.Item?.Path ?? "");
+                if (path.Length == 0) continue;
                 var originalPath = StripLeadingSlash(entry.Item?.OriginalPath ?? entry.OriginalPath ?? "");
 
                 files.Add(new ChangedFile
                 {
                     Path = path,
+                    ObjectId = entry.Item?.ObjectId,
+                    ChangeTrackingId = entry.ChangeTrackingId,
                     ChangeType = MapChangeType(entry.ChangeType),
                     OriginalPath = string.IsNullOrEmpty(originalPath) ? null : originalPath,
                 });
             }
+            if (changes.NextSkip == 0) return files;
+            if (changes.NextSkip <= skip || changes.NextTop <= 0)
+                throw new InvalidDataException("Azure DevOps returned an invalid continuation for iteration changes.");
+            (skip, top) = (changes.NextSkip, changes.NextTop);
         }
-
-        return (files, iterMeta);
     }
 
     // =========================================================================
@@ -358,6 +375,7 @@ public sealed class AzDoProvider : IProvider
                 Body = c.Content ?? "",
                 CreatedAt = c.PublishedDate ?? "",
                 UpdatedAt = c.LastUpdatedDate ?? "",
+                Likes = (c.UsersLiked ?? []).Select(u => new PersonIdentity { Id = u.Id, Name = u.DisplayName ?? "" }).ToList(),
                 IsDeleted = c.IsDeleted,
             }).ToList();
         }
@@ -382,11 +400,12 @@ public sealed class AzDoProvider : IProvider
             var filePath = request.FilePath.StartsWith('/') ? request.FilePath : $"/{request.FilePath}";
             if (request.LineStart.HasValue)
             {
-                body["threadContext"] = new
+                var side = request.Side == "left" ? "left" : "right";
+                body["threadContext"] = new Dictionary<string, object>
                 {
-                    filePath,
-                    rightFileStart = new { line = request.LineStart.Value, offset = request.ColStart ?? 1 },
-                    rightFileEnd = new { line = request.LineEnd ?? request.LineStart.Value, offset = request.ColEnd ?? 1 },
+                    ["filePath"] = filePath,
+                    [side + "FileStart"] = new { line = request.LineStart.Value, offset = request.ColStart ?? 1 },
+                    [side + "FileEnd"] = new { line = request.LineEnd ?? request.LineStart.Value, offset = request.ColEnd ?? 1 },
                 };
             }
             else
@@ -394,6 +413,12 @@ public sealed class AzDoProvider : IProvider
                 // File-level comment: attach to the file but no specific line position
                 body["threadContext"] = new { filePath };
             }
+            if (request.ChangeTrackingId is int tracking && request.IterationId is int iteration)
+                body["pullRequestThreadContext"] = new
+                {
+                    changeTrackingId = tracking,
+                    iterationContext = new { firstComparingIteration = request.BaseIteration ?? iteration, secondComparingIteration = iteration },
+                };
         }
 
         var response = await PostAsync<AzDoApiModels.ThreadResponse>($"/pullrequests/{prId}/threads", body, ct);
@@ -469,24 +494,8 @@ public sealed class AzDoProvider : IProvider
         if (reaction != CommentReaction.Like)
             throw new NotSupportedException($"Unsupported comment reaction: {reaction}");
 
-        var currentUserId = await GetCurrentReviewerIdAsync(ct);
-        var comment = await GetAsync<AzDoApiModels.CommentResponse>(
-            $"/pullrequests/{prId}/threads/{threadId}/comments/{commentId}", ct: ct);
-
-        var usersLiked = comment.UsersLiked ?? [];
-        if (!usersLiked.Any(u => string.Equals(u.Id, currentUserId, StringComparison.OrdinalIgnoreCase)))
-        {
-            usersLiked.Add(new AzDoApiModels.IdentityRef { Id = currentUserId });
-        }
-
-        var body = new
-        {
-            content = comment.Content,
-            usersLiked,
-        };
-
-        await PatchAsync<AzDoApiModels.CommentResponse>(
-            $"/pullrequests/{prId}/threads/{threadId}/comments/{commentId}", body, ct);
+        using var response = await _http.PostAsync(BuildUrl($"/pullrequests/{prId}/threads/{threadId}/comments/{commentId}/likes"), null, ct);
+        response.EnsureSuccessStatusCode();
     }
 
     // =========================================================================
@@ -503,20 +512,29 @@ public sealed class AzDoProvider : IProvider
     // Get File Content
     // =========================================================================
 
-    public async Task<string> GetFileContentAsync(string filePath, string branch, CancellationToken ct = default)
+    public Task<string> GetFileContentAsync(string filePath, string branch, CancellationToken ct = default)
+        => GetBlobAsync(filePath, branch, 2_000_000, ct, "branch");
+
+    internal async Task<string> GetBlobAsync(string filePath, string branch, int maxChars, CancellationToken ct, string kind = "commit")
     {
         var path = filePath.StartsWith('/') ? filePath : $"/{filePath}";
         var url = BuildUrl("/items", new Dictionary<string, string>
         {
             ["path"] = path,
             ["versionDescriptor.version"] = branch,
-            ["versionDescriptor.versionType"] = "branch",
-            ["$format"] = "text",
+            ["versionDescriptor.versionType"] = kind,
+            ["$format"] = "json",
+            ["includeContent"] = "true",
+            ["includeContentMetadata"] = "true",
         });
 
-        var response = await _http.GetAsync(url, ct);
+        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadAsStringAsync(ct);
+        await response.Content.LoadIntoBufferAsync(maxChars * 4L, ct);
+        var item = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions, ct);
+        if (Field(Field(item, "contentMetadata"), "isBinary").ValueKind == JsonValueKind.True) return "\0";
+        var text = Text(item, "content");
+        return text.Length <= maxChars ? text : throw new InvalidDataException("File exceeds max_diff_chars.");
     }
 
     // =========================================================================
@@ -526,7 +544,7 @@ public sealed class AzDoProvider : IProvider
     public async Task<string> GetCurrentReviewerIdAsync(CancellationToken ct = default)
     {
         // This endpoint is at the org level, not the repo level
-        var url = $"https://dev.azure.com/{Uri.EscapeDataString(_org)}/_apis/connectionData?api-version={_apiVersion}";
+        var url = $"{_collection}/_apis/connectionData?api-version={_apiVersion}";
         var response = await _http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
 
@@ -537,7 +555,7 @@ public sealed class AzDoProvider : IProvider
 
     public async Task<LocalIdentity> GetCurrentUserIdentityAsync(CancellationToken ct = default)
     {
-        var url = $"https://dev.azure.com/{Uri.EscapeDataString(_org)}/_apis/connectionData?api-version={_apiVersion}";
+        var url = $"{_collection}/_apis/connectionData?api-version={_apiVersion}";
         var response = await _http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
 
@@ -647,6 +665,7 @@ public sealed class AzDoProvider : IProvider
     private static ChangeType MapChangeType(object? changeType)
     {
         var s = changeType?.ToString()?.ToLowerInvariant();
+        if (s?.Contains("rename", StringComparison.Ordinal) == true) return ChangeType.Rename;
         return s switch
         {
             "add" or "1" => ChangeType.Add,

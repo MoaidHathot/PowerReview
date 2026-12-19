@@ -45,23 +45,24 @@ public static class ReplyClassifier
         IReadOnlyList<CommentSnapshotEntry> previousSnapshot,
         IReadOnlyDictionary<string, ThreadAckEntry> threadAcks,
         LocalIdentity? localIdentity,
-        IEnumerable<DraftOperation> draftOperations)
+        IEnumerable<DraftOperation> draftOperations,
+        bool snapshotInitialized = false)
     {
         var nextSnapshot = BuildSnapshot(freshThreads);
 
         // First sync after upgrade — silently prime the snapshot, no deltas.
         // This is the "silent priming" decision: better than treating every
         // existing comment as new, and better than synthesizing acks.
-        if (previousSnapshot.Count == 0)
+        if (!snapshotInitialized && previousSnapshot.Count == 0)
         {
             return (null, nextSnapshot);
         }
 
         // Build lookups from the previous snapshot for O(1) "was this seen?" checks.
-        var prevByCommentId = new Dictionary<int, CommentSnapshotEntry>(previousSnapshot.Count);
+        var prevByCommentId = new Dictionary<(int, int), CommentSnapshotEntry>(previousSnapshot.Count);
         foreach (var entry in previousSnapshot)
         {
-            prevByCommentId[entry.CommentId] = entry;
+            prevByCommentId[(entry.ThreadId, entry.CommentId)] = entry;
         }
 
         // Threads that existed in the previous snapshot (regardless of which
@@ -73,14 +74,14 @@ public static class ReplyClassifier
         }
 
         // Index of "this server comment was published by us via a draft" — keyed
-        // by published_comment_id. Captures both AI- and user-authored drafts so
+        // by (thread, comment). Comment numbers are local to their thread.
         // we can distinguish self-echo from genuine replies.
-        var publishedByMe = new Dictionary<int, DraftOperation>();
+        var publishedByMe = new Dictionary<(int, int), DraftOperation>();
         foreach (var op in draftOperations)
         {
-            if (op.PublishedCommentId.HasValue)
+            if (op.PublishedCommentId.HasValue && (op.PublishedThreadId ?? op.ThreadId) is int threadId)
             {
-                publishedByMe[op.PublishedCommentId.Value] = op;
+                publishedByMe[(threadId, op.PublishedCommentId.Value)] = op;
             }
         }
 
@@ -94,7 +95,7 @@ public static class ReplyClassifier
             foreach (var c in thread.Comments)
             {
                 if (c.IsDeleted) continue;
-                var origin = ClassifyAuthor(c, localIdentity, publishedByMe);
+                var origin = ClassifyAuthor(thread.Id, c, localIdentity, publishedByMe);
                 if (origin == AuthorOrigin.AiViaDraft) aiPart = true;
                 if (origin == AuthorOrigin.HumanLocal || origin == AuthorOrigin.HumanViaDraft) humanPart = true;
                 if (aiPart && humanPart) break;
@@ -123,10 +124,10 @@ public static class ReplyClassifier
                 // Acked: skip entirely.
                 if (comment.Id <= ackThrough) continue;
 
-                var change = DetectChange(comment, prevByCommentId);
+                var change = DetectChange(thread.Id, comment, prevByCommentId);
                 if (change == null) continue; // Unchanged, not a delta.
 
-                var origin = ClassifyAuthor(comment, localIdentity, publishedByMe);
+                var origin = ClassifyAuthor(thread.Id, comment, localIdentity, publishedByMe);
                 var entry = BuildDeltaEntry(thread, comment, change, aiParticipated, humanParticipated);
 
                 // Self-echo: our own publish reflected back. Surfaced under
@@ -201,12 +202,13 @@ public static class ReplyClassifier
     }
 
     private static AuthorOrigin ClassifyAuthor(
+        int threadId,
         Comment comment,
         LocalIdentity? localIdentity,
-        IReadOnlyDictionary<int, DraftOperation> publishedByMe)
+        IReadOnlyDictionary<(int, int), DraftOperation> publishedByMe)
     {
         // Definitive: this is the published image of one of our drafts.
-        if (publishedByMe.TryGetValue(comment.Id, out var op))
+        if (publishedByMe.TryGetValue((threadId, comment.Id), out var op))
         {
             return op.Author == DraftAuthor.Ai ? AuthorOrigin.AiViaDraft : AuthorOrigin.HumanViaDraft;
         }
@@ -223,9 +225,9 @@ public static class ReplyClassifier
     }
 
     /// <summary>"new" if the comment id wasn't in the previous snapshot, "edited" if it was but updated_at changed, null otherwise.</summary>
-    private static string? DetectChange(Comment comment, IReadOnlyDictionary<int, CommentSnapshotEntry> prevByCommentId)
+    private static string? DetectChange(int threadId, Comment comment, IReadOnlyDictionary<(int, int), CommentSnapshotEntry> prevByCommentId)
     {
-        if (!prevByCommentId.TryGetValue(comment.Id, out var prev))
+        if (!prevByCommentId.TryGetValue((threadId, comment.Id), out var prev))
         {
             return "new";
         }
@@ -261,6 +263,30 @@ public static class ReplyClassifier
             AiParticipated = aiParticipated,
             HumanParticipated = humanParticipated,
         };
+    }
+
+    // Keep notification deltas separate from the durable human/agent inbox. An
+    // unchanged sync must neither consume unread replies nor re-notify them.
+    internal static ReplyDeltas? MergeUnread(ReplyDeltas? prior, ReplyDeltas? fresh,
+        List<CommentSnapshotEntry> snapshot, Dictionary<string, ThreadAckEntry> acks)
+    {
+        if (prior == null && fresh == null) return null;
+        var remaining = snapshot.Where(e => e.CommentId > (acks.GetValueOrDefault(e.ThreadId.ToString())?.ThroughCommentId ?? 0))
+            .Select(e => (e.ThreadId, e.CommentId)).ToHashSet();
+        var result = new ReplyDeltas { ComputedAt = fresh?.ComputedAt ?? prior!.ComputedAt };
+        void Add(List<DeltaComment> target, List<DeltaComment> items) =>
+            target.AddRange(items.Where(d => remaining.Remove((d.ThreadId, d.CommentId))));
+        foreach (var batch in new[] { fresh, prior })
+        {
+            if (batch == null) continue;
+            Add(result.SelfEcho, batch.SelfEcho);
+            Add(result.ReplyToAi, batch.ReplyToAi);
+            Add(result.ReplyToHuman, batch.ReplyToHuman);
+            Add(result.ReplyInOthersThread, batch.ReplyInOthersThread);
+            Add(result.NewThreadOthers, batch.NewThreadOthers);
+        }
+        result.SelfEcho.Clear();
+        return result;
     }
 
     private static string BuildBodyPreview(string? body)

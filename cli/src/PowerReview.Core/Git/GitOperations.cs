@@ -20,7 +20,11 @@ public static class GitOperations
         IEnumerable<string> args,
         string workingDirectory,
         int timeoutMs = 30_000,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool raw = false,
+        string? indexFile = null,
+        string? input = null,
+        int? maxChars = null)
     {
         var argsList = args.ToList();
         var psi = new ProcessStartInfo
@@ -29,9 +33,14 @@ public static class GitOperations
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            // Child processes must never inherit a live stdio JSON-RPC pipe.
+            RedirectStandardInput = true,
+            StandardOutputEncoding = new UTF8Encoding(false),
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        if (indexFile != null) psi.Environment["GIT_INDEX_FILE"] = indexFile;
+        if (input != null) psi.StandardInputEncoding = new UTF8Encoding(false);
 
         foreach (var arg in argsList)
             psi.ArgumentList.Add(arg);
@@ -47,50 +56,49 @@ public static class GitOperations
             throw new GitException("Git is not installed or not in PATH.");
         }
 
-        var stdout = new StringBuilder();
-        var stderr = new StringBuilder();
-
-        var stdoutTask = Task.Run(async () =>
-        {
-            string? line;
-            while ((line = await process.StandardOutput.ReadLineAsync(ct)) != null)
-            {
-                if (stdout.Length > 0) stdout.AppendLine();
-                stdout.Append(line);
-            }
-        }, ct);
-
-        var stderrTask = Task.Run(async () =>
-        {
-            string? line;
-            while ((line = await process.StandardError.ReadLineAsync(ct)) != null)
-            {
-                if (stderr.Length > 0) stderr.AppendLine();
-                stderr.Append(line);
-            }
-        }, ct);
-
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeoutMs);
+        var token = timeoutCts.Token;
+        var stdoutTask = ReadAsync(process.StandardOutput, maxChars, token);
+        var stderrTask = process.StandardError.ReadToEndAsync(token);
 
         try
         {
-            await process.WaitForExitAsync(timeoutCts.Token);
+            if (input != null)
+            {
+                await process.StandardInput.WriteAsync(input.AsMemory(), token);
+            }
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(token);
             await Task.WhenAll(stdoutTask, stderrTask);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); } catch { /* best effort */ }
+            ct.ThrowIfCancellationRequested();
             throw new GitException($"Git command timed out after {timeoutMs}ms: git {string.Join(' ', argsList)}");
         }
 
         if (process.ExitCode != 0)
         {
             throw new GitException(
-                $"Git command failed (exit {process.ExitCode}): git {string.Join(' ', argsList)}\n{stderr}");
+                $"Git command failed (exit {process.ExitCode}): git {string.Join(' ', argsList)}\n{await stderrTask}");
         }
 
-        return stdout.ToString().Trim();
+        var stdout = await stdoutTask;
+        return raw ? stdout : stdout.Trim();
+    }
+
+    private static async Task<string> ReadAsync(StreamReader reader, int? maxChars, CancellationToken ct)
+    {
+        if (maxChars == null) return await reader.ReadToEndAsync(ct);
+        var result = new StringBuilder();
+        var buffer = new char[8192];
+        int count;
+        while ((count = await reader.ReadAsync(buffer.AsMemory(), ct)) > 0)
+            if (result.Length <= maxChars) result.Append(buffer, 0, count);
+        if (result.Length > maxChars) throw new GitException($"Git output exceeds {maxChars} characters.");
+        return result.ToString();
     }
 
     /// <summary>

@@ -12,5 +12,10 @@ if (args.Length > 0 && args[0].Equals("mcp", StringComparison.OrdinalIgnoreCase)
 
 var services = new ServiceFactory();
 var rootCommand = CommandBuilder.Build(services);
-var parseResult = rootCommand.Parse(args);
-return await parseResult.InvokeAsync();
+var client = new ClientHost(rootCommand, services);
+if (args is ["serve"])
+{
+    await client.ServeAsync(Console.In, Console.Out);
+    return 0;
+}
+return await client.RunAsync(args);

@@ -102,6 +102,10 @@ public interface IProvider
 /// </summary>
 public sealed class CreateThreadRequest
 {
+    public string Side { get; set; } = "right";
+    public int? ChangeTrackingId { get; set; }
+    public int? IterationId { get; set; }
+    public int? BaseIteration { get; set; }
     public string? FilePath { get; set; }
     public int? LineStart { get; set; }
     public int? LineEnd { get; set; }

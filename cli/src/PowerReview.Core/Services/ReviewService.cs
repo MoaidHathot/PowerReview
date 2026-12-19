@@ -3,6 +3,7 @@ using PowerReview.Core.Configuration;
 using PowerReview.Core.Git;
 using PowerReview.Core.Models;
 using PowerReview.Core.Providers;
+using PowerReview.Core.Providers.AzureDevOps;
 using PowerReview.Core.Store;
 
 namespace PowerReview.Core.Services;
@@ -11,12 +12,13 @@ namespace PowerReview.Core.Services;
 /// Orchestrates the review lifecycle: open, submit, sync, vote, close, refresh.
 /// This is the top-level service that coordinates providers, git, auth, and session persistence.
 /// </summary>
-public sealed class ReviewService
+public sealed partial class ReviewService
 {
     private readonly SessionStore _store;
     private readonly SessionService _sessionService;
     private readonly PowerReviewConfig _config;
     private readonly AuthResolver _authResolver;
+    private readonly AzureConnections _connections;
     private readonly FixWorktreeService? _fixWorktreeService;
     private readonly Func<ParsedUrl, string, IProvider> _providerFactory;
 
@@ -32,6 +34,7 @@ public sealed class ReviewService
         _sessionService = sessionService;
         _config = config;
         _authResolver = authResolver;
+        _connections = new AzureConnections(config, authResolver);
         _fixWorktreeService = fixWorktreeService;
         _providerFactory = providerFactory ?? CreateProvider;
     }
@@ -61,15 +64,16 @@ public sealed class ReviewService
 
         var existing = _store.Load(sessionId);
 
-        // Step 3: Authenticate
-        var authHeader = await _authResolver.GetAuthHeaderAsync(parsed.ProviderType, ct);
+        if (parsed.ProviderType == ProviderType.Local)
+            return await RefreshLocalAsync(existing ?? throw new ReviewServiceException("Local session not found."), ct);
+        var authHeader = await AuthenticateAsync(parsed, ct);
 
         // Step 4: Create provider
         var provider = _providerFactory(parsed, authHeader);
 
         if (existing != null)
         {
-            var refreshed = await RefreshExistingSessionAsync(existing, provider, ct);
+            var refreshed = await RefreshExistingSessionAsync(existing, provider, ct, repoPath, resume: true);
             return new OpenReviewResult
             {
                 Action = "refreshed",
@@ -84,14 +88,14 @@ public sealed class ReviewService
         var (files, iteration) = await provider.GetChangedFilesAsync(parsed.PrId, ct);
 
         // Step 7: Fetch threads (non-critical)
-        List<CommentThread> threads;
+        List<CommentThread>? threads;
         try
         {
             threads = await provider.GetThreadsAsync(parsed.PrId, ct);
         }
-        catch
+        catch when (!ct.IsCancellationRequested)
         {
-            threads = [];
+            threads = null;
         }
 
         // Step 7b: Resolve local identity (non-critical). One extra HTTP call;
@@ -102,13 +106,14 @@ public sealed class ReviewService
         {
             localIdentity = await provider.GetCurrentUserIdentityAsync(ct);
         }
-        catch
+        catch when (!ct.IsCancellationRequested)
         {
             // Non-fatal — leave LocalIdentity null and let SyncAsync retry later.
         }
 
         // Step 8: Git setup
-        string? resolvedRepoPath = repoPath ?? _config.Git.RepoBasePath;
+        string? resolvedRepoPath = ResolveRepository(parsed, repoPath);
+        if (resolvedRepoPath != null) resolvedRepoPath = Path.GetFullPath(resolvedRepoPath);
         string? worktreePath = null;
         var strategy = _config.Git.Strategy;
         bool shouldAutoClone = autoClone || _config.Git.AutoClone;
@@ -123,7 +128,7 @@ public sealed class ReviewService
                 if (shouldAutoClone)
                 {
                     // Auto-clone the repo to the configured path
-                    var cloneUrl = UrlParser.BuildCloneUrl(parsed);
+                    var cloneUrl = new Uri(UrlParser.BuildCloneUrl(parsed)).AbsoluteUri;
                     resolvedRepoPath = await GitOperations.CloneAsync(cloneUrl, resolvedRepoPath, ct: ct);
                 }
                 else
@@ -138,9 +143,9 @@ public sealed class ReviewService
             }
         }
 
-        if (resolvedRepoPath != null && (strategy != GitStrategy.Cwd || resolvedRepoPath != null))
+        if (resolvedRepoPath != null)
         {
-            var gitResult = await SetupGitAsync(pr, parsed, resolvedRepoPath, strategy, ct);
+            var gitResult = await SetupGitAsync(pr, parsed, resolvedRepoPath, strategy, ct, iteration);
             resolvedRepoPath = gitResult.RepoPath;
             worktreePath = gitResult.WorktreePath;
         }
@@ -162,6 +167,9 @@ public sealed class ReviewService
             PullRequest = new PullRequestInfo
             {
                 Id = pr.Id,
+                ProjectId = pr.ProjectId,
+                RepositoryId = pr.RepositoryId,
+                ForkUrl = pr.ForkUrl,
                 Url = prUrl,
                 Title = pr.Title,
                 Description = pr.Description,
@@ -182,19 +190,26 @@ public sealed class ReviewService
             {
                 RepoPath = resolvedRepoPath,
                 WorktreePath = worktreePath,
+                WorktreeCommit = worktreePath == null ? null : iteration.SourceCommit,
                 Strategy = strategy,
             },
             Files = files,
             Threads = new ThreadsInfo
             {
-                SyncedAt = now,
-                Items = threads,
+                SyncedAt = threads == null ? null : now,
+                Items = threads ?? [],
+                SnapshotInitialized = threads != null,
+                PreviousSyncSnapshot = ReplyClassifier.BuildSnapshot(threads ?? []),
             },
             CreatedAt = now,
             UpdatedAt = now,
         };
 
         // Step 11: Save session
+        session.Review.Iterations.Add(iteration);
+        using var openLock = _store.AcquireLock(sessionId);
+        if (_store.Load(sessionId) is { } concurrent)
+            return new OpenReviewResult { Action = "refreshed", Session = concurrent };
         _store.Save(session);
 
         return new OpenReviewResult
@@ -207,13 +222,20 @@ public sealed class ReviewService
     /// <summary>
     /// Submit all pending draft operations to the remote provider.
     /// </summary>
-    public async Task<SubmitResult> SubmitAsync(string prUrl, CancellationToken ct = default)
+    public async Task<SubmitResult> SubmitAsync(string prUrl, CancellationToken ct = default,
+        IReadOnlySet<string>? ids = null, long? expectedRevision = null)
     {
         var (session, provider) = await ResolveSessionAndProviderAsync(prUrl, ct);
 
+        using var submitLock = _store.AcquireLock(session.Id + ".submit");
+        session = ResolveSession(prUrl);
+        if (expectedRevision != null && expectedRevision != session.Revision)
+            throw new ReviewServiceException("Review changed since preview. Preview again before submitting.");
         var pendingOperations = session.DraftOperations
-            .Where(kvp => kvp.Value.Status == DraftStatus.Pending)
+            .Where(kvp => kvp.Value.Status == DraftStatus.Pending && (ids == null || ids.Contains(kvp.Key)))
             .ToList();
+        if (ids != null && ids.Count != pendingOperations.Count)
+            throw new ReviewServiceException("One or more requested operations are missing or no longer pending.");
 
         var result = new SubmitResult
         {
@@ -229,9 +251,52 @@ public sealed class ReviewService
 
         foreach (var (operationId, operation) in pendingOperations)
         {
+            ct.ThrowIfCancellationRequested();
             try
             {
-                await SubmitDraftOperationAsync(session, provider, operationId, operation, ct);
+                ReviewSession current;
+                DraftOperation live;
+                using (_store.AcquireLock(session.Id))
+                {
+                    current = ResolveSession(prUrl);
+                    if (!current.DraftOperations.TryGetValue(operationId, out live!) || live.Status != DraftStatus.Pending
+                        || live.UpdatedAt != operation.UpdatedAt || live.Outdated)
+                        throw new ReviewServiceException("Draft changed or is outdated. Review it again before submitting.");
+                    if (current.Proposals.Values.Any(p => p.ReplyDraftId == operationId && p.Status != ProposalStatus.Applied))
+                        throw new ReviewServiceException("Apply the linked fix before submitting this reply.");
+                    if (live.SubmissionInProgress)
+                        throw new ReviewServiceException("Previous submission outcome unknown. Verify remotely before retrying.");
+                    live.SubmissionInProgress = true;
+                    _store.Save(current);
+                }
+                // The session remains available for new drafts while the provider responds.
+                Action<ReviewSession> merge;
+                try
+                {
+                    merge = await SubmitDraftOperationAsync(current, provider, operationId, live, ct);
+                }
+                catch (Exception ex) when (ex is ReviewServiceException or NotSupportedException ||
+                    ex is HttpRequestException { StatusCode: { } status } && (int)status is >= 400 and < 500)
+                {
+                    using var failureLock = _store.AcquireLock(session.Id);
+                    current = ResolveSession(prUrl);
+                    current.DraftOperations[operationId].SubmissionInProgress = false;
+                    _store.Save(current);
+                    throw;
+                }
+                using (_store.AcquireLock(session.Id))
+                {
+                    current = ResolveSession(prUrl);
+                    var published = current.DraftOperations[operationId];
+                    published.PublishedCommentId = live.PublishedCommentId;
+                    published.PublishedThreadId = live.PublishedThreadId;
+                    published.SubmissionInProgress = published.Outdated = false;
+                    published.Status = DraftStatus.Submitted;
+                    published.UpdatedAt = Timestamp();
+                    merge(current);
+                    current.History.Add(new(published.UpdatedAt, "submitted", published.FilePath, current.Iteration.SourceCommit, Id: operationId));
+                    _store.Save(current);
+                }
                 result.Submitted++;
 
                 switch (operation.OperationType)
@@ -250,7 +315,7 @@ public sealed class ReviewService
                         break;
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 result.Failed++;
                 result.Errors.Add(new SubmitError
@@ -266,7 +331,7 @@ public sealed class ReviewService
         return result;
     }
 
-    private async Task SubmitDraftOperationAsync(ReviewSession session, IProvider provider, string operationId, DraftOperation operation, CancellationToken ct)
+    private static async Task<Action<ReviewSession>> SubmitDraftOperationAsync(ReviewSession session, IProvider provider, string operationId, DraftOperation operation, CancellationToken ct)
     {
         switch (operation.OperationType)
         {
@@ -276,6 +341,10 @@ public sealed class ReviewService
                     new CreateThreadRequest
                     {
                         FilePath = operation.FilePath,
+                        Side = operation.Side,
+                        ChangeTrackingId = FindChangedFile(session, operation.FilePath)?.ChangeTrackingId,
+                        IterationId = session.Iteration.Id,
+                        BaseIteration = operation.BaseIteration,
                         LineStart = operation.LineStart,
                         LineEnd = operation.LineEnd,
                         ColStart = operation.ColStart,
@@ -288,12 +357,12 @@ public sealed class ReviewService
                 // identify this server comment as ours and so the AI/UI can link
                 // back to the published thread.
                 var firstComment = createdThread.Comments.FirstOrDefault();
-                _sessionService.MarkSubmitted(
-                    session.Id,
-                    operationId,
-                    publishedThreadId: createdThread.Id,
-                    publishedCommentId: firstComment?.Id);
-                break;
+                operation.PublishedThreadId = createdThread.Id;
+                operation.PublishedCommentId = firstComment?.Id;
+                return s =>
+                {
+                    if (!s.Threads.Items.Any(t => t.Id == createdThread.Id)) s.Threads.Items.Add(createdThread);
+                };
 
             case DraftOperationType.Reply:
                 if (!operation.ThreadId.HasValue)
@@ -301,12 +370,13 @@ public sealed class ReviewService
                 var publishedReply = await provider.ReplyToThreadAsync(session.PullRequest.Id, operation.ThreadId.Value, operation.Body ?? "", ct);
                 // Same as above: capture so we can suppress this comment from
                 // "new replies" on the next sync.
-                _sessionService.MarkSubmitted(
-                    session.Id,
-                    operationId,
-                    publishedThreadId: operation.ThreadId.Value,
-                    publishedCommentId: publishedReply.Id);
-                break;
+                operation.PublishedThreadId = operation.ThreadId.Value;
+                operation.PublishedCommentId = publishedReply.Id;
+                return s =>
+                {
+                    var comments = s.Threads.Items.Find(t => t.Id == operation.ThreadId)?.Comments;
+                    if (comments != null && !comments.Any(c => c.Id == publishedReply.Id)) comments.Add(publishedReply);
+                };
 
             case DraftOperationType.ThreadStatusChange:
                 if (!operation.ThreadId.HasValue)
@@ -314,8 +384,11 @@ public sealed class ReviewService
                 if (!operation.ToThreadStatus.HasValue)
                     throw new ReviewServiceException($"Draft operation {operationId} is missing target thread status.");
                 await provider.UpdateThreadStatusAsync(session.PullRequest.Id, operation.ThreadId.Value, operation.ToThreadStatus.Value, ct);
-                MarkOperationSubmitted(session.Id, operationId, operation.ToThreadStatus.Value);
-                break;
+                return s =>
+                {
+                    var thread = s.Threads.Items.Find(t => t.Id == operation.ThreadId);
+                    if (thread != null) thread.Status = operation.ToThreadStatus.Value;
+                };
 
             case DraftOperationType.CommentReaction:
                 if (!operation.ThreadId.HasValue)
@@ -325,30 +398,9 @@ public sealed class ReviewService
                 if (!operation.Reaction.HasValue)
                     throw new ReviewServiceException($"Draft operation {operationId} is missing reaction.");
                 await provider.SetCommentReactionAsync(session.PullRequest.Id, operation.ThreadId.Value, operation.CommentId.Value, operation.Reaction.Value, ct);
-                _sessionService.MarkSubmitted(session.Id, operationId);
-                break;
+                return _ => { };
+            default: throw new ReviewServiceException("Unknown operation type.");
         }
-    }
-
-    private void MarkOperationSubmitted(string sessionId, string operationId, ThreadStatus updatedThreadStatus)
-    {
-        using var _ = _store.AcquireLock(sessionId);
-        var session = _store.Load(sessionId)
-            ?? throw new ReviewServiceException($"Session disappeared during draft operation submission: {sessionId}");
-
-        if (!session.DraftOperations.TryGetValue(operationId, out var operation))
-            throw new ReviewServiceException($"Draft operation disappeared during submission: {operationId}");
-
-        operation.Status = DraftStatus.Submitted;
-        operation.UpdatedAt = Timestamp();
-
-        var thread = operation.ThreadId.HasValue
-            ? session.Threads.Items.FirstOrDefault(t => t.Id == operation.ThreadId.Value)
-            : null;
-        if (thread != null)
-            thread.Status = updatedThreadStatus;
-
-        _store.Save(session);
     }
 
     /// <summary>
@@ -357,6 +409,8 @@ public sealed class ReviewService
     /// </summary>
     public async Task<SyncResult> SyncAsync(string prUrl, CancellationToken ct = default)
     {
+        if (UrlParser.Parse(prUrl)?.ProviderType == ProviderType.Local)
+            return new SyncResult { IterationCheck = await CheckIterationAsync(prUrl, ct) };
         var (session, provider) = await ResolveSessionAndProviderAsync(prUrl, ct);
 
         // Lazy-populate the local identity so reply-classification has a
@@ -368,7 +422,7 @@ public sealed class ReviewService
             {
                 session.LocalIdentity = await provider.GetCurrentUserIdentityAsync(ct);
             }
-            catch
+            catch when (!ct.IsCancellationRequested)
             {
                 // Non-fatal.
             }
@@ -376,52 +430,17 @@ public sealed class ReviewService
 
         var threads = await provider.GetThreadsAsync(session.PullRequest.Id, ct);
 
-        // Check for new iteration (non-critical)
+        var identity = session.LocalIdentity;
         IterationCheckResult? iterationCheck = null;
+        string? warning = null;
         try
         {
             var (files, latestIteration) = await provider.GetChangedFilesAsync(session.PullRequest.Id, ct);
-
-            if (latestIteration.Id != null && latestIteration.Id != session.Iteration.Id)
-            {
-                iterationCheck = new IterationCheckResult
-                {
-                    OldIterationId = session.Review.ReviewedIterationId ?? session.Iteration.Id,
-                    NewIterationId = latestIteration.Id,
-                    HasNewIteration = true,
-                };
-
-                using var syncLock = _store.AcquireLock(session.Id);
-                session = _store.Load(session.Id)
-                    ?? throw new ReviewServiceException($"Session disappeared during sync: {session.Id}");
-
-                var oldSourceCommit = session.Review.ReviewedSourceCommit ?? session.Iteration.SourceCommit;
-
-                session.Files = files;
-                session.Iteration = latestIteration;
-
-                if (session.Review.ReviewedIterationId != null)
-                {
-                    await ApplySmartResetAsync(session, oldSourceCommit, latestIteration.SourceCommit);
-                }
-
-                ApplyClassifiedSync(session, threads);
-                _store.Save(session);
-
-                iterationCheck.ChangedFiles = session.Review.ChangedSinceReview.ToList();
-                iterationCheck.Review = session.Review;
-
-                return new SyncResult
-                {
-                    ThreadCount = threads.Count,
-                    IterationCheck = iterationCheck,
-                    Deltas = session.Threads.LastDeltas,
-                };
-            }
+            iterationCheck = await UpdateIterationAsync(session, files, latestIteration, provider, ct);
         }
-        catch
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            // Iteration check during sync is non-critical
+            warning = $"Iteration check failed: {ex.Message}";
         }
 
         // No new iteration — just update threads
@@ -430,12 +449,14 @@ public sealed class ReviewService
         session = _store.Load(session.Id)
             ?? throw new ReviewServiceException($"Session disappeared during sync: {session.Id}");
 
+        session.LocalIdentity ??= identity;
         ApplyClassifiedSync(session, threads);
         _store.Save(session);
 
         return new SyncResult
         {
             ThreadCount = threads.Count,
+            Warning = warning,
             IterationCheck = iterationCheck,
             Deltas = session.Threads.LastDeltas,
         };
@@ -460,13 +481,15 @@ public sealed class ReviewService
             prevSnapshot,
             existingAcks,
             session.LocalIdentity,
-            session.DraftOperations.Values);
+            session.DraftOperations.Values, session.Threads?.SnapshotInitialized == true);
 
         session.Threads = new ThreadsInfo
         {
             SyncedAt = Timestamp(),
             Items = freshThreads,
             PreviousSyncSnapshot = nextSnapshot,
+            SnapshotInitialized = true,
+            Unread = ReplyClassifier.MergeUnread(session.Threads?.Unread, deltas, nextSnapshot, existingAcks),
             ThreadAcks = existingAcks,
             LastDeltas = deltas,
         };
@@ -628,36 +651,24 @@ public sealed class ReviewService
                 repoRoot,
                 _config.Git.WorktreeDir,
                 _config.Git.AlwaysSeparateWorktree);
-            try
-            {
-                await worktreeManager.RemoveAsync(session.Git.WorktreePath, ct);
-            }
-            catch
-            {
-                // Worktree cleanup is best-effort
-            }
-
-            // Clear worktree path from session
             using var _ = _store.AcquireLock(sessionId);
             session = _store.Load(sessionId);
-            if (session != null)
+            if (session?.Git.WorktreePath is { } path)
             {
+                if (Directory.Exists(path) && session.Git.WorktreeCommit != null &&
+                    await GitOperations.RunAsync(["rev-parse", "HEAD"], path, ct: ct) != session.Git.WorktreeCommit)
+                    throw new ReviewServiceException($"Preserved worktree with a different HEAD: {path}");
+                await worktreeManager.RemoveAsync(path, ct);
                 session.Git.WorktreePath = null;
+                session.Git.WorktreeCommit = null;
                 _store.Save(session);
             }
         }
 
-        // Fix worktree cleanup (best-effort)
-        if (session?.FixWorktree != null && _fixWorktreeService != null)
+        if (_config.Git.CleanupOnClose && session?.FixWorktree is { IntegrationCommit: null } && _fixWorktreeService != null &&
+            !session.Proposals.Values.Any(p => p.Status is ProposalStatus.Approved or ProposalStatus.Draft))
         {
-            try
-            {
-                await _fixWorktreeService.CleanupAsync(sessionId, ct);
-            }
-            catch
-            {
-                // Fix worktree cleanup is best-effort
-            }
+            await _fixWorktreeService.CleanupAsync(sessionId, ct);
         }
         // Session file is preserved on disk — not deleted
     }
@@ -667,6 +678,8 @@ public sealed class ReviewService
     /// </summary>
     public async Task<ReviewSession> RefreshAsync(string prUrl, CancellationToken ct = default)
     {
+        if (UrlParser.Parse(prUrl)?.ProviderType == ProviderType.Local)
+            return (await RefreshLocalAsync(ResolveSession(prUrl), ct)).Session;
         var (session, provider) = await ResolveSessionAndProviderAsync(prUrl, ct);
         return await RefreshExistingSessionAsync(session, provider, ct);
     }
@@ -704,9 +717,13 @@ public sealed class ReviewService
     /// "to_others", "all", or "self_echo" (debug).</param>
     /// <param name="threadId">Optional: limit to a single thread.</param>
     public NewRepliesResult GetNewReplies(string prUrl, string scope = "to_me", int? threadId = null)
+        => Replies(ResolveSession(prUrl), scope, threadId);
+
+    private static NewRepliesResult Replies(ReviewSession session, string scope, int? threadId = null)
     {
-        var deltas = GetLastDeltas(prUrl);
         var normalized = (scope ?? "to_me").Trim().ToLowerInvariant();
+        var threads = session.Threads;
+        var deltas = (normalized == "self_echo" ? threads.LastDeltas : threads.Unread ?? threads.LastDeltas) ?? new ReplyDeltas();
 
         var picked = new List<DeltaComment>();
         switch (normalized)
@@ -762,10 +779,9 @@ public sealed class ReviewService
         };
     }
 
-    private async Task<ReviewSession> RefreshExistingSessionAsync(ReviewSession session, IProvider provider, CancellationToken ct = default)
+    private async Task<ReviewSession> RefreshExistingSessionAsync(ReviewSession session, IProvider provider,
+        CancellationToken ct = default, string? repoPath = null, bool resume = false)
     {
-        var now = Timestamp();
-
         // Lazy-populate the local identity for legacy sessions or when it's
         // missing for any other reason. Best-effort — failure leaves it null.
         if (session.LocalIdentity == null)
@@ -774,16 +790,44 @@ public sealed class ReviewService
             {
                 session.LocalIdentity = await provider.GetCurrentUserIdentityAsync(ct);
             }
-            catch
+            catch when (!ct.IsCancellationRequested)
             {
                 // Non-fatal; we'll try again next refresh.
             }
         }
 
-        // Refresh PR metadata (non-critical)
+        PullRequest? pr = null;
         try
         {
-            var pr = await provider.GetPullRequestAsync(session.PullRequest.Id, ct);
+            pr = await provider.GetPullRequestAsync(session.PullRequest.Id, ct);
+        }
+        catch when (!ct.IsCancellationRequested) { }
+
+        var (files, iteration) = await provider.GetChangedFilesAsync(session.PullRequest.Id, ct);
+        List<CommentThread>? fresh = null;
+        try { fresh = await provider.GetThreadsAsync(session.PullRequest.Id, ct); }
+        catch when (!ct.IsCancellationRequested) { }
+
+        var identity = session.LocalIdentity;
+        if (pr != null)
+        {
+            session.PullRequest.SourceBranch = pr.SourceBranch;
+            session.PullRequest.TargetBranch = pr.TargetBranch;
+            session.PullRequest.ForkUrl = pr.ForkUrl;
+        }
+        await UpdateIterationAsync(session, files, iteration, provider, ct, resume ? repoPath ?? session.Git.RepoPath : null, resume);
+        // Only merge provider-owned fields after remote I/O. Preserve concurrent CLI/MCP edits.
+        using var lck = _store.AcquireLock(session.Id);
+        session = _store.Load(session.Id) ?? throw new ReviewServiceException("Session removed during refresh.");
+        session.LocalIdentity ??= identity;
+        if (pr != null)
+        {
+            session.PullRequest.ProjectId = pr.ProjectId;
+            session.PullRequest.RepositoryId = pr.RepositoryId;
+            session.PullRequest.ForkUrl = pr.ForkUrl;
+            session.PullRequest.Author = pr.Author;
+            session.PullRequest.SourceBranch = pr.SourceBranch;
+            session.PullRequest.TargetBranch = pr.TargetBranch;
             session.PullRequest.Title = pr.Title;
             session.PullRequest.Description = pr.Description;
             session.PullRequest.Status = pr.Status;
@@ -794,38 +838,7 @@ public sealed class ReviewService
             session.PullRequest.Labels = pr.Labels;
             session.PullRequest.WorkItems = pr.WorkItems;
         }
-        catch
-        {
-            // PR metadata refresh is non-critical
-        }
-
-        // Refresh changed files (critical)
-        var (files, iteration) = await provider.GetChangedFilesAsync(session.PullRequest.Id, ct);
-
-        // Check for new iteration and apply smart reset if needed
-        var oldIterationId = session.Iteration.Id;
-        var oldSourceCommit = session.Review.ReviewedSourceCommit ?? session.Iteration.SourceCommit;
-
-        session.Files = files;
-        session.Iteration = iteration;
-
-        // If iteration changed and the reviewer had a reviewed baseline, apply smart reset
-        if (iteration.Id != null && iteration.Id != oldIterationId
-            && session.Review.ReviewedIterationId != null)
-        {
-            await ApplySmartResetAsync(session, oldSourceCommit, iteration.SourceCommit);
-        }
-
-        // Refresh threads (non-critical)
-        try
-        {
-            var threads = await provider.GetThreadsAsync(session.PullRequest.Id, ct);
-            ApplyClassifiedSync(session, threads);
-        }
-        catch
-        {
-            // Thread refresh is non-critical
-        }
+        if (fresh != null) ApplyClassifiedSync(session, fresh);
 
         _store.Save(session);
         return session;
@@ -908,14 +921,22 @@ public sealed class ReviewService
         }
 
         var normalizedPath = changedFile.Path.Replace('\\', '/');
+        if (session.Iteration.SourceCommit != null && session.Iteration.TargetCommit != null)
+        {
+            var spec = session.Iteration.CommonCommit == null
+                ? $"{session.Iteration.TargetCommit}...{session.Iteration.SourceCommit}"
+                : $"{session.Iteration.CommonCommit}..{session.Iteration.SourceCommit}";
+            var paths = new List<string> { "--literal-pathspecs", "diff", "--no-ext-diff", "--no-color", "-M", spec, "--", normalizedPath };
+            if (changedFile.OriginalPath != null) paths.Add(changedFile.OriginalPath);
+            return new FileDiffResult
+            {
+                File = changedFile,
+                Diff = await GitOperations.RunAsync(paths, repoPath,
+                ct: ct, raw: true, maxChars: _config.MaxDiffChars)
+            };
+        }
         var targetBranch = NormalizeBranch(session.PullRequest.TargetBranch);
         var diffSpecs = new List<string>();
-
-        if (!string.IsNullOrWhiteSpace(session.Iteration.TargetCommit)
-            && !string.IsNullOrWhiteSpace(session.Iteration.SourceCommit))
-        {
-            diffSpecs.Add($"{session.Iteration.TargetCommit}...{session.Iteration.SourceCommit}");
-        }
 
         if (!string.IsNullOrWhiteSpace(targetBranch))
         {
@@ -997,8 +1018,7 @@ public sealed class ReviewService
     // =========================================================================
 
     /// <summary>
-    /// Mark a file as reviewed. On the first call for a session, stamps the
-    /// current iteration as the reviewed baseline.
+    /// Record the current revision as the human review checkpoint for this file.
     /// </summary>
     public ReviewState MarkFileReviewed(string prUrl, string filePath)
     {
@@ -1008,23 +1028,18 @@ public sealed class ReviewService
         session = _store.Load(session.Id)
             ?? throw new ReviewServiceException($"Session disappeared: {session.Id}");
 
-        // Stamp the reviewed iteration on first review action
-        if (session.Review.ReviewedIterationId == null && session.Iteration.Id != null)
-        {
-            session.Review.ReviewedIterationId = session.Iteration.Id;
-            session.Review.ReviewedSourceCommit = session.Iteration.SourceCommit;
-        }
-
+        var file = RequireFile(session, filePath);
+        filePath = file.Path;
+        Stamp(session, file, null);
         var normalized = filePath.Replace('\\', '/');
 
-        if (!session.Review.ReviewedFiles.Any(f => f.Replace('\\', '/').Equals(normalized, StringComparison.OrdinalIgnoreCase)))
+        if (!session.Review.ReviewedFiles.Any(f => f.Replace('\\', '/').Equals(normalized, StringComparison.Ordinal)))
         {
             session.Review.ReviewedFiles.Add(filePath);
         }
 
         // Remove from changed_since_review if present (file has been re-reviewed)
-        session.Review.ChangedSinceReview.RemoveAll(f =>
-            f.Replace('\\', '/').Equals(normalized, StringComparison.OrdinalIgnoreCase));
+        session.Review.ChangedSinceReview.RemoveAll(f => f.Replace('\\', '/') == normalized);
 
         _store.Save(session);
         return session.Review;
@@ -1041,9 +1056,10 @@ public sealed class ReviewService
         session = _store.Load(session.Id)
             ?? throw new ReviewServiceException($"Session disappeared: {session.Id}");
 
-        var normalized = filePath.Replace('\\', '/');
-        session.Review.ReviewedFiles.RemoveAll(f =>
-            f.Replace('\\', '/').Equals(normalized, StringComparison.OrdinalIgnoreCase));
+        var normalized = FindChangedFile(session, filePath)?.Path ?? filePath.Replace('\\', '/');
+        session.Review.ReviewedFiles.RemoveAll(f => f.Replace('\\', '/') == normalized);
+        session.Review.Checkpoints.Remove(normalized);
+        session.History.Add(new(Timestamp(), "unreviewed", normalized, session.Iteration.SourceCommit));
 
         _store.Save(session);
         return session.Review;
@@ -1060,12 +1076,7 @@ public sealed class ReviewService
         session = _store.Load(session.Id)
             ?? throw new ReviewServiceException($"Session disappeared: {session.Id}");
 
-        // Stamp the reviewed iteration on first review action
-        if (session.Review.ReviewedIterationId == null && session.Iteration.Id != null)
-        {
-            session.Review.ReviewedIterationId = session.Iteration.Id;
-            session.Review.ReviewedSourceCommit = session.Iteration.SourceCommit;
-        }
+        foreach (var file in session.Files) Stamp(session, file, null);
 
         session.Review.ReviewedFiles = session.Files.Select(f => f.Path).ToList();
         session.Review.ChangedSinceReview.Clear();
@@ -1080,52 +1091,22 @@ public sealed class ReviewService
     /// - Computes which files changed via git diff
     /// - Removes changed files from reviewed_files
     /// - Updates changed_since_review
-    /// - Updates the reviewed iteration baseline
+    /// - Preserves the last human and agent checkpoints for incremental diffs
     /// </summary>
     public async Task<IterationCheckResult> CheckIterationAsync(string prUrl, CancellationToken ct = default)
     {
+        if (UrlParser.Parse(prUrl)?.ProviderType == ProviderType.Local)
+        {
+            var local = ResolveSession(prUrl);
+            var updated = (await RefreshLocalAsync(local, ct)).Session;
+            return IterationResult(local.Iteration, updated);
+        }
         var (session, provider) = await ResolveSessionAndProviderAsync(prUrl, ct);
 
         // Fetch the latest iteration from the remote
         var (files, latestIteration) = await provider.GetChangedFilesAsync(session.PullRequest.Id, ct);
 
-        var result = new IterationCheckResult
-        {
-            OldIterationId = session.Review.ReviewedIterationId ?? session.Iteration.Id,
-            NewIterationId = latestIteration.Id,
-            HasNewIteration = false,
-        };
-
-        // Compare with current session iteration
-        if (latestIteration.Id == null || latestIteration.Id == session.Iteration.Id)
-        {
-            // No change — still on the same iteration
-            return result;
-        }
-
-        result.HasNewIteration = true;
-
-        // Update the session with the new files and iteration
-        using var _ = _store.AcquireLock(session.Id);
-        session = _store.Load(session.Id)
-            ?? throw new ReviewServiceException($"Session disappeared: {session.Id}");
-
-        var oldSourceCommit = session.Review.ReviewedSourceCommit ?? session.Iteration.SourceCommit;
-        var newSourceCommit = latestIteration.SourceCommit;
-
-        // Perform smart reset
-        await ApplySmartResetAsync(session, oldSourceCommit, newSourceCommit);
-
-        // Update session iteration to latest
-        session.Iteration = latestIteration;
-        session.Files = files;
-
-        _store.Save(session);
-
-        result.ChangedFiles = session.Review.ChangedSinceReview.ToList();
-        result.Review = session.Review;
-
-        return result;
+        return await UpdateIterationAsync(session, files, latestIteration, provider, ct);
     }
 
     /// <summary>
@@ -1136,7 +1117,7 @@ public sealed class ReviewService
     {
         var session = ResolveSession(prUrl);
 
-        var oldCommit = session.Review.ReviewedSourceCommit;
+        var oldCommit = Checkpoint(session, filePath, null)?.Commit ?? session.Review.ReviewedSourceCommit;
         var newCommit = session.Iteration.SourceCommit;
 
         if (string.IsNullOrEmpty(oldCommit))
@@ -1151,70 +1132,8 @@ public sealed class ReviewService
         var repoPath = session.Git.WorktreePath ?? session.Git.RepoPath
             ?? throw new ReviewServiceException("No git repository available for diff.");
 
-        var (success, diff, stderr) = await GitOperations.TryRunAsync(
-            ["diff", oldCommit, newCommit, "--", filePath.Replace('\\', '/')],
-            repoPath,
-            ct: ct);
-
-        if (!success)
-            throw new ReviewServiceException($"Git diff failed: {stderr}");
-
-        return diff;
-    }
-
-    /// <summary>
-    /// Apply the smart reset logic when a new iteration is detected.
-    /// - Computes which files changed between the old and new source commits
-    /// - Removes changed files from reviewed_files
-    /// - Stores changed files in changed_since_review
-    /// - Updates the reviewed iteration baseline
-    /// </summary>
-    private async Task ApplySmartResetAsync(ReviewSession session, string? oldSourceCommit, string? newSourceCommit)
-    {
-        var changedFiles = new List<string>();
-
-        // Try git-based diff to find which files changed between iterations
-        if (!string.IsNullOrEmpty(oldSourceCommit) && !string.IsNullOrEmpty(newSourceCommit)
-            && oldSourceCommit != newSourceCommit)
-        {
-            var repoPath = session.Git.WorktreePath ?? session.Git.RepoPath;
-            if (repoPath != null)
-            {
-                var (success, stdout, _) = await GitOperations.TryRunAsync(
-                    ["diff", "--name-only", oldSourceCommit, newSourceCommit],
-                    repoPath);
-
-                if (success && !string.IsNullOrWhiteSpace(stdout))
-                {
-                    changedFiles = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                        .Select(f => f.Trim())
-                        .ToList();
-                }
-            }
-        }
-
-        if (changedFiles.Count > 0)
-        {
-            // Smart reset: only remove reviewed status for files that actually changed
-            var changedSet = new HashSet<string>(
-                changedFiles.Select(f => f.Replace('\\', '/')),
-                StringComparer.OrdinalIgnoreCase);
-
-            session.Review.ReviewedFiles.RemoveAll(f =>
-                changedSet.Contains(f.Replace('\\', '/')));
-
-            session.Review.ChangedSinceReview = changedFiles;
-        }
-        else
-        {
-            // If we couldn't determine changes (no git, same commit, etc.),
-            // preserve the reviewed state as-is and clear changed list
-            session.Review.ChangedSinceReview.Clear();
-        }
-
-        // Update the reviewed baseline to the new iteration
-        session.Review.ReviewedIterationId = session.Iteration.Id;
-        session.Review.ReviewedSourceCommit = newSourceCommit ?? session.Iteration.SourceCommit;
+        return await GitOperations.RunAsync(["--literal-pathspecs", "diff", "--no-ext-diff", oldCommit, newCommit, "--", filePath.Replace('\\', '/')],
+            repoPath, ct: ct, raw: true, maxChars: _config.MaxDiffChars);
     }
 
     // --- Private helpers ---
@@ -1241,15 +1160,24 @@ public sealed class ReviewService
                 $"No session found for PR {prUrl}. Run 'powerreview open --pr-url {prUrl}' first.");
 
         // Authenticate
-        var authHeader = await _authResolver.GetAuthHeaderAsync(parsed.ProviderType, ct);
+        var authHeader = await AuthenticateAsync(parsed, ct);
 
         var provider = _providerFactory(parsed, authHeader);
 
         return (session, provider);
     }
 
+    private Task<string> AuthenticateAsync(ParsedUrl parsed, CancellationToken ct) => parsed.ProviderType switch
+    {
+        ProviderType.Local => throw new ReviewServiceException("Local reviews do not have a remote. Export drafts or transfer them to a PR."),
+        ProviderType.AzDo => _connections.AuthenticateAsync(parsed.Organization, ct),
+        _ => _authResolver.GetAuthHeaderAsync(parsed.ProviderType, ct),
+    };
+
     private IProvider CreateProvider(ParsedUrl parsed, string authHeader)
     {
+        if (parsed.ProviderType == ProviderType.AzDo)
+            return _connections.Connect(parsed.Organization, parsed.Project, parsed.Repository, authHeader);
         return ProviderFactory.Create(
             parsed.ProviderType,
             parsed.Organization,
@@ -1282,7 +1210,7 @@ public sealed class ReviewService
     private static ChangedFile? FindChangedFile(ReviewSession session, string filePath)
     {
         var normalized = filePath.Replace('\\', '/');
-        return session.Files
+        return session.Files.Find(f => f.Path == normalized) ?? session.Files
             .FirstOrDefault(f => f.Path.Replace('\\', '/').Equals(normalized, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -1301,7 +1229,7 @@ public sealed class ReviewService
         ParsedUrl parsed,
         string? repoPath,
         GitStrategy strategy,
-        CancellationToken ct)
+        CancellationToken ct, IterationMeta iteration)
     {
         string? resolvedRepoPath = repoPath;
         string? worktreePath = null;
@@ -1325,10 +1253,7 @@ public sealed class ReviewService
                 "set git.repo_base_path in config to a cloned repo path, " +
                 "or use --auto-clone / git.auto_clone to clone automatically.");
 
-        var branchManager = new BranchManager(resolvedRepoPath);
-
-        // Fetch the source branch (non-fatal)
-        await branchManager.FetchAsync(pr.SourceBranch, "origin", ct);
+        await EnsureCommitsAsync(resolvedRepoPath, pr.SourceBranch, pr.TargetBranch, pr.ForkUrl, iteration, ct);
 
         if (strategy == GitStrategy.Worktree)
         {
@@ -1336,7 +1261,7 @@ public sealed class ReviewService
                 resolvedRepoPath,
                 _config.Git.WorktreeDir,
                 _config.Git.AlwaysSeparateWorktree);
-            var result = await worktreeManager.CreateAsync(pr.SourceBranch, parsed.PrId, ct);
+            var result = await worktreeManager.CreateAsync(pr.SourceBranch, parsed.PrId, ct, iteration.SourceCommit);
             worktreePath = result.ReusedMain ? null : result.WorktreePath;
 
             if (result.ReusedMain)
@@ -1347,18 +1272,9 @@ public sealed class ReviewService
         }
         else if (strategy == GitStrategy.Clone)
         {
-            // Clone strategy: stash, checkout
-            await branchManager.StashAsync(ct);
-            try
-            {
-                await branchManager.CheckoutAsync(pr.SourceBranch, ct);
-            }
-            catch
-            {
-                // If checkout fails, try to pop stash to restore
-                try { await branchManager.StashPopAsync(ct); } catch { /* best effort */ }
-                throw;
-            }
+            if (await WorktreeManager.IsDirtyAsync(resolvedRepoPath, ct))
+                throw new ReviewServiceException("Checkout requires a clean repository. Use worktree mode to preserve in-progress edits.");
+            await new BranchManager(resolvedRepoPath).CheckoutAsync(pr.SourceBranch, ct);
         }
 
         return new GitSetupResult { RepoPath = resolvedRepoPath, WorktreePath = worktreePath };
@@ -1444,6 +1360,7 @@ public sealed class IterationCheckResult
 /// </summary>
 public sealed class SyncResult
 {
+    public string? Warning { get; set; }
     /// <summary>Number of threads synced from the remote.</summary>
     public int ThreadCount { get; set; }
 

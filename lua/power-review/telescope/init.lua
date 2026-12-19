@@ -14,23 +14,6 @@ function M.is_available()
   return ok
 end
 
---- Strip refs/heads/ prefix from branch names (common in AzDO responses)
----@param branch string
----@return string
-local function normalize_branch(branch)
-  return (branch:gsub("^refs/heads/", ""))
-end
-
---- Get the working directory for diff operations.
----@param session PowerReview.ReviewSession
----@return string
-local function get_diff_cwd(session)
-  if session.worktree_path and vim.fn.isdirectory(session.worktree_path) == 1 then
-    return session.worktree_path
-  end
-  return vim.fn.getcwd()
-end
-
 --- Changed files picker.
 --- Shows all changed files in the current review session with change type icons.
 --- The preview pane shows the unified diff for the selected file.
@@ -55,11 +38,6 @@ function M.changed_files(opts)
 
   local icon_map = { add = "A", edit = "M", delete = "D", rename = "R" }
   local helpers = require("power-review.session_helpers")
-
-  -- Pre-compute diff cwd and target branch for preview
-  local diff_cwd = get_diff_cwd(session)
-  local target = normalize_branch(session.target_branch)
-  local source = normalize_branch(session.source_branch)
 
   -- Review progress for prompt title
   local progress = helpers.get_review_progress(session)
@@ -109,64 +87,16 @@ function M.changed_files(opts)
           -- Show a loading indicator first
           vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "Loading diff..." })
 
-          -- Run git diff asynchronously to avoid blocking the UI
-          local git_cmd = { "git", "diff", target .. ".." .. source, "--", file.path }
-          vim.system(
-            git_cmd,
-            { cwd = diff_cwd, text = true },
-            vim.schedule_wrap(function(result)
+          self.state.review_path = file.path
+          require("power-review.cli").run_async(
+            { "diff", "--pr-url", session.pr_url, "--file", file.path },
+            vim.schedule_wrap(function(err, result)
               -- Check that the buffer is still valid (user may have moved to another entry)
-              if not vim.api.nvim_buf_is_valid(bufnr) then
+              if not vim.api.nvim_buf_is_valid(bufnr) or self.state.review_path ~= file.path then
                 return
               end
 
-              local diff_lines = {}
-
-              if result.code == 0 and result.stdout and result.stdout ~= "" then
-                for line in (result.stdout .. "\n"):gmatch("([^\n]*)\n") do
-                  table.insert(diff_lines, line)
-                end
-                -- Trim trailing empty lines
-                while #diff_lines > 0 and diff_lines[#diff_lines] == "" do
-                  table.remove(diff_lines)
-                end
-              end
-
-              if #diff_lines == 0 then
-                -- No diff from git diff — file may be new (added) or deleted
-                -- Try to show the file content instead
-                if file.change_type == "add" then
-                  local show_cmd = { "git", "show", source .. ":" .. file.path }
-                  local show_result = vim.system(show_cmd, { cwd = diff_cwd, text = true }):wait()
-                  if show_result.code == 0 and show_result.stdout then
-                    table.insert(diff_lines, "--- /dev/null")
-                    table.insert(diff_lines, "+++ b/" .. file.path)
-                    table.insert(diff_lines, "  (new file)")
-                    table.insert(diff_lines, "")
-                    for line in (show_result.stdout .. "\n"):gmatch("([^\n]*)\n") do
-                      table.insert(diff_lines, "+" .. line)
-                    end
-                  else
-                    diff_lines = { "(No diff available — new file content could not be read)" }
-                  end
-                elseif file.change_type == "delete" then
-                  local show_cmd = { "git", "show", target .. ":" .. file.path }
-                  local show_result = vim.system(show_cmd, { cwd = diff_cwd, text = true }):wait()
-                  if show_result.code == 0 and show_result.stdout then
-                    table.insert(diff_lines, "--- a/" .. file.path)
-                    table.insert(diff_lines, "+++ /dev/null")
-                    table.insert(diff_lines, "  (deleted file)")
-                    table.insert(diff_lines, "")
-                    for line in (show_result.stdout .. "\n"):gmatch("([^\n]*)\n") do
-                      table.insert(diff_lines, "-" .. line)
-                    end
-                  else
-                    diff_lines = { "(No diff available — deleted file content could not be read)" }
-                  end
-                else
-                  diff_lines = { "(No differences found)" }
-                end
-              end
+              local diff_lines = vim.split(err or result.diff or "(No differences found)", "\n", { plain = true })
 
               -- Add file metadata header
               local header = {}

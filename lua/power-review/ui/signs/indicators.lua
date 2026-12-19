@@ -22,14 +22,21 @@ local log = require("power-review.utils.log")
 ---@param session PowerReview.ReviewSession
 ---@param file_path string Relative file path (normalized with forward slashes)
 ---@return PowerReview.CommentIndicator[]
-function M.build(session, file_path)
+function M.build(session, file_path, side)
+  side = side or "right"
   local indicators = {}
 
   local helpers = require("power-review.session_helpers")
   local drafts = helpers.get_drafts_for_file(session, file_path)
 
   for _, draft in ipairs(drafts) do
-    if draft.line_start and draft.line_start > 0 then
+    if
+      not draft.outdated
+      and draft.status ~= "submitted"
+      and (draft.side or "right") == side
+      and draft.line_start
+      and draft.line_start > 0
+    then
       table.insert(indicators, {
         kind = draft.author == "ai" and "ai_draft" or "draft",
         line = draft.line_start,
@@ -41,6 +48,7 @@ function M.build(session, file_path)
         author = draft.author,
         author_name = draft.author_name,
         draft_id = draft.id,
+        finding = draft.finding,
       })
     end
   end
@@ -49,12 +57,17 @@ function M.build(session, file_path)
   local threads = review.get_threads_for_file(session, file_path)
 
   for _, thread in ipairs(threads) do
-    if thread.type ~= "draft" and thread.line_start and thread.line_start > 0 then
+    local start = thread.line_start
+    local finish = thread.line_end
+    if side == "left" then
+      start, finish = thread.left_line_start, thread.left_line_end
+    end
+    if thread.type ~= "draft" and not thread.is_deleted and start and start > 0 then
       local first_comment = thread.comments and thread.comments[1]
       table.insert(indicators, {
         kind = "remote",
-        line = thread.line_start,
-        line_end = thread.line_end,
+        line = start,
+        line_end = finish,
         col_start = thread.col_start,
         col_end = thread.col_end,
         count = thread.comments and #thread.comments or 0,

@@ -10,13 +10,13 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>powerreview</ToolCommandName>
     <PackageId>PowerReview</PackageId>
-    <Version>0.19.0</Version>
-    <Description>PR review management CLI tool. Manage draft comments, submit reviews, and sync threads across Azure DevOps (and GitHub in the future).</Description>
+    <Version>0.20.0</Version>
+    <Description>Client-independent review engine, CLI and MCP server for local Git and Azure DevOps reviews.</Description>
     <Authors>Moaid Hathot</Authors>
     <Copyright>Copyright (c) Moaid Hathot</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/MoaidHathot/PowerReview.nvim</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/MoaidHathot/PowerReview.nvim</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/MoaidHathot/PowerReview</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/MoaidHathot/PowerReview</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>cli;code-review;pull-request;azure-devops;neovim;dotnet-tool</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>

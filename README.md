@@ -1,15 +1,23 @@
 # PowerReview
 
-A pull request review system with human-in-the-loop AI integration. PowerReview combines a .NET CLI tool (with built-in MCP server) and a Neovim plugin to let you review PRs from your editor -- with or without AI assistance.
+A review engine for humans and AI agents. Review a local Git snapshot, an Azure DevOps Services PR or an Azure DevOps Server PR from the terminal, Neovim, or another client.
 
-Currently supports **Azure DevOps**, with GitHub support planned.
+**Start here:** [review workflows and client protocol](doc/workspace.md) · [session schema](doc/session-schema.md) · [trusted publishing](#release-and-trusted-publishing)
+
+```sh
+powerreview open --staged                       # no remote or login needed
+powerreview status --format table
+powerreview inbox --org contoso --scope required
+powerreview contract                            # machine-readable schemas and commands
+```
 
 ## Components
 
-PowerReview is two things:
+PowerReview has three layers:
 
-1. **CLI tool & MCP server** (`.NET 10`) -- handles all business logic: authentication, git operations, Azure DevOps API, session persistence, draft management, and an MCP server for AI agent integration. Published as a [NuGet global tool](https://www.nuget.org/packages/PowerReview). No Neovim required.
-2. **Neovim plugin** (Lua) -- thin UI layer that calls the CLI for every operation. Handles signs, panels, floating windows, keymaps, diff views, and integrations with Neo-tree, Telescope, and fzf-lua.
+1. **PowerReview.Core** (.NET 10) owns providers, snapshots, drafts, approvals, progress, proposals, checks, persistence and read models.
+2. **PowerReview CLI** exposes the engine as JSON commands and a persistent `serve` JSON-RPC transport. `mcp` exposes the agent tool set. Published as a [NuGet global tool](https://www.nuget.org/packages/PowerReview).
+3. **Neovim client** (Lua) renders results as panels, diffs, pickers, signs and diagnostics. The engine and transports run independently of the editor.
 
 No business logic lives in Lua. The CLI can be used standalone or through the MCP server by any AI agent.
 
@@ -17,7 +25,10 @@ No business logic lives in Lua. The CLI can be used standalone or through the MC
 
 - **Draft operation workflow** -- `draft -> pending -> submitted` pipeline with human approval gate
 - **LLM safety guards** -- AI agents create local draft operations; remote PR mutations require user approval and submit
-- **MCP server** -- 23 tools exposed via stdio for AI agents (Claude, Copilot, etc.) to review PRs and respond to comments autonomously
+- **MCP server** -- 42 tools exposed via stdio, including review briefs, paged diff hunks, code context, findings, checks, draft batches and per-agent checkpoints
+- **PR inbox** -- discover review requests, team assignments, authored PRs, unread replies and re-reviews across projects
+- **Local reviews** -- branch ranges, individual commits, staged and working-tree snapshots, draft transfer and export
+- **Catch up** -- outstanding files, conversations, stale feedback, checks and approval blockers
 - **Proposed code fixes** -- AI agents can create code changes on temporary branches in response to PR comments; user reviews diffs and approves before merging
 - **Fix worktree** -- isolated git worktree for AI agents to make code changes without affecting the user's working directory
 - **Iteration tracking** -- detects when the PR author pushes new commits; smart reset preserves review status for unchanged files
@@ -68,7 +79,7 @@ dotnet build
 
 ```lua
 {
-  "MoaidHathot/PowerReview.nvim",
+  "MoaidHathot/PowerReview",
   dependencies = {
     "MunifTanjim/nui.nvim",
     "esmuellert/codediff.nvim",        -- optional
@@ -118,6 +129,7 @@ All Lua options with their defaults:
 ```lua
 require("power-review").setup({
   cli = {
+    persistent = false, -- opt in to JSON-RPC for asynchronous requests
     executable = { "dnx", "--yes", "--add-source", "https://api.nuget.org/v3/index.json", "PowerReview", "--" },
     timeouts = {
       default = 30000,
@@ -133,7 +145,7 @@ require("power-review").setup({
       provider = "neo-tree",   -- "neo-tree" | "builtin"
     },
     pickers = {
-      provider = "telescope",  -- "telescope" | "fzf-lua"
+      provider = "telescope",  -- also "fzf-lua", "snacks" or "mini.pick"
     },
     comments = {
       float = { width = 80, height = 20, border = "rounded" },
@@ -146,7 +158,8 @@ require("power-review").setup({
       preview_debounce = 150,
     },
     diff = {
-      provider = "native",  -- "native" | "codediff"
+      provider = "native",  -- "native" | "codediff" | "diffview"
+      reuse_tab = true,
     },
     virtual_text = { max_length = 80 },
     flash = { duration = 2000 },
@@ -166,7 +179,11 @@ require("power-review").setup({
   watcher = {
     enabled = true,
     debounce_ms = 200,
+    sync_seconds = 0, -- opt-in remote polling; minimum 15 seconds
   },
+  inbox = { refresh_seconds = 0 },
+  diagnostics = false,
+  remember_layout = true,
 
   notifications = {
     enabled = true,
@@ -222,9 +239,6 @@ The CLI reads from `$XDG_CONFIG_HOME/PowerReview/powerreview.json` (or `%APPDATA
     "azdo": {
       "method": "auto",
       "pat_env_var": "AZDO_PAT"
-    },
-    "github": {
-      "pat_env_var": "GITHUB_TOKEN"
     }
   },
   "git": {
@@ -246,7 +260,6 @@ The CLI reads from `$XDG_CONFIG_HOME/PowerReview/powerreview.json` (or `%APPDATA
 |-------|-------------|
 | `auth.azdo.method` | `"auto"` (try az CLI then PAT), `"az_cli"`, or `"pat"` |
 | `auth.azdo.pat_env_var` | Environment variable name for AzDO PAT (default: `"AZDO_PAT"`) |
-| `auth.github.pat_env_var` | Environment variable name for GitHub token (default: `"GITHUB_TOKEN"`) |
 | `git.strategy` | `"worktree"` or `"checkout"` (default: `"worktree"`) |
 | `git.worktree_dir` | Directory hosting review worktrees. **Relative** (default `".power-review-worktrees"`) joins with the repo root. **Absolute** (e.g. `"P:\\Work\\PowerReview\\Sessions"`) places worktrees outside the repo, namespaced by repo identity, so multiple repos can share one base directory and the repo itself stays clean. |
 | `git.always_separate_worktree` | If `true`, always create a separate linked worktree even when the main repo is already on the PR's source branch. Keeps your repo's branch state untouched by reviews (default: `false`). |
@@ -314,9 +327,7 @@ When `method` is `"auto"` (default), the CLI tries in order:
 1. **Azure CLI** (`az account get-access-token`) -- recommended, no config needed if you're logged in
 2. **PAT** -- set via the environment variable named in `auth.azdo.pat_env_var` (default: `AZDO_PAT`)
 
-### GitHub (planned)
-
-Set a token via the environment variable named in `auth.github.pat_env_var` (default: `GITHUB_TOKEN`).
+For organization-specific accounts or Server collections see [Azure profiles](doc/workspace.md#azure-profiles-and-inbox).
 
 ## Commands
 
@@ -325,6 +336,18 @@ All commands are under `:PowerReview`:
 | Command | Description |
 |---------|-------------|
 | `:PowerReview <url>` | Start a review from a PR URL |
+| `:PowerReview inbox [scope] [search]` | Discover PRs; Enter opens, R refreshes |
+| `:PowerReview local staged` / `local working-tree` / `local commit HEAD` / `local main HEAD` | Start a local review |
+| `:PowerReview dashboard` / `catchup` / `checks` | Overview, incremental review, live checks |
+| `:PowerReview pr` / `commits` / `readiness` | Manage the hosted PR, review a specific commit, or inspect cached blockers |
+| `:PowerReview preview` / `transfer <url>` | Preview pending operations or copy local drafts to an opened PR |
+| `:PowerReview proposals` / `findings [filter]` | Inspect and act on AI suggestions |
+| `:PowerReview search [text]` / `unresolved` / `replies [scope]` / `ack [thread]` | Find discussions and manage unread replies |
+| `:PowerReview history` / `iterations` / `compare <from> [to] [file]` | Inspect local events and compare revisions |
+| `:PowerReview unreviewed` / `hunks` | Jump to a file or hunk |
+| `:PowerReview suggest` / `template` / `undo` / `reanchor` | Suggest a replacement, use a template, restore a deleted draft or relocate an outdated one |
+| `:PowerReview diagnostics [trouble]` / `worktree` / `work_items` | Toggle findings, browse files and linked work items |
+| `:PowerReview permalink [pr\|file\|thread-ID]` / `doctor` | Copy link or diagnose the environment |
 | `:PowerReview open [url]` | Start review from URL, or pick from saved sessions |
 | `:PowerReview sessions` | Open sessions picker (Telescope/fzf-lua) |
 | `:PowerReview list` | List saved sessions in messages |
@@ -464,7 +487,7 @@ draft -> pending -> submitted
 ```
 
 1. **Draft** -- created locally. Can be edited, deleted, or approved. AI agents can modify drafts they created.
-2. **Pending** -- approved and ready to submit. Immutable to AI. Can be unapproved (reverted to draft).
+2. **Pending** -- approved and ready to submit. An AI edit of its own pending comment revokes approval. It needs human approval again.
 3. **Submitted** -- sent to the remote provider. Immutable.
 
 AI-created comments are tagged with `author=ai` and always start as drafts that require human approval before submission.
@@ -538,9 +561,9 @@ powerreview proposal create|list|diff|approve|apply|reject|delete ...
 powerreview mcp
 ```
 
-All commands output JSON to stdout, errors to stderr. Exit codes: 0 = success, 1 = error, 2 = usage error.
+Default output is JSON on stdout, errors on stderr. A partial `submit` returns its operation results on stdout and exits 1. Exit codes: 0 = success, 1 = error, 2 = usage error. See [the full workflow guide](doc/workspace.md) or `powerreview contract` for current commands and options.
 
-`powerreview open` is idempotent. It returns `{ "action": "opened" | "refreshed", "session_file_path": "...", "session": ... }`; existing sessions are refreshed in place without creating another git worktree.
+`powerreview open` is idempotent. It returns `{ "action": "opened" | "refreshed", "session_file_path": "...", "session": ... }`; existing sessions are refreshed in place, recreating a missing worktree when the backing clone is available.
 
 `powerreview diff` defaults to `--format patch` and returns `{ "file": ..., "diff": "..." }` with unified diff text generated from the local PR worktree. Use `--format metadata` to return only the changed-file record.
 
@@ -564,6 +587,8 @@ Configure your AI tool's MCP settings (e.g. `.mcp.json`, Claude Desktop config, 
 ```
 
 ### MCP Tools
+
+For the incremental workspace tools, see the [MCP reference](skills/reviewing-prs/references/TOOLS.md). Use `tools/list` for exact wire names and input schemas.
 
 | Tool | Parameters | Description |
 |------|-----------|-------------|
@@ -704,7 +729,7 @@ PowerReview/
       PowerReview.Core/           -- Core library (models, services, providers, auth, git, store)
       PowerReview.Cli/            -- Console app (.NET global tool)
         Commands/                 -- System.CommandLine CLI commands
-        Mcp/                      -- MCP server (stdio, 23 tools)
+        Mcp/                      -- Agent tools (stdio)
     tests/
       PowerReview.Core.Tests/     -- xUnit tests
   skills/
@@ -724,13 +749,29 @@ Run `:checkhealth power-review` to verify your setup. It checks:
 - Active session state
 - File watcher status
 
-## Roadmap
+## Release and trusted publishing
 
-- [ ] Full GitHub provider implementation
-- [ ] Additional diff providers (diffview.nvim)
-- [ ] PR description editing
-- [ ] CI/pipeline status integration
-- [ ] Neovim UI for proposals (proposal panel, approve/reject/apply keymaps)
+Pull requests and pushes to `main`/`master` run .NET and Lua CI. A tag like `v0.20.0` triggers [.github/workflows/release.yml](.github/workflows/release.yml). It runs both workflows, packs the tag version, publishes that artifact and attaches it to a GitHub Release. `cli/pack.ps1` is a local pack command.
+
+On nuget.org, create a [Trusted Publishing policy](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing) under the account or organization that owns `PowerReview`:
+
+| Field | Value |
+|---|---|
+| Policy name | `PowerReview release` (your choice) |
+| Repository owner | `MoaidHathot` |
+| Repository | `PowerReview` |
+| Workflow file | `release.yml` (filename only) |
+| Environment | `nuget` |
+| Scope | New versions of the existing `PowerReview` package |
+
+In GitHub, create the `nuget` environment, restrict deployment to release tags (`v*`), and set the Actions **variable** `NUGET_USER` to your NuGet user profile name, not your email or organization. Only the publish job can request an OIDC token. `NuGet/login` exchanges it for a short-lived key during that job. No repository API key is needed. If NuGet marks the policy temporarily active, publish within its activation window or renew it first.
+
+## Supported workflows
+
+- [x] Additional diff providers (diffview.nvim)
+- [x] PR description editing (`e` in the description viewer)
+- [x] CI/pipeline status integration
+- [x] Neovim proposal panel and approve/reject/apply keymaps
 - [x] Proposed code fixes (AI agents respond to PR comments with code changes)
 - [x] Fix worktree (isolated worktree for AI code changes)
 - [x] fzf-lua picker support

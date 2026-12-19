@@ -9,7 +9,7 @@
 ---   highlighter — fenced code block syntax highlighting via treesitter
 ---   window      — window management, file/diff openers, sticky footer
 ---   keymaps     — keymap handler setup
-local M = {}
+local M = require("power-review.tabs").panel("comments", { _sections = {}, _collapsed = {} })
 
 local log = require("power-review.utils.log")
 local config = require("power-review.config")

@@ -214,15 +214,7 @@ function M.setup(split, session, panel_module)
     resolve_draft_from_section(section, "delete", panel_module._session or session, function(draft_id)
       vim.ui.input({ prompt = "Delete draft? (y/n): " }, function(input)
         if input == "y" or input == "Y" then
-          local pr = require("power-review")
-          local ok_del, err = pr.api.delete_draft_comment(draft_id)
-          if ok_del then
-            log.info("Draft deleted")
-            local cur_session = panel_module._session or session
-            panel_module._render(cur_session)
-          else
-            log.error("Failed to delete: %s", err or "unknown")
-          end
+          require("power-review.cli").draft_action("delete", draft_id)
         end
       end)
     end)
@@ -233,15 +225,7 @@ function M.setup(split, session, panel_module)
     local line = vim.api.nvim_win_get_cursor(0)[1]
     local section = section_at_line(panel_module._sections, line)
     resolve_draft_from_section(section, "approve", panel_module._session or session, function(draft_id)
-      local pr = require("power-review")
-      local ok_appr, err = pr.api.approve_draft(draft_id)
-      if ok_appr then
-        log.info("Draft approved (now pending)")
-        local cur_session = panel_module._session or session
-        panel_module._render(cur_session)
-      else
-        log.error("Failed to approve: %s", err or "unknown")
-      end
+      require("power-review.cli").draft_action("approve", draft_id)
     end)
   end, { noremap = true })
 
@@ -336,34 +320,13 @@ function M.setup(split, session, panel_module)
       end
 
       local cli = require("power-review.cli")
-      local result, err =
-        cli.ack_thread(cur_session.pr_url, section.data.thread_id, section.data.max_comment_id, "human")
-      if err then
-        log.error("Failed to ack thread #%d: %s", section.data.thread_id, err)
-        return
+      local args = { "ack", "--pr-url", cur_session.pr_url, "--thread-id", tostring(section.data.thread_id) }
+      if section.data.max_comment_id then
+        vim.list_extend(args, { "--through", tostring(section.data.max_comment_id) })
       end
-
-      if (result and result.acknowledged or 0) > 0 then
-        log.info(
-          "Thread #%d acknowledged through comment #%d",
-          section.data.thread_id,
-          (result and result.through_comment_id) or section.data.max_comment_id or 0
-        )
-      else
-        log.info("Thread #%d already acknowledged", section.data.thread_id)
-      end
-
-      -- Reload session so the NEW badges disappear immediately. The watcher
-      -- will also fire from the file change, but reloading here keeps the UI
-      -- snappy and avoids a debounce window.
-      vim.schedule(function()
-        local pr = require("power-review")
-        local updated = cli.reload_session(cur_session.pr_url)
-        if updated then
-          pr._set_current_session(updated)
-          panel_module._render(updated)
-          require("power-review.ui.signs").refresh()
-          require("power-review.ui").refresh_neotree()
+      cli.mutate(args, function(err)
+        if err then
+          log.error("Acknowledgement failed: %s", err)
         end
       end)
     end, { noremap = true, desc = "PowerReview: ack thread under cursor" })

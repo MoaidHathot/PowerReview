@@ -2,6 +2,11 @@
 --- Run with :checkhealth power-review
 local M = {}
 
+local function run(args)
+  local ok, result = pcall(vim.system, args, { text = true, timeout = 10000 })
+  return ok and result:wait() or { code = 1, stderr = tostring(result) }
+end
+
 function M.check()
   vim.health.start("PowerReview.nvim")
 
@@ -29,10 +34,17 @@ function M.check()
   local cli_test_args = type(executable) == "table" and vim.deepcopy(executable) or { executable or "powerreview" }
   table.insert(cli_test_args, "--version")
 
-  local cli_result = vim.system(cli_test_args, { text = true, timeout = 10000 }):wait()
+  local cli_result = run(cli_test_args)
   if cli_result.code == 0 then
     local ver_out = (cli_result.stdout or ""):gsub("%s+$", "")
     vim.health.ok(string.format("CLI tool reachable: %s (%s)", cli_cmd, ver_out ~= "" and ver_out or "ok"))
+    cli_test_args[#cli_test_args] = "doctor"
+    local ok, data = pcall(vim.json.decode, run(cli_test_args).stdout or "")
+    if ok and data.protocol_version == 1 and data.session_version >= 9 then
+      vim.health.ok("Client protocol v1 · session v" .. data.session_version)
+    else
+      vim.health.error("Incompatible PowerReview CLI. Update to version 0.20.0 or later.")
+    end
   else
     local stderr = (cli_result.stderr or ""):gsub("%s+$", "")
     vim.health.error(string.format("CLI tool not reachable: %s", cli_cmd), {
@@ -42,7 +54,7 @@ function M.check()
   end
 
   -- 3. .NET SDK
-  local dotnet_result = vim.system({ "dotnet", "--version" }, { text = true, timeout = 10000 }):wait()
+  local dotnet_result = run({ "dotnet", "--version" })
   if dotnet_result.code == 0 then
     local dotnet_ver = (dotnet_result.stdout or ""):gsub("%s+$", "")
     vim.health.ok(string.format(".NET SDK: %s", dotnet_ver))
@@ -59,7 +71,7 @@ function M.check()
     vim.health.ok("Azure DevOps: AZDO_PAT environment variable set")
   else
     -- Check az CLI
-    local az_result = vim.system({ "az", "account", "show" }, { text = true, timeout = 10000 }):wait()
+    local az_result = run({ "az", "account", "show" })
     if az_result.code == 0 then
       vim.health.ok("Azure DevOps: az CLI authenticated")
     else
@@ -70,16 +82,7 @@ function M.check()
     end
   end
 
-  -- GitHub
-  local gh_token = vim.env.GITHUB_TOKEN
-  if gh_token and gh_token ~= "" then
-    vim.health.ok("GitHub: GITHUB_TOKEN environment variable set")
-  else
-    vim.health.info(
-      "GitHub: GITHUB_TOKEN not set (GitHub provider not yet implemented)",
-      { "Set GITHUB_TOKEN when GitHub support is available" }
-    )
-  end
+  vim.health.info("Local Git reviews do not require Azure authentication.")
 
   -- 5. Required dependencies
   vim.health.start("PowerReview.nvim: Dependencies")
@@ -103,6 +106,11 @@ function M.check()
 
   -- Optional dependencies
   local optional_deps = {
+    { "mini.pick", "mini.pick", "Workspace pickers" },
+    { "snacks.nvim", "snacks", "Workspace pickers" },
+    { "trouble.nvim", "trouble", "Diagnostics" },
+    { "oil.nvim", "oil", "Worktree navigation" },
+    { "diffview.nvim", "diffview", "Diff provider" },
     { "neo-tree.nvim", "neo-tree", "Files panel (falls back to builtin panel)" },
     { "telescope.nvim", "telescope", "Fuzzy pickers (falls back to vim.ui.select)" },
     { "fzf-lua", "fzf-lua", "Alternative fuzzy pickers" },

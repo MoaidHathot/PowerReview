@@ -7,6 +7,9 @@ namespace PowerReview.Core.Models;
 /// </summary>
 public sealed class PullRequest
 {
+    public string? ProjectId { get; set; }
+    public string? RepositoryId { get; set; }
+    public string? ForkUrl { get; set; }
     [JsonPropertyName("id")]
     public int Id { get; set; }
 

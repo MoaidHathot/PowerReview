@@ -6,6 +6,7 @@ local hl = require("power-review.ui.signs.highlights")
 
 --- Namespace for all PowerReview extmarks
 M.ns = vim.api.nvim_create_namespace("power_review_signs")
+M.diagnostics_ns = vim.api.nvim_create_namespace("power_review_findings")
 
 --- Place extmarks for a list of comment indicators on a buffer.
 --- Clears existing PowerReview extmarks first, then places new ones.
@@ -35,6 +36,27 @@ function M.set_indicators(bufnr, indicators)
   end
 
   local line_count = vim.api.nvim_buf_line_count(bufnr)
+  local diagnostics = {}
+  local enabled = require("power-review.tabs").current().diagnostics
+  if enabled == nil then
+    enabled = config.get().diagnostics
+  end
+  if enabled then
+    local severity = { critical = 1, high = 1, medium = 2, low = 3, info = 4 }
+    for _, ind in ipairs(indicators) do
+      if ind.finding and ind.line > 0 and ind.line <= line_count then
+        table.insert(diagnostics, {
+          source = "PowerReview",
+          lnum = ind.line - 1,
+          col = math.max(0, (ind.col_start or 1) - 1),
+          code = ind.finding.category,
+          severity = severity[ind.finding.severity] or 3,
+          message = ind.preview or "",
+        })
+      end
+    end
+  end
+  vim.diagnostic.set(M.diagnostics_ns, bufnr, diagnostics, { virtual_text = false, signs = false })
 
   for _, ind in ipairs(indicators) do
     local line = ind.line - 1

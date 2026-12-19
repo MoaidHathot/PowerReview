@@ -1,7 +1,7 @@
 --- PowerReview.nvim built-in file panel
 --- A nui.nvim-based split panel showing changed files for users without neo-tree.
 --- This is the fallback when config.ui.files.provider == "builtin".
-local M = {}
+local M = require("power-review.tabs").panel("files")
 
 local log = require("power-review.utils.log")
 
