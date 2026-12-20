@@ -12,6 +12,10 @@ internal static partial class CommandBuilder
 {
     private static void AddWorkspace(RootCommand root, ServiceFactory sv)
     {
+        var workspaces = new Command("workspaces", "List review workspaces and show the active workspace.");
+        workspaces.SetAction(_ => CliOutput.WriteJson(new { active = sv.Config.Workspace,
+            workspaces = Core.Configuration.ConfigLoader.Workspaces(sv.Config), sv.Config.Origin }));
+        root.Add(workspaces);
         var contract = new Command("contract", "Discover client protocol, sessions, command names and options.");
         contract.SetAction(_ => CliOutput.WriteJson(Describe(root)));
         root.Add(contract);
@@ -130,6 +134,7 @@ internal static partial class CommandBuilder
             protocol_version = 1,
             session_version = ReviewSession.CurrentVersion,
             rpc_methods = new[] { "contract", "execute", "execute_json" },
+            client_options = new[] { "--workspace", "--client-id", "--reviewer-id", "--execution-id" },
             version = typeof(CommandBuilder).Assembly.GetName().Version?.ToString(3),
             commands = root.Subcommands.Select(DescribeCommand),
             schemas = new

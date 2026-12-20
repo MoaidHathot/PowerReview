@@ -9,4 +9,4 @@ public sealed record SessionChanges(Dictionary<string, DraftOperation> Upsert, s
 
 /// <summary>Exactly one of unchanged, changes, or an authoritative snapshot.</summary>
 public sealed record SessionUpdate(string Id, long PreviousRevision, long Revision, string UpdatedAt,
-    bool Unchanged = false, SessionChanges? Changes = null, ReviewSession? Session = null);
+    bool Unchanged = false, SessionChanges? Changes = null, ReviewSession? Session = null, string Workspace = "default");

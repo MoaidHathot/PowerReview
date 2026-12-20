@@ -83,6 +83,7 @@ public sealed class SessionService
         {
             if (ids.Count >= 100) throw new SessionServiceException("At most 100 drafts per batch.");
             var op = MakeComment(session, request, files);
+            op.Origin = _store.Origin;
             op.Author = author ?? op.Author;
             var id = Guid.NewGuid().ToString("D");
             session.DraftOperations.Add(id, op);
@@ -569,6 +570,7 @@ public sealed class SessionService
     private (string Id, DraftOperation Operation) SaveNewOperation(ReviewSession session, DraftOperation operation)
     {
         var id = Guid.NewGuid().ToString("D");
+        operation.Origin = _store.Origin;
         session.DraftOperations[id] = operation;
         session.History.Add(new(operation.CreatedAt, "drafted", operation.FilePath, session.Iteration.SourceCommit, operation.AuthorName ?? operation.Author.ToString(), id));
         _store.SaveDrafts(session, [id], 1);

@@ -2,6 +2,8 @@ using System.Text.Json.Serialization;
 
 namespace PowerReview.Core.Models;
 
+public sealed record ReviewOrigin(string? ClientId = null, string? ReviewerId = null, string? ExecutionId = null);
+
 public record LocalReview(string Mode, string? Base, string? Head, bool IncludeUntracked = false);
 public record ReviewPoint(int? Iteration, string? Commit, string? ObjectId, string At);
 public record ReviewEvent(string At, string Kind, string? File = null, string? Commit = null,

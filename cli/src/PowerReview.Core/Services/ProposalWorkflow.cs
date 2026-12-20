@@ -13,7 +13,7 @@ public sealed partial class ProposalService
     private static string RequirePath(ReviewSession session) => session.FixWorktree?.Path
         ?? throw new ProposalServiceException("Prepare the fix worktree first.");
 
-    private static string IntegrationBranch(ReviewSession session) => $"powerreview/applied/{session.PullRequest.Id}";
+    private static string IntegrationBranch(ReviewSession session) => $"{session.BranchPrefix}/applied/{session.PullRequest.Id}";
 
     private static List<string> ChangedPaths(ReviewSession s, ProposedFix p) => GitOperations.RunAsync(
         ["diff", "--name-only", "-z", p.BaseCommit!, p.TipCommit!], RequirePath(s), raw: true)
@@ -21,7 +21,7 @@ public sealed partial class ProposalService
 
     private static string ResolveTip(ReviewSession s, ProposedFix p)
     {
-        if (!p.BranchName.StartsWith($"powerreview/fix/{s.PullRequest.Id}/", StringComparison.Ordinal) ||
+        if (!p.BranchName.StartsWith($"{s.BranchPrefix}/fix/{s.PullRequest.Id}/", StringComparison.Ordinal) ||
             !s.FixWorktree!.OwnedBranches.Contains(p.BranchName))
             throw new ProposalServiceException("Use a fix branch created for this review.");
         var path = RequirePath(s);
@@ -110,7 +110,7 @@ public sealed partial class ProposalService
                 await GitOperations.RunAsync(["apply", "--cached", "-"], path, ct: ct, indexFile: index, input: patch);
                 var tree = await GitOperations.RunAsync(["write-tree"], path, ct: ct, indexFile: index);
                 var tip = await GitOperations.RunAsync(["commit-tree", tree, "-p", p.BaseCommit!, "-m", "Select proposal changes"], path, ct: ct);
-                p.BranchName = $"powerreview/fix/{s.PullRequest.Id}/selection-{Guid.NewGuid():N}";
+                p.BranchName = $"{s.BranchPrefix}/fix/{s.PullRequest.Id}/selection-{Guid.NewGuid():N}";
                 await GitOperations.RunAsync(["branch", p.BranchName, tip], path, ct: ct);
                 s.FixWorktree!.OwnedBranches.Add(p.BranchName);
                 p.FilesChanged = [file];

@@ -9,6 +9,28 @@ namespace PowerReview.Core.Configuration;
 /// </summary>
 public sealed class PowerReviewConfig
 {
+    private string _workspace = "default";
+    [JsonPropertyName("workspace")]
+    public string Workspace { get => _workspace; set => _workspace = NormalizeWorkspace(value); }
+
+    [JsonIgnore] public ReviewOrigin Origin { get; set; } = new();
+    [JsonIgnore] internal string ManagedWorktreeDir => Workspace == "default" ? Git.WorktreeDir
+        : Path.Combine(Git.WorktreeDir, ".workspaces", "ws-" + Workspace);
+
+    public static string NormalizeWorkspace(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 64 || value.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
+            throw new ArgumentException("Use a workspace name of 1..64 ASCII letters, digits, hyphens or underscores.");
+        return value.ToLowerInvariant();
+    }
+
+    public PowerReviewConfig ForWorkspace(string name)
+    {
+        var copy = (PowerReviewConfig)MemberwiseClone();
+        copy.Workspace = name;
+        return copy;
+    }
+
     [JsonPropertyName("cache")]
     public ReviewCacheConfig Cache { get; set; } = new();
 

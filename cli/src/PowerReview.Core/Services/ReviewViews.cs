@@ -17,7 +17,7 @@ public record ReviewDelta(string? Commit, int? Iteration, FileProgress[] Files, 
     string[] Outdated, string[] Revisit, int NewCommits, ReviewReadiness Readiness);
 public record ReviewBrief(string Id, string Url, string Title, string Author, string Source, string Target, long Revision,
     IterationMeta Iteration, ReviewMetadata Metadata, ReviewCapabilities Capabilities, ReviewReadiness Readiness,
-    int Unread, Dictionary<string, int> Agents, string? WorkingDirectory, string? Warning);
+    int Unread, Dictionary<string, int> Agents, string? WorkingDirectory, string? Warning, string Workspace = "default");
 public record ReviewRules(string[]? Ignore = null, string[]? Focus = null, string? MinimumSeverity = null,
     Dictionary<string, string>? Templates = null);
 public record ReviewInstructions(ReviewRules Review, string? Instructions, string? Conventions);
@@ -100,7 +100,7 @@ public sealed partial class ReviewService
         return new(s.Id, pr.Url, pr.Title, pr.Author.Name, pr.SourceBranch, pr.TargetBranch, s.Revision,
             s.Iteration, s.Metadata, Capabilities(s), Readiness(s), Replies(s, "all").TotalComments,
             s.Review.AgentCheckpoints.Keys.ToDictionary(name => name, name => s.Files.Count(f => IsReviewed(s, f, name))),
-            s.Git.WorktreePath ?? s.Git.RepoPath, s.Git.Warning);
+            s.Git.WorktreePath ?? s.Git.RepoPath, s.Git.Warning, s.Workspace);
     }
 
     public async Task<ReviewDelta> CatchUpAsync(string url, string? agent = null, CancellationToken ct = default)

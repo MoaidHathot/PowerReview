@@ -129,6 +129,7 @@ public sealed partial class ReviewService
         if (resolvedRepoPath != null) resolvedRepoPath = Path.GetFullPath(resolvedRepoPath);
         string? worktreePath = null;
         var strategy = _config.Git.Strategy;
+        if (_store.Workspace != "default" && strategy == GitStrategy.Clone) strategy = GitStrategy.Worktree;
         bool shouldAutoClone = autoClone || _config.Git.AutoClone;
 
         if (resolvedRepoPath != null)
@@ -709,7 +710,7 @@ public sealed partial class ReviewService
             var repoRoot = session.Git.RepoPath ?? ".";
             var worktreeManager = new WorktreeManager(
                 repoRoot,
-                _config.Git.WorktreeDir,
+                _config.ManagedWorktreeDir,
                 _config.Git.AlwaysSeparateWorktree);
             using var _ = _store.AcquireLock(sessionId);
             session = _store.Load(sessionId);
@@ -948,12 +949,12 @@ public sealed partial class ReviewService
         var header = _store.VersionOf(id);
         if (header == null) return null;
         if (revision == header.Revision && (updatedAt == null || updatedAt == header.UpdatedAt))
-            return new(id, revision, revision, header.UpdatedAt, Unchanged: true);
+            return new(id, revision, revision, header.UpdatedAt, Unchanged: true, Workspace: _store.Workspace);
         var s = _store.Load(id);
         if (s == null) return null;
         if (s.LastChange is not { } edit || edit.PreviousRevision != revision || s.Revision != revision + 1 ||
             (updatedAt != null && updatedAt != edit.PreviousUpdatedAt) || edit.HistoryStart < 0 || edit.HistoryStart > s.History.Count)
-            return new(id, revision, s.Revision, s.UpdatedAt, Session: s);
+            return new(id, revision, s.Revision, s.UpdatedAt, Session: s, Workspace: _store.Workspace);
 
         var upsert = new Dictionary<string, DraftOperation>();
         var removed = new List<string>();
@@ -962,7 +963,7 @@ public sealed partial class ReviewService
             else removed.Add(key);
         return new(id, revision, s.Revision, s.UpdatedAt, Changes: new(upsert, removed.ToArray(),
             s.History.Skip(edit.HistoryStart).ToArray(), s.Metadata, edit, edit.ReviewChanged ? s.Review : null,
-            edit.ArchiveChanged ? s.DeletedDrafts : null));
+            edit.ArchiveChanged ? s.DeletedDrafts : null), Workspace: _store.Workspace);
     }
 
     /// <summary>
@@ -1344,8 +1345,8 @@ public sealed partial class ReviewService
         {
             var worktreeManager = new WorktreeManager(
                 resolvedRepoPath,
-                _config.Git.WorktreeDir,
-                _config.Git.AlwaysSeparateWorktree);
+                _config.ManagedWorktreeDir,
+                _store.Workspace != "default" || _config.Git.AlwaysSeparateWorktree);
             var result = await worktreeManager.CreateAsync(pr.SourceBranch, parsed.PrId, ct, iteration.SourceCommit);
             worktreePath = result.ReusedMain ? null : result.WorktreePath;
 

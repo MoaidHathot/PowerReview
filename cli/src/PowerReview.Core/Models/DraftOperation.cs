@@ -8,6 +8,9 @@ namespace PowerReview.Core.Models;
 /// </summary>
 public class DraftOperation
 {
+    [JsonPropertyName("origin")]
+    public ReviewOrigin? Origin { get; set; }
+
     [JsonPropertyName("finding")]
     public Finding? Finding { get; set; }
 

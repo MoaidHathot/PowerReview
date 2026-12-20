@@ -19,6 +19,7 @@ internal static class McpServer
 {
     internal static async Task RunAsync(string[] args)
     {
+        var selection = ClientSelection.FromEnvironment("mcp").Extract(ref args);
         var builder = Host.CreateApplicationBuilder(args);
 
         // All logs go to stderr (stdout is reserved for MCP JSON-RPC)
@@ -28,7 +29,7 @@ internal static class McpServer
         });
 
         // Register PowerReview services in DI
-        var config = ConfigLoader.Load();
+        var config = selection.Apply(ConfigLoader.Load());
         builder.Services.AddSingleton(config);
         builder.Services.AddSingleton<SessionStore>();
         builder.Services.AddSingleton<GitObjectReader>();

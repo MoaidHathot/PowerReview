@@ -46,6 +46,8 @@ internal sealed class ClientHost(RootCommand root, ServiceFactory services)
     {
         try
         {
+            var selection = services.Selection.Extract(ref args);
+            if (selection != services.Selection) return await services.ForSelection(selection).RunAsync(args, ct);
             var parsed = root.Parse(Normalize(args));
             if (parsed.Errors.Count > 0) return CliOutput.WriteUsageError(string.Join("; ", parsed.Errors.Select(e => e.Message)));
             return await parsed.InvokeAsync(new InvocationConfiguration
@@ -124,7 +126,7 @@ internal sealed class ClientHost(RootCommand root, ServiceFactory services)
 
         var local = Channel.CreateBounded<Work>(64);
         var remote = Channel.CreateBounded<Work>(16);
-        using var other = new ServiceFactory();
+        using var other = new ServiceFactory(services.Selection);
         var fastTasks = Drain(local.Reader, this);
         var slowTasks = Drain(remote.Reader, new ClientHost(CommandBuilder.Build(other), other));
         try

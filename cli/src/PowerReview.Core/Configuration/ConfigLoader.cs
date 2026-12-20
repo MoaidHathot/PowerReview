@@ -71,7 +71,24 @@ public static class ConfigLoader
     /// </summary>
     public static string GetSessionsDir(PowerReviewConfig? config = null)
     {
-        return Path.Combine(GetDataDir(config), "sessions");
+        return Path.Combine(GetWorkspaceDir(config), "sessions");
+    }
+
+    public static string GetWorkspaceDir(PowerReviewConfig? config = null) => config is null or { Workspace: "default" }
+        ? GetDataDir(config) : Path.Combine(GetDataDir(config), "workspaces", "ws-" + config.Workspace);
+
+    public static string[] Workspaces(PowerReviewConfig config)
+    {
+        var folder = Path.Combine(GetDataDir(config), "workspaces");
+        var names = new HashSet<string>(StringComparer.Ordinal) { "default", config.Workspace };
+        if (Directory.Exists(folder))
+            foreach (var dir in new DirectoryInfo(folder).EnumerateDirectories("ws-*"))
+            {
+                if (dir.LinkTarget != null) continue;
+                try { names.Add(PowerReviewConfig.NormalizeWorkspace(dir.Name[3..])); }
+                catch (ArgumentException) { }
+            }
+        return names.Order(StringComparer.Ordinal).ToArray();
     }
 
     /// <summary>

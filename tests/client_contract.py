@@ -25,8 +25,8 @@ def main():
         def git(*args):
             run(["git", *args])
 
-        def process(mode):
-            return subprocess.Popen(tool + [mode], cwd=repo, env=env, stdin=subprocess.PIPE,
+        def process(mode, *extra):
+            return subprocess.Popen(tool + [mode, *extra], cwd=repo, env=env, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, encoding="utf-8")
 
         def rpc(proc, number, method, **params):
@@ -59,6 +59,24 @@ def main():
         s = cli("open", "--base", "main", "--head", "feature")["session"]
         assert s["version"] == contract["session_version"]
         url = s["pull_request"]["url"]
+        secondary = cli("open", "--base", "main", "--head", "feature", "--workspace", "Second")["session"]
+        assert secondary["id"] == s["id"] and secondary["workspace"] == "second"
+        assert cli("workspaces")["workspaces"] == ["default", "second"]
+        assert run(tool + ["sessions", "list", "--workspace", "../invalid"], False).returncode != 0
+        assert run(tool + ["sessions", "delete", "--session-id", "../unsafe"], False).returncode != 0
+        with process("mcp", "--workspace", "second", "--reviewer-id", "independent") as second:
+            try:
+                rpc(second, 1, "initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name":"test", "version":"1"})
+                rpc(second, None, "notifications/initialized")
+                response = rpc(second, 2, "tools/call", name="create_draft_batch", arguments={"prUrl":url,
+                              "comments":[{"filePath":path.name, "body":"Isolated", "lineStart":1}]})
+                assert not response.get("isError"), response
+            finally:
+                second.stdin.close()
+                second.wait(timeout=10)
+        assert not cli("drafts")
+        drafts = cli("drafts", "--workspace=second")
+        assert len(drafts) == 1 and next(iter(drafts.values()))["origin"]["reviewer_id"] == "independent"
         assert cli("read-file", "--file", path.name)["content"] == "  reviewed"
         assert not cli("status")["capabilities"]["remote"]
         assert "+  reviewed" in cli("diff", path.name)["diff"]
@@ -122,6 +140,8 @@ def main():
                     return reply["data"]
 
                 current = structured("session")
+                assert structured("session", "--workspace", "second")["draft_operations"] == drafts
+                assert structured("workspaces")["active"] == "default"
                 assert execute("session") == current
                 assert structured("session", "--if-modified-since", current["updated_at"]) == {"found": False}
                 patch = structured("session", "--since-revision", str(before))

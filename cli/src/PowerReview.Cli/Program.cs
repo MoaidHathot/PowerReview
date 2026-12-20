@@ -10,7 +10,10 @@ if (args.Length > 0 && args[0].Equals("mcp", StringComparison.OrdinalIgnoreCase)
     return 0;
 }
 
-using var services = new ServiceFactory();
+var selection = ClientSelection.FromEnvironment(args.FirstOrDefault() == "serve" ? "rpc" : "cli");
+try { selection = selection.Extract(ref args); }
+catch (ArgumentException ex) { return CliOutput.WriteUsageError(ex.Message); }
+using var services = new ServiceFactory(selection);
 var rootCommand = CommandBuilder.Build(services);
 var client = new ClientHost(rootCommand, services);
 if (args is ["serve"])

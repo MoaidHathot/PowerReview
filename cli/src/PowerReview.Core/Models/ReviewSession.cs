@@ -10,6 +10,12 @@ public sealed class ReviewSession
 {
     public const int CurrentVersion = 9;
 
+    [JsonPropertyName("workspace")]
+    public string Workspace { get; set; } = "default";
+
+    [JsonIgnore]
+    internal string BranchPrefix => Workspace == "default" ? "powerreview" : $"powerreview/ws-{Workspace}";
+
     [JsonPropertyName("revision")]
     [JsonPropertyOrder(-2)]
     public long Revision { get; set; }

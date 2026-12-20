@@ -70,6 +70,7 @@ internal static partial class CommandBuilder
                         Providers = sv.Config.Providers,
                         Git = sv.Config.Git,
                         DataDir = sv.Config.DataDir,
+                        Workspace = sv.Config.Workspace,
                         MaxDiffChars = sv.Config.MaxDiffChars
                     };
                     service = new InboxService(sv.Connections, sv.Store, cfg);

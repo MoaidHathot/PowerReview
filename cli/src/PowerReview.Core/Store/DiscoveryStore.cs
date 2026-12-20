@@ -9,7 +9,7 @@ namespace PowerReview.Core.Store;
 /// <summary>Independent of review sessions. A snapshot and its events commit together.</summary>
 public sealed partial class DiscoveryStore(PowerReviewConfig config)
 {
-    private readonly string _file = Path.Combine(ConfigLoader.GetDataDir(config), "discovery", "inbox.db");
+    private readonly string _file = Path.Combine(ConfigLoader.GetWorkspaceDir(config), "discovery", "inbox.db");
     private SqliteConnection Open()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_file)!);

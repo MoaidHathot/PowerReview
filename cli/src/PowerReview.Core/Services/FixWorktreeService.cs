@@ -34,12 +34,12 @@ public sealed class FixWorktreeService
     /// </summary>
     private string ResolveFixWorktreeDir()
     {
-        var configured = _config.Git.WorktreeDir;
+        var configured = _config.ManagedWorktreeDir;
         if (!string.IsNullOrEmpty(configured) && Path.IsPathRooted(configured))
         {
             return Path.Combine(configured, ".fixes");
         }
-        return DefaultFixWorktreeDir;
+        return _store.Workspace == "default" ? DefaultFixWorktreeDir : Path.Combine(DefaultFixWorktreeDir, "ws-" + _store.Workspace);
     }
 
     /// <summary>
@@ -132,7 +132,7 @@ public sealed class FixWorktreeService
 
         if (session.Proposals.Values.Any(p => p.Conflict) || await WorktreeManager.IsDirtyAsync(worktreePath, ct))
             throw new FixWorktreeServiceException("Commit or stash outstanding edits before switching fix branches.");
-        var branchName = $"powerreview/fix/{session.PullRequest.Id}/thread-{threadId}";
+        var branchName = $"{session.BranchPrefix}/fix/{session.PullRequest.Id}/thread-{threadId}";
 
         // Check if branch already exists
         var (exists, _, _) = await GitOperations.TryRunAsync(
@@ -178,10 +178,10 @@ public sealed class FixWorktreeService
             throw new FixWorktreeServiceException("Preserved local integration commits. Push and sync before cleanup.");
         await new WorktreeManager(repoPath, ResolveFixWorktreeDir()).RemoveAsync(worktreePath, ct);
         foreach (var branch in session.FixWorktree.OwnedBranches)
-            if (branch.StartsWith($"powerreview/fix/{session.PullRequest.Id}/", StringComparison.Ordinal))
+            if (branch.StartsWith($"{session.BranchPrefix}/fix/{session.PullRequest.Id}/", StringComparison.Ordinal))
                 await GitOperations.TryRunAsync(["branch", "-d", "--", branch], repoPath, ct: ct);
         if (session.FixWorktree.IntegrationCommit is { } integrated)
-            await GitOperations.TryRunAsync(["update-ref", "-d", $"refs/heads/powerreview/applied/{session.PullRequest.Id}", integrated], repoPath, ct: ct);
+            await GitOperations.TryRunAsync(["update-ref", "-d", $"refs/heads/{session.BranchPrefix}/applied/{session.PullRequest.Id}", integrated], repoPath, ct: ct);
 
         // Clear fix worktree from session
         session.FixWorktree = null;

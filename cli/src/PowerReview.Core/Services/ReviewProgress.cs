@@ -162,7 +162,7 @@ public sealed partial class ReviewService
             s.Git.RepoPath = root;
             if (s.Git.Strategy == GitStrategy.Worktree && !Directory.Exists(s.Git.WorktreePath) && resume)
             {
-                var manager = new WorktreeManager(root!, _config.Git.WorktreeDir, _config.Git.AlwaysSeparateWorktree);
+                var manager = new WorktreeManager(root!, _config.ManagedWorktreeDir, _store.Workspace != "default" || _config.Git.AlwaysSeparateWorktree);
                 var created = await manager.CreateAsync(s.PullRequest.SourceBranch, s.PullRequest.Id, ct, next.SourceCommit);
                 s.Git.WorktreePath = created.ReusedMain ? null : created.WorktreePath;
             }

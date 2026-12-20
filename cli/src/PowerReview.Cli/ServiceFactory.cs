@@ -12,7 +12,24 @@ namespace PowerReview.Cli;
 internal sealed class ServiceFactory : IDisposable
 {
     private readonly GitObjectReader _objects = new();
-    public void Dispose() => _objects.Dispose();
+    private (ClientSelection Selection, ServiceFactory Factory, ClientHost Host)? _alternate;
+    internal ClientSelection Selection { get; }
+    public void Dispose()
+    {
+        _alternate?.Factory.Dispose();
+        _objects.Dispose();
+    }
+
+    // A lane is FIFO. Retain at most one additional active context per lane.
+    internal ClientHost ForSelection(ClientSelection selection)
+    {
+        if (_alternate is { } last && last.Selection == selection) return last.Host;
+        _alternate?.Factory.Dispose();
+        var factory = new ServiceFactory(selection);
+        var host = new ClientHost(Commands.CommandBuilder.Build(factory), factory);
+        _alternate = (selection, factory, host);
+        return host;
+    }
     private readonly Lazy<PowerReviewConfig> _config;
     private readonly Lazy<SessionStore> _store;
     private readonly Lazy<SessionService> _sessionService;
@@ -20,9 +37,10 @@ internal sealed class ServiceFactory : IDisposable
     private readonly Lazy<FixWorktreeService> _fixWorktreeService;
     private readonly Lazy<ProposalService> _proposalService;
 
-    internal ServiceFactory()
+    internal ServiceFactory(ClientSelection? selection = null)
     {
-        _config = new Lazy<PowerReviewConfig>(() => ConfigLoader.Load());
+        Selection = selection ?? ClientSelection.FromEnvironment("cli");
+        _config = new Lazy<PowerReviewConfig>(() => Selection.Apply(ConfigLoader.Load()));
         _store = new Lazy<SessionStore>(() => new SessionStore(_config.Value));
         _sessionService = new Lazy<SessionService>(() => new SessionService(_store.Value));
         _fixWorktreeService = new Lazy<FixWorktreeService>(() => new FixWorktreeService(

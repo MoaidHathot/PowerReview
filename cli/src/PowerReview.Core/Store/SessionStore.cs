@@ -19,6 +19,8 @@ public sealed partial class SessionStore
     };
 
     private readonly string _sessionsDir;
+    public string Workspace { get; } = "default";
+    public ReviewOrigin Origin { get; } = new();
 
     /// <summary>
     /// Number of times a transient file-system error (a read racing a concurrent
@@ -30,6 +32,8 @@ public sealed partial class SessionStore
 
     public SessionStore(PowerReviewConfig config)
     {
+        Workspace = config.Workspace;
+        Origin = config.Origin;
         _sessionsDir = ConfigLoader.GetSessionsDir(config);
     }
 
@@ -43,7 +47,14 @@ public sealed partial class SessionStore
     /// </summary>
     public string GetSessionPath(string sessionId)
     {
+        ValidateId(sessionId);
         return Path.Combine(_sessionsDir, $"{sessionId}.json");
+    }
+
+    private static void ValidateId(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.Contains('/') || id.Contains('\\') || id.Contains(':') || id is "." or "..")
+            throw new ArgumentException("Expected a session ID, not a path.");
     }
 
     /// <summary>
@@ -68,6 +79,9 @@ public sealed partial class SessionStore
 
     private void Save(ReviewSession session, SessionEdit? edit)
     {
+        if (session.Revision > 0 && session.Workspace != Workspace)
+            throw new InvalidOperationException("Cannot save another workspace's session.");
+        session.Workspace = Workspace;
         session.NormalizeDraftOperations();
         session.LastChange = edit;
         session.Revision++;
@@ -123,11 +137,13 @@ public sealed partial class SessionStore
             return lookup(stamp) ?? (ReadSession(stream) is { } session ? create(stamp, session) : null);
         });
 
-    private static ReviewSession? ReadSession(FileStream stream)
+    private ReviewSession? ReadSession(FileStream stream)
     {
         var session = JsonSerializer.Deserialize<ReviewSession>(stream, JsonOptions);
         if (session == null)
             return null;
+
+        if (session.Workspace != Workspace) throw new InvalidDataException("Session workspace does not match its store.");
 
         // Run migration if needed
         if (session.Version < ReviewSession.CurrentVersion)
@@ -271,7 +287,7 @@ public sealed partial class SessionStore
     /// </summary>
     public List<SessionSummary> List()
     {
-        var summaries = Projections().Select(row => row.Summary.Copy()).ToList();
+        var summaries = Projections().Select(row => row.Summary.Copy(Workspace)).ToList();
         summaries.Sort((a, b) => string.Compare(b.UpdatedAt, a.UpdatedAt, StringComparison.Ordinal));
         return summaries;
     }
@@ -305,6 +321,7 @@ public sealed partial class SessionStore
     /// </summary>
     public SessionFileLock AcquireLock(string sessionId, TimeSpan? timeout = null)
     {
+        ValidateId(sessionId);
         return SessionFileLock.Acquire(
             Path.Combine(_sessionsDir, $"{sessionId}.lock"),
             timeout ?? TimeSpan.FromSeconds(5));
@@ -316,7 +333,13 @@ public sealed partial class SessionStore
 /// </summary>
 public sealed class SessionSummary
 {
-    internal SessionSummary Copy() => (SessionSummary)MemberwiseClone();
+    internal SessionSummary Copy(string workspace)
+    {
+        var copy = (SessionSummary)MemberwiseClone();
+        copy.Workspace = workspace;
+        return copy;
+    }
+    public string Workspace { get; set; } = "default";
     public string Id { get; set; } = "";
     public int PrId { get; set; }
     public string PrTitle { get; set; } = "";
