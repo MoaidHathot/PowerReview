@@ -841,7 +841,7 @@ function M.teardown_all()
   if ok_signs then
     local session = require("power-review").get_current_session()
     for buf, info in pairs(signs_mod._attached_bufs) do
-      if session and info.session_id == session.id then
+      if session and info.session_id == session.id and info.workspace == session.workspace then
         pcall(signs_mod.detach, buf)
       end
     end

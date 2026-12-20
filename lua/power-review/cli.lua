@@ -37,6 +37,24 @@ end
 -- Low-level CLI execution
 -- ============================================================================
 
+local function scoped(args, opts)
+  local cfg = config.get().cli
+  if not cfg.structured or not vim.api or not vim.api.nvim_get_current_tabpage then
+    return args
+  end
+  local state = require("power-review.tabs").current()
+  local workspace = opts.workspace or state.workspace or cfg.workspace
+  local cmd = { unpack(args) }
+  if workspace and workspace ~= "" and not vim.tbl_contains(cmd, "--workspace") then
+    vim.list_extend(cmd, { "--workspace", workspace })
+  end
+  if cfg.reviewer_id then
+    vim.list_extend(cmd, { "--reviewer-id", cfg.reviewer_id })
+  end
+  vim.list_extend(cmd, { "--client-id", "neovim" })
+  return cmd
+end
+
 --- Run a CLI command synchronously.
 --- Returns parsed JSON output on success, or nil + error string on failure.
 ---@param args string[] CLI arguments (e.g., {"open", "--pr-url", url})
@@ -44,6 +62,7 @@ end
 ---@return table|nil result, string|nil error
 function M.run(args, opts)
   opts = opts or {}
+  args = scoped(args, opts)
   local cfg_timeouts = config.get().cli.timeouts or {}
   local timeout = opts.timeout or cfg_timeouts.default or 30000
 
@@ -88,6 +107,7 @@ end
 ---@param opts? { stdin?: string, timeout?: number }
 function M.run_async(args, callback, opts)
   opts = opts or {}
+  args = scoped(args, opts)
   local cfg_timeouts = config.get().cli.timeouts or {}
   local timeout = opts.timeout or cfg_timeouts.default or 30000
 
@@ -233,6 +253,7 @@ function M.adapt_session(cli_session)
   end
   ---@type PowerReview.ReviewSession
   local session = {
+    workspace = cli_session.workspace,
     revision = cli_session.revision,
     history = cli_session.history,
     checks = cli_session.checks,

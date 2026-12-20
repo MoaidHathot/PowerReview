@@ -120,6 +120,43 @@ table.insert(tests, {
       assert(#pr.get_current_session().drafts == 0)
       vim.api.nvim_set_current_tabpage(owner)
       assert(pr.get_current_session().id == staged.id, "lost owner session")
+      run({ "dotnet", dll, "open", "--staged", "--workspace", "second" })
+      vim.cmd("PowerReview workspace second")
+      wait(function()
+        local s = pr.get_current_session()
+        return s and s.workspace == "second" and vim.bo.filetype == "power-review-cockpit"
+      end, "workspace did not open")
+      local second = vim.api.nvim_get_current_tabpage()
+      assert(pr.get_current_session().id == staged.id and #pr.get_current_session().drafts == 0)
+      vim.cmd("PowerReview discussions overlap default,second")
+      local function rows()
+        return vim.api.nvim_buf_get_lines(0, 0, -1, false)
+      end
+      wait(function()
+        return table.concat(rows(), " "):find("read-only", 1, true)
+      end, "no combined view")
+      local found
+      for i, text in ipairs(rows()) do
+        if text:find("test", 1, true) and text:find("Pending", 1, true) then
+          found = i
+        end
+      end
+      assert(found, "no draft in combined view")
+      vim.api.nvim_win_set_cursor(0, { found, 0 })
+      vim.fn.maparg("<CR>", "n", false, true).callback()
+      wait(function()
+        return vim.api.nvim_buf_get_name(0):find("Discussion", 1, true)
+      end, "no discussion details")
+      vim.cmd("close")
+      vim.cmd("close")
+      vim.api.nvim_set_current_tabpage(owner)
+      command("unapprove", "--draft-id", comment.id)
+      wait(function()
+        return pr.get_current_session().drafts[1].status == "draft"
+      end, "default workspace watcher lost")
+      vim.api.nvim_set_current_tabpage(second)
+      assert(#pr.get_current_session().drafts == 0, "watcher leaked across workspaces")
+      vim.api.nvim_set_current_tabpage(owner)
     end
     local ok, message = xpcall(test, debug.traceback)
     for _, tab in ipairs(vim.api.nvim_list_tabpages()) do

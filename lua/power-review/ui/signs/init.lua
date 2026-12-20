@@ -90,7 +90,7 @@ function M.get_indicators_at_line(bufnr, line)
 
   local pr = require("power-review")
   local session = pr.get_current_session()
-  if not session or session.id ~= info.session_id then
+  if not session or session.id ~= info.session_id or session.workspace ~= info.workspace then
     return {}
   end
 

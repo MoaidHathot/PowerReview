@@ -281,17 +281,25 @@ local commands = {
   list = {
     handler = function()
       local store = require("power-review.store")
-      local sessions = store.list()
-      if #sessions == 0 then
-        vim.notify("[PowerReview] No saved review sessions", vim.log.levels.INFO)
-        return
-      end
-      for _, s in ipairs(sessions) do
-        vim.notify(
-          string.format("  [%s] PR #%d: %s (%d drafts) - %s", s.provider_type, s.pr_id, s.pr_title, s.draft_count, s.id),
-          vim.log.levels.INFO
-        )
-      end
+      store.list_async(function(sessions)
+        if #sessions == 0 then
+          vim.notify("[PowerReview] No saved review sessions", vim.log.levels.INFO)
+          return
+        end
+        for _, s in ipairs(sessions) do
+          vim.notify(
+            string.format(
+              "  [%s] PR #%d: %s (%d drafts) - %s",
+              s.provider_type,
+              s.pr_id,
+              s.pr_title,
+              s.draft_count,
+              s.id
+            ),
+            vim.log.levels.INFO
+          )
+        end
+      end)
     end,
     requires_session = false,
   },
@@ -300,33 +308,24 @@ local commands = {
       local store = require("power-review.store")
       local session_id = args[2]
       if session_id then
-        local ok, err = store.delete(session_id)
-        if ok then
-          vim.notify("[PowerReview] Session deleted: " .. session_id, vim.log.levels.INFO)
-        else
-          vim.notify("[PowerReview] " .. (err or "Failed to delete session"), vim.log.levels.ERROR)
-        end
+        store.delete_async(session_id)
       else
-        local sessions = store.list()
-        if #sessions == 0 then
-          vim.notify("[PowerReview] No saved review sessions", vim.log.levels.INFO)
-          return
-        end
-        vim.ui.select(sessions, {
-          prompt = "Delete review session:",
-          format_item = function(s)
-            return string.format("[%s] PR #%d: %s", s.provider_type, s.pr_id, s.pr_title)
-          end,
-        }, function(selected)
-          if not selected then
+        store.list_async(function(sessions)
+          if #sessions == 0 then
+            vim.notify("[PowerReview] No saved review sessions", vim.log.levels.INFO)
             return
           end
-          local ok, err = store.delete(selected.id)
-          if ok then
-            vim.notify("[PowerReview] Session deleted: " .. selected.id, vim.log.levels.INFO)
-          else
-            vim.notify("[PowerReview] " .. (err or "Failed to delete"), vim.log.levels.ERROR)
-          end
+          vim.ui.select(sessions, {
+            prompt = "Delete review session:",
+            format_item = function(s)
+              return string.format("[%s] PR #%d: %s", s.provider_type, s.pr_id, s.pr_title)
+            end,
+          }, function(selected)
+            if not selected then
+              return
+            end
+            store.delete_async(selected.id)
+          end)
         end)
       end
     end,
@@ -336,8 +335,9 @@ local commands = {
     handler = function()
       vim.ui.input({ prompt = "Delete ALL review sessions? (yes/no): " }, function(input)
         if input == "yes" then
-          require("power-review.store").clean()
-          vim.notify("[PowerReview] All sessions deleted", vim.log.levels.INFO)
+          require("power-review.ui.workspace").run({ "sessions", "clean" }, function()
+            vim.notify("[PowerReview] All sessions in the selected workspace deleted", vim.log.levels.INFO)
+          end)
         end
       end)
     end,
@@ -558,6 +558,13 @@ local commands = {
 }
 
 for _, name in ipairs({
+  "workspace",
+  "workspaces",
+  "cockpit",
+  "discussions",
+  "timeline",
+  "snapshot",
+  "track",
   "inbox",
   "mentions",
   "events",
@@ -593,7 +600,10 @@ for _, name in ipairs({
   "hunks",
 }) do
   commands[name] = {
-    requires_session = not vim.tbl_contains({ "inbox", "mentions", "events", "repos", "local", "doctor", "pr" }, name),
+    requires_session = not vim.tbl_contains(
+      { "inbox", "mentions", "events", "repos", "local", "doctor", "pr", "workspace", "workspaces" },
+      name
+    ),
     handler = function(args, opts)
       require("power-review.workspace").dispatch(name, args, opts)
     end,

@@ -4,6 +4,9 @@ local helpers = require("power-review.session_helpers")
 -- Keep immutable per-revision snapshots. A stale or incompatible base must
 -- cause a fresh read instead of a partial merge into the wrong revision.
 return function(current, update)
+  if current.workspace and update.workspace ~= current.workspace then
+    return nil
+  end
   if update.session then
     return cli.adapt_session(update.session)
   end

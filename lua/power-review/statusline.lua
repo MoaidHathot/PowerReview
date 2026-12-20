@@ -20,7 +20,7 @@ local function resolve_current_file(session)
 
   -- First check if signs already tracks this buffer (fast path)
   local info = signs._attached_bufs[bufnr]
-  if info and info.session_id == session.id then
+  if info and info.session_id == session.id and info.workspace == session.workspace then
     return info.file_path
   end
 
@@ -45,6 +45,9 @@ function M.get()
   local progress = helpers.get_review_progress(session)
 
   local parts = {}
+  if session.workspace and session.workspace ~= "default" then
+    table.insert(parts, "[" .. session.workspace .. "]")
+  end
   -- Review mode icon + PR identifier
   table.insert(
     parts,

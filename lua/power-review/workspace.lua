@@ -17,7 +17,8 @@ local function position(line)
 end
 
 local function layout_path(session)
-  return vim.fn.stdpath("state") .. "/power-review/" .. session.id .. ".json"
+  local prefix = session.workspace and session.workspace ~= "default" and (session.workspace .. "/") or ""
+  return vim.fn.stdpath("state") .. "/power-review/" .. prefix .. session.id .. ".json"
 end
 
 function M.remember(session)
@@ -45,7 +46,7 @@ function M.restore(session)
     return
   end
   vim.schedule(function()
-    if (tabs.current().session or {}).id ~= session.id then
+    if (tabs.current().session or {}).id ~= session.id or tabs.current().workspace ~= session.workspace then
       return
     end
     if data.comments then
@@ -151,7 +152,10 @@ local function dashboard(session)
     for _, reason in ipairs(b.readiness.warnings) do
       table.insert(lines, "- " .. reason)
     end
-    table.insert(lines, "\nf files   c catch up   d drafts   r replies   p proposals   b checks   u unresolved")
+    table.insert(
+      lines,
+      "\nf files   c catch up   d drafts   r replies   p proposals   b checks   u unresolved   g discussions   t timeline"
+    )
     local buf = view.panel("Dashboard", table.concat(lines, "\n"))
     for key, name in pairs({
       f = "files",
@@ -161,6 +165,8 @@ local function dashboard(session)
       p = "proposals",
       b = "checks",
       u = "unresolved",
+      g = "discussions",
+      t = "timeline",
     }) do
       vim.keymap.set("n", key, "<cmd>PowerReview " .. name .. "<cr>", { buffer = buf })
     end
@@ -247,6 +253,15 @@ local function permalink(s, path, opts, target)
 end
 
 function M.dispatch(name, args, opts)
+  if name == "workspace" or name == "workspaces" then
+    return require("power-review.ui.cockpit").choose_workspace(args[2])
+  end
+  if name == "cockpit" or name == "discussions" then
+    return require("power-review.ui.cockpit").open(args[2], args[3])
+  end
+  if name == "timeline" or name == "snapshot" or name == "track" then
+    return require("power-review.ui.cockpit").inspect(name, args[2])
+  end
   if name == "mentions" then
     return view.mentions(args[2] == "unread")
   end

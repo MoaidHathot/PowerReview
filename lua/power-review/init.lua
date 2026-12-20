@@ -64,6 +64,9 @@ function M.setup_keymaps()
   end, "Open/resume review")
 
   -- List saved sessions
+  map("n", keymaps.discussions, "<cmd>PowerReview discussions<cr>", "Grouped discussions")
+  map("n", keymaps.workspace, "<cmd>PowerReview workspaces<cr>", "Select workspace")
+  map("n", keymaps.timeline, "<cmd>PowerReview timeline<cr>", "Review timeline")
   map("n", keymaps.list_sessions, function()
     vim.cmd("PowerReview list")
   end, "List review sessions")
@@ -226,11 +229,15 @@ function M._set_current_session(session)
     state.session
     and session
     and session.id == state.session.id
+    and session.workspace == state.session.workspace
     and (state.session.revision or 0) > (session.revision or 0)
   then
     return
   end
   state.session = session
+  if session and session.workspace then
+    state.workspace = session.workspace
+  end
 end
 
 --- Public API for external consumers (LLM plugins, MCP server, etc.)

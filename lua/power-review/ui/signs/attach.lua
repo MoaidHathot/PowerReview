@@ -26,6 +26,7 @@ function M.attach(bufnr, file_path, session, build_indicators, set_indicators)
   M.attached_bufs[bufnr] = {
     file_path = file_path,
     session_id = session.id,
+    workspace = session.workspace,
   }
 
   local indicators = build_indicators(session, file_path, vim.b[bufnr].power_review_side)
@@ -83,7 +84,11 @@ function M.refresh(build_indicators, set_indicators, paths)
   end
 
   for bufnr, info in pairs(M.attached_bufs) do
-    if info.session_id == session.id and (not paths or paths[info.file_path]) then
+    if
+      info.session_id == session.id
+      and info.workspace == session.workspace
+      and (not paths or paths[info.file_path])
+    then
       local indicators = build_indicators(session, info.file_path, vim.b[bufnr].power_review_side)
       set_indicators(bufnr, indicators)
     end
@@ -102,7 +107,7 @@ function M.refresh_file(file_path, build_indicators, set_indicators)
   end
 
   for bufnr, info in pairs(M.attached_bufs) do
-    if info.file_path == file_path and info.session_id == session.id then
+    if info.file_path == file_path and info.session_id == session.id and info.workspace == session.workspace then
       if vim.api.nvim_buf_is_valid(bufnr) then
         set_indicators(bufnr, build_indicators(session, file_path, vim.b[bufnr].power_review_side))
       end

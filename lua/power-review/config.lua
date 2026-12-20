@@ -161,6 +161,9 @@ local function defaults()
 
     -- Keymaps
     keymaps = {
+      discussions = "<leader>pG",
+      workspace = "<leader>pW",
+      timeline = "<leader>pH",
       open_review = "<leader>pr",
       list_sessions = "<leader>pl",
       toggle_files = "<leader>pf",

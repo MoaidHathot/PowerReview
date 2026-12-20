@@ -41,9 +41,10 @@ end
 function M.bind(callback)
   local state = M.current()
   local id = state.session and state.session.id
+  local workspace = state.workspace
   return function(err, result)
     local function deliver()
-      if id == (state.session and state.session.id) then
+      if not state.disposed and workspace == state.workspace and id == (state.session and state.session.id) then
         callback(err, result)
       end
     end

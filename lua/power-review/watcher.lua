@@ -11,6 +11,10 @@ function M.render(state, paths)
   end
   local session = state.session
   require("power-review.ui").refresh_neotree(paths)
+  local cockpit = package.loaded["power-review.ui.cockpit"]
+  if cockpit then
+    cockpit.refresh(state)
+  end
   for _, name in ipairs({ "drafts" }) do
     local panel = package.loaded["power-review.ui." .. name]
     if panel and panel.is_visible() then
@@ -60,7 +64,13 @@ local function reload(state, request)
     if state.reload ~= request or state.disposed then
       return
     end
-    if state.session == current and updated and updated ~= current and updated.id == current.id then
+    if
+      state.session == current
+      and updated
+      and updated ~= current
+      and updated.id == current.id
+      and updated.workspace == current.workspace
+    then
       updated._session_file_path = current._session_file_path
       state.session = updated
       M.render(state, paths)
@@ -105,7 +115,7 @@ local function reload(state, request)
         return read(false)
       end
       complete(nil, updated, paths)
-    end, { background = true })
+    end, { background = true, workspace = current.workspace or state.workspace or "" })
   end
   read(config.get().cli.structured and current.revision and current.updated_at)
 end
@@ -201,7 +211,7 @@ function M.start(path, url)
           if failure then
             log.warn("Background sync: %s", failure)
           end
-        end, { background = true, timeout = config.get().cli.timeouts.sync })
+        end, { background = true, workspace = state.workspace or "", timeout = config.get().cli.timeouts.sync })
       end)
     )
   end
