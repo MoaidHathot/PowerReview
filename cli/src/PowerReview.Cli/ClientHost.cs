@@ -72,7 +72,7 @@ internal sealed class ClientHost(RootCommand root, ServiceFactory services)
         "comment" => args.ElementAtOrDefault(1) is "update-remote" or "delete-remote",
         "open" or "sync" or "refresh" or "check-iteration" or "vote" or "submit" or "close" or "checks"
             or "repos" or "pr" or "proposal" or "fix-worktree" or "doctor" or "thread-status"
-            or "update-description" or "read-file" or "file-content" or "diff" or "context" or "hunks" => true,
+            or "update-description" or "read-file" or "file-content" or "diff" or "context" or "hunks" or "comments" => true,
         _ => false,
     };
 

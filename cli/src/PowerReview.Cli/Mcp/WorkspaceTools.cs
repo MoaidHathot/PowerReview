@@ -15,6 +15,21 @@ public sealed class WorkspaceTools
     [McpServerTool, Description("Compact review metadata, commit, capabilities, blockers and separate human/agent progress. Prefer over full session.")]
     public static string GetReviewBrief(ReviewService service, string prUrl) => Read(() => service.GetBrief(prUrl));
 
+    [McpServerTool, Description("List independent discussions by hunk, exact, overlap, nearby, file, thread or none. Groups describe coordinates only.")]
+    public static Task<string> GetCommentLocations(ReviewService service, string prUrl, CancellationToken ct,
+        string groupBy = "hunk", string? filePath = null, int distance = 3, bool includeResolved = true, int offset = 0, int limit = 50) =>
+        Query(() => service.GetCommentLocationsAsync(prUrl, new(groupBy, distance, filePath, IncludeResolved: includeResolved, Offset: offset, Limit: limit), ct));
+
+    [McpServerTool, Description("Get the original comments and replies at a location. Supply the grouping and distance from the list query.")]
+    public static Task<string> GetCommentsAtLocation(ReviewService service, string prUrl, string locationId, CancellationToken ct,
+        string groupBy = "hunk", int distance = 3, bool includeResolved = true) =>
+        Query(() => service.GetCommentLocationsAsync(prUrl, new(groupBy, distance, LocationId: locationId, IncludeResolved: includeResolved, Details: true), ct));
+
+    [McpServerTool, Description("Get the comments and pinned code context at one location.")]
+    public static Task<string> GetDiscussionContext(ReviewService service, string prUrl, string locationId, CancellationToken ct,
+        string groupBy = "hunk", int distance = 3, int radius = 5, bool includeResolved = true) =>
+        Query(() => service.GetCommentLocationsAsync(prUrl, new(groupBy, distance, LocationId: locationId, IncludeResolved: includeResolved, Details: true, Context: radius), ct));
+
     [McpServerTool, Description("Refresh a cached session from its revision and updatedAt. Returns unchanged, a one-step patch or the full snapshot. Use GetReviewBrief for an initial overview.")]
     public static string GetSessionUpdate(ReviewService service, string prUrl, long revision, string? updatedAt = null) =>
         Read(() => service.SessionSince(prUrl, revision, updatedAt) ?? throw new ReviewServiceException("Session not found."));

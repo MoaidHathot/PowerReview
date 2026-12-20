@@ -993,8 +993,10 @@ public sealed partial class ReviewService
     /// Uses provider iteration commits when available, with branch-based fallbacks.
     /// </summary>
     public async Task<FileDiffResult> GetFileDiffWithPatchAsync(string prUrl, string filePath, CancellationToken ct = default)
+        => await PatchForAsync(ResolveSession(prUrl), filePath, ct);
+
+    private async Task<FileDiffResult> PatchForAsync(ReviewSession session, string filePath, CancellationToken ct)
     {
-        var session = ResolveSession(prUrl);
         var changedFile = FindChangedFile(session, filePath)
             ?? throw new ReviewServiceException($"File '{filePath}' not found in the changed files list.");
 

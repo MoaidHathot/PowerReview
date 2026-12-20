@@ -46,6 +46,7 @@ internal static partial class CommandBuilder
         root.Subcommands.Add(BuildReplies(services));
         root.Subcommands.Add(BuildAck(services));
         AddWorkspace(root, services);
+        AddLocations(root, services);
 
         return root;
     }

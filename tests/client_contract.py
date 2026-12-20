@@ -119,6 +119,13 @@ def main():
                 ids = call("create_draft_batch", comments=[dict(filePath=path.name, body="new finding", lineStart=1,
                            finding=dict(severity="high", category="testing", blocking=True))])["ids"]
                 assert len(ids) == 1
+                locations = call("get_comment_locations")
+                assert locations["total"] == 1 and locations["items"][0]["kind"] == "hunk"
+                context = call("get_discussion_context", locationId=locations["items"][0]["id"])
+                assert context["items"][0]["context"]["lines"][0] == "  reviewed"
+                combined = cli("comments", "locations", "--workspaces", "second,default", "--group-by", "overlap")
+                assert combined["total"] == 1 and set(combined["revisions"]) == {"default", "second"}
+                assert {m["workspace"] for m in combined["items"][0]["members"]} == {"default", "second"}
             finally:
                 agent.stdin.close()
                 agent.wait(timeout=10)
