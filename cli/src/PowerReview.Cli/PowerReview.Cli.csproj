@@ -10,7 +10,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>powerreview</ToolCommandName>
     <PackageId>PowerReview</PackageId>
-    <Version>0.22.0</Version>
+    <Version>0.28.0</Version>
     <Description>Client-independent review engine, CLI and MCP server for local Git and Azure DevOps reviews.</Description>
     <Authors>Moaid Hathot</Authors>
     <Copyright>Copyright (c) Moaid Hathot</Copyright>

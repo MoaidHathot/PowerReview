@@ -80,7 +80,7 @@ cli ~
                       Override with an explicit string or command vector.
   `cli.persistent`    Reuse the service for async requests (default true).
   `cli.idle_ms`       Close an idle service after 120000 ms (0 disables).
-  `cli.structured`    Set false for a pre-0.22 executable override.
+  `cli.structured`    Set false for a legacy executable override.
   `inbox.cache_first` Display cached rows before refresh (default true).
   `cli.timeouts`      Table of operation timeouts (ms).
                       default=30000, open=60000, submit=60000,

@@ -587,7 +587,7 @@ describe("CLI executable normalization", function()
 
     assert.is_nil(err)
     assert.same({}, result)
-    assert.same({ "dnx", "--yes", "PowerReview@0.22.0", "--", "sessions", "list" }, captured_cmd)
+    assert.same({ "dnx", "--yes", "PowerReview@0.28.0", "--", "sessions", "list" }, captured_cmd)
   end)
 
   it("probes the installed version once, respects argv boundaries and rejects stale tools", function()
@@ -602,7 +602,7 @@ describe("CLI executable normalization", function()
           return path
         end,
       }
-      local calls, version = 0, "0.22.0+build"
+      local calls, version = 0, "0.28.0+build"
       vim.system = function(cmd)
         assert.same({ path, "--version" }, cmd)
         calls = calls + 1
@@ -616,7 +616,7 @@ describe("CLI executable normalization", function()
       assert.same({ path }, cli.command_prefix())
       assert.same({ path }, cli.command_prefix())
       assert.equal(1, calls)
-      version = "0.21.0+build"
+      version = "0.22.0+build"
       cli.configure({ executable = "auto" })
       assert.equal("dnx", cli.command_prefix()[1])
     end

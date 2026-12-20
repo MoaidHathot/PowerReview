@@ -1,12 +1,13 @@
 -- Probe at first use, never while loading the plugin. A pinned fallback avoids
 -- dnx's cached, potentially much older unversioned package selection.
-local M = { version = "0.22.0" }
+local M = { version = "0.28.0" }
+local minimum_minor = tonumber(M.version:match("^0%.(%d+)"))
 local resolved, waiting
 
 local function select_command(path, result)
   local version = result and result.code == 0 and (result.stdout or ""):match("^%s*([^%s+]+)")
   local minor = version and version:match("^0%.(%d+)%.%d+$")
-  if minor and tonumber(minor) >= 22 then
+  if minor and tonumber(minor) >= minimum_minor then
     return { path }
   end
   return { "dnx", "--yes", "PowerReview@" .. M.version, "--" }

@@ -16,7 +16,7 @@ local function defaults()
     cli = {
       persistent = true, -- Reuse the CLI for asynchronous requests.
       idle_ms = 120000, -- Close an unused service; zero disables idle shutdown.
-      structured = true, -- Set false for explicit pre-0.22 CLI overrides.
+      structured = true, -- Set false for legacy CLI overrides (no workspace support).
       executable = "auto", -- Compatible PATH tool or pinned dnx. Strings/argv override detection.
 
       -- Timeout values for CLI operations (milliseconds).

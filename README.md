@@ -129,9 +129,9 @@ All Lua options with their defaults:
 ```lua
 require("power-review").setup({
   cli = {
-    executable = "auto", -- compatible powerreview on PATH, else dnx --yes PowerReview@0.22.0 --
+    executable = "auto", -- compatible powerreview on PATH, else dnx --yes PowerReview@0.28.0 --
     persistent = true, -- reuse a local service for asynchronous requests
-    structured = true, -- use execute_json; set false with a pre-0.22 executable override
+    structured = true, -- use execute_json; set false with a legacy executable override
     idle_ms = 120000, -- close unused service after two minutes (0 disables)
     timeouts = {
       default = 30000,
