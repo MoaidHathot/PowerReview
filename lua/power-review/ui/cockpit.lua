@@ -88,7 +88,7 @@ function M.inspect(name, arg)
         view.panel("Timeline", table.concat(rows, "\n"))
       end)
     end
-    return load(math.max(0, #(s.history or {}) - 500))
+    return load(arg and 0 or math.max(0, #(s.history or {}) - 500))
   end
   if name == "track" and not arg then
     return view.select("Check draft location", s.drafts, function(d)
@@ -355,8 +355,11 @@ function M.open(mode, selection)
       if selection or not item or not item.draft_id or item.workspace ~= state.workspace then
         return
       end
-      if page.revisions[item.workspace] ~= state.session.revision then
-        return M.refresh(state)
+      local revision = page.revisions[item.workspace]
+      if revision ~= state.session.revision then
+        return require("power-review.watcher").reload(s.pr_url, function()
+          M.refresh(state)
+        end)
       end
       local function change(body)
         if
@@ -367,7 +370,8 @@ function M.open(mode, selection)
         then
           return
         end
-        local cmd = { "comment", verb, "--draft-id", item.draft_id, "--pr-url", s.pr_url }
+        local cmd =
+          { "comment", verb, "--draft-id", item.draft_id, "--pr-url", s.pr_url, "--revision", tostring(revision) }
         if body then
           table.insert(cmd, "--body-stdin")
         end

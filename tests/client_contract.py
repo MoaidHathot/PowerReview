@@ -177,6 +177,7 @@ def main():
                 assert structured("session", "--since-revision", str(before - 1))["session"] == current
                 assert structured("session", "--since-revision", str(before), "--if-modified-since", "stale")["session"] == current
                 assert "error" in execute("approve-all", "--revision", str(before), expected=1)
+                assert "error" in execute("comment", "approve", "--draft-id", created["id"], "--revision", str(before), expected=1)
                 assert execute("approve-all")["approved"] == 2
                 assert len(execute("submit", "--dry-run")["operations"]) == 2
                 assert "error" in execute("submit", expected=1)

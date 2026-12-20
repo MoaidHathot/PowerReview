@@ -152,11 +152,14 @@ internal sealed class ClientHost(RootCommand root, ServiceFactory services)
                     }
                     var parameters = request.GetProperty("params");
                     var args = parameters.GetProperty("args").Deserialize<string[]>() ?? [];
-                    if (args.Length == 0 || args.Any(a => a == null) || args[0] is "mcp" or "serve" or "watch") throw new ArgumentException("Expected a one-shot command.");
+                    if (args.Any(a => a == null)) throw new ArgumentException("Expected command arguments.");
+                    var command = args;
+                    services.Selection.Extract(ref command);
+                    if (command.Length == 0 || command[0] is "mcp" or "serve" or "watch") throw new ArgumentException("Expected a one-shot command.");
                     var stdin = parameters.TryGetProperty("stdin", out var body) ? body.GetString() : null;
                     var timeout = parameters.TryGetProperty("timeout_ms", out var ms) ? ms.GetInt32() : 600_000;
                     var structured = method == "execute_json";
-                    var lane = structured && Slow(args) ? remote : local;
+                    var lane = structured && Slow(command) ? remote : local;
                     var work = new Work(id, args, stdin, structured, new CancellationTokenSource(timeout));
                     if (!lane.Writer.TryWrite(work))
                     {

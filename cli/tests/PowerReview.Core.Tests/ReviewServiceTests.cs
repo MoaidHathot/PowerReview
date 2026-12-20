@@ -361,6 +361,38 @@ public class ReviewServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SharedObservationsClassifyAndAcknowledgeIndependentlyAndRequireMatchingIdentity()
+    {
+        var config = new PowerReviewConfig { DataDir = _tempDir };
+        config.Cache.CacheRemoteContent = true;
+        config.Auth.AzDo.Method = "pat";
+        config.Auth.AzDo.PatEnvVar = "POWERREVIEW_TEST_PAT";
+        Environment.SetEnvironmentVariable(config.Auth.AzDo.PatEnvVar, "test-token");
+        var source = CreateAndSaveSession();
+        var provider = new FakeProvider { Files = source.Files, Iteration = source.Iteration, Threads = source.Threads.Items };
+        var a = new SessionStore(config);
+        var b = new SessionStore(config.ForWorkspace("second"));
+        foreach (var store in new[] { a, b })
+            store.Save(new() { Id = source.Id, PullRequest = source.PullRequest, Provider = source.Provider,
+                Iteration = source.Iteration, Files = source.Files, Threads = new() { SnapshotInitialized = true } });
+        ReviewService Client(SessionStore store) => new(store, new SessionService(store), config.ForWorkspace(store.Workspace),
+            new AuthResolver(config.Auth), providerFactory: (_, _) => provider);
+        var first = await Client(a).SyncAsync(TestPrUrl);
+        Assert.False(first.Cached);
+        new SessionService(a).AcknowledgeReplies(source.Id, [(101, 1)]);
+        var second = await Client(b).SyncAsync(TestPrUrl, options: new(ReadFreshness.PreferCached, 300));
+        Assert.True(second.Cached);
+        Assert.Equal(first.ObservedAt, second.ObservedAt);
+        Assert.Equal(1, provider.GetThreadsCalls);
+        Assert.Empty(b.Load(source.Id)!.Threads.ThreadAcks);
+        Assert.NotEmpty(a.Load(source.Id)!.Threads.ThreadAcks);
+        await Client(b).SyncAsync(TestPrUrl, options: new(ReadFreshness.ForceRefresh));
+        Assert.Equal(2, provider.GetThreadsCalls);
+        new SessionService(b).SetLocalIdentity(source.Id, new() { Id = "different-account" });
+        await Assert.ThrowsAsync<ReviewServiceException>(() => Client(b).SyncAsync(TestPrUrl));
+    }
+
+    [Fact]
     public async Task PartialFailureRetriesOnlyRequestedOperationEvenAfterNewApproval()
     {
         var s = CreateAndSaveSession();

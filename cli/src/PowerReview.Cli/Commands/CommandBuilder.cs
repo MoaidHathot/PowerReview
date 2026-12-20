@@ -496,9 +496,10 @@ internal static partial class CommandBuilder
         var body = new Option<string?>("--body") { Description = "New comment body text" };
         var bodyStdin = new Option<bool>("--body-stdin") { Description = "Read new body from stdin" };
 
+        var revision = new Option<long?>("--revision");
         var cmd = new Command("edit", "Edit an existing draft comment's body")
         {
-            prUrl, draftId, body, bodyStdin
+            prUrl, draftId, body, bodyStdin, revision
         };
 
         cmd.SetAction(parseResult =>
@@ -519,7 +520,7 @@ internal static partial class CommandBuilder
             try
             {
                 var sessionId = ResolveSessionId(services, url);
-                var operation = services.SessionService.EditDraft(sessionId, id, newBody);
+                var operation = services.SessionService.EditDraft(sessionId, id, newBody, expectedRevision: parseResult.GetValue(revision));
                 CliOutput.WriteJson(new { id, operation });
             }
             catch (SessionServiceException ex)
@@ -537,9 +538,10 @@ internal static partial class CommandBuilder
         var prUrl = PrUrlOption();
         var draftId = new Option<string>("--draft-id") { Description = "Draft comment ID", Required = true };
 
+        var revision = new Option<long?>("--revision");
         var cmd = new Command("delete", "Delete a draft comment")
         {
-            prUrl, draftId
+            prUrl, draftId, revision
         };
 
         cmd.SetAction(parseResult =>
@@ -550,7 +552,7 @@ internal static partial class CommandBuilder
             try
             {
                 var sessionId = ResolveSessionId(services, url);
-                services.SessionService.DeleteDraft(sessionId, id);
+                services.SessionService.DeleteDraft(sessionId, id, expectedRevision: parseResult.GetValue(revision));
                 CliOutput.WriteJson(new { deleted = true, id });
             }
             catch (SessionServiceException ex)
@@ -568,9 +570,10 @@ internal static partial class CommandBuilder
         var prUrl = PrUrlOption();
         var draftId = new Option<string>("--draft-id") { Description = "Draft comment ID", Required = true };
 
+        var revision = new Option<long?>("--revision");
         var cmd = new Command("approve", "Approve a draft comment (draft -> pending)")
         {
-            prUrl, draftId
+            prUrl, draftId, revision
         };
 
         cmd.SetAction(parseResult =>
@@ -581,7 +584,7 @@ internal static partial class CommandBuilder
             try
             {
                 var sessionId = ResolveSessionId(services, url);
-                var operation = services.SessionService.ApproveDraft(sessionId, id);
+                var operation = services.SessionService.ApproveDraft(sessionId, id, parseResult.GetValue(revision));
                 CliOutput.WriteJson(new { id, operation });
             }
             catch (SessionServiceException ex)
@@ -673,9 +676,10 @@ internal static partial class CommandBuilder
         var prUrl = PrUrlOption();
         var draftId = new Option<string>("--draft-id") { Description = "Draft comment ID", Required = true };
 
+        var revision = new Option<long?>("--revision");
         var cmd = new Command("unapprove", "Unapprove a draft comment (pending -> draft)")
         {
-            prUrl, draftId
+            prUrl, draftId, revision
         };
 
         cmd.SetAction(parseResult =>
@@ -686,7 +690,7 @@ internal static partial class CommandBuilder
             try
             {
                 var sessionId = ResolveSessionId(services, url);
-                var operation = services.SessionService.UnapproveDraft(sessionId, id);
+                var operation = services.SessionService.UnapproveDraft(sessionId, id, parseResult.GetValue(revision));
                 CliOutput.WriteJson(new { id, operation });
             }
             catch (SessionServiceException ex)

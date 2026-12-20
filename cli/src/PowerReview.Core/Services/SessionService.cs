@@ -219,10 +219,10 @@ public sealed class SessionService
             : CreateDraftComment(sessionId, request);
     }
 
-    public DraftOperation EditDraft(string sessionId, string operationId, string newBody, DraftAuthor? callerAuthor = null)
+    public DraftOperation EditDraft(string sessionId, string operationId, string newBody, DraftAuthor? callerAuthor = null, long? expectedRevision = null)
     {
         using var _ = _store.AcquireLock(sessionId);
-        var session = LoadOrThrow(sessionId);
+        var session = LoadOrThrow(sessionId, expectedRevision);
         var operation = GetOperationOrThrow(session, operationId);
 
         if (operation.SubmissionInProgress) throw new SessionServiceException("Submission not yet reconciled.");
@@ -255,10 +255,10 @@ public sealed class SessionService
         return operation;
     }
 
-    public void DeleteDraft(string sessionId, string operationId, DraftAuthor? callerAuthor = null)
+    public void DeleteDraft(string sessionId, string operationId, DraftAuthor? callerAuthor = null, long? expectedRevision = null)
     {
         using var _ = _store.AcquireLock(sessionId);
-        var session = LoadOrThrow(sessionId);
+        var session = LoadOrThrow(sessionId, expectedRevision);
         var operation = GetOperationOrThrow(session, operationId);
 
         if (callerAuthor.HasValue && operation.Author != callerAuthor.Value)
@@ -273,10 +273,10 @@ public sealed class SessionService
         _store.SaveDrafts(session, [operationId], 1, archive: true);
     }
 
-    public DraftOperation ApproveDraft(string sessionId, string operationId)
+    public DraftOperation ApproveDraft(string sessionId, string operationId, long? expectedRevision = null)
     {
         using var _ = _store.AcquireLock(sessionId);
-        var session = LoadOrThrow(sessionId);
+        var session = LoadOrThrow(sessionId, expectedRevision);
         var operation = GetOperationOrThrow(session, operationId);
 
         if (operation.Status != DraftStatus.Draft)
@@ -291,10 +291,10 @@ public sealed class SessionService
         return operation;
     }
 
-    public DraftOperation UnapproveDraft(string sessionId, string operationId)
+    public DraftOperation UnapproveDraft(string sessionId, string operationId, long? expectedRevision = null)
     {
         using var _ = _store.AcquireLock(sessionId);
-        var session = LoadOrThrow(sessionId);
+        var session = LoadOrThrow(sessionId, expectedRevision);
         var operation = GetOperationOrThrow(session, operationId);
 
         if (operation.Status != DraftStatus.Pending)
@@ -664,10 +664,13 @@ public sealed class SessionService
             : throw new SessionServiceException($"Draft operation not found: {operationId}");
     }
 
-    private ReviewSession LoadOrThrow(string sessionId)
+    private ReviewSession LoadOrThrow(string sessionId, long? expectedRevision = null)
     {
-        return _store.Load(sessionId)
+        var session = _store.Load(sessionId)
             ?? throw new SessionServiceException($"Session not found: {sessionId}");
+        if (expectedRevision.HasValue && expectedRevision != session.Revision)
+            throw new SessionServiceException("Session changed. Refresh before acting on a draft.");
+        return session;
     }
 
     private static string Timestamp() => DateTime.UtcNow.ToString("o");
