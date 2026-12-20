@@ -181,13 +181,22 @@ public sealed partial class ReviewService
         };
     }
 
+    private async Task<string> RemoteBlobAsync(AzDoProvider azure, ReviewSession s, string path, string revision, CancellationToken ct)
+    {
+        Task<string> Fetch(CancellationToken token) => azure.GetBlobAsync(path, revision, _config.MaxDiffChars, token);
+        if (!_config.Cache.Enabled || !_config.Cache.CacheRemoteContent || !IsObjectId(revision)) return await Fetch(ct);
+        var user = await VerifyCacheIdentityAsync(s, azure, ct);
+        return await _reads.ReadAsync(new { kind = "azure-blob", s.Provider, s.PullRequest.RepositoryId,
+            collection = _connections.Resolve(s.Provider.Organization).Collection, account = user.Id, revision, path, _config.MaxDiffChars }, Fetch, ct);
+    }
+
     private async Task<TextWindow?> ReadWindowAsync(GitObjectReader objects, ReviewSession session, string? root, string revision,
         string path, LineRange range, CancellationToken ct)
     {
         if (root != null) return (await objects.ReadAsync(root, revision, path, _config.MaxDiffChars, ct, range, _reads, CacheGit))?.Window;
         try
         {
-            var text = await (await RemoteAsync(session.PullRequest.Url, ct, session)).Azure.GetBlobAsync(path, revision, _config.MaxDiffChars, ct);
+            var text = await RemoteBlobAsync((await RemoteAsync(session.PullRequest.Url, ct, session)).Azure, session, path, revision, ct);
             return await TextWindow.ReadAsync(new StringReader(text), range, _config.MaxDiffChars, ct);
         }
         catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }
@@ -303,7 +312,7 @@ public sealed partial class ReviewService
             }
             else if (azure != null)
             {
-                try { text = await azure.GetBlobAsync(name, revision, _config.MaxDiffChars, ct); }
+                try { text = await RemoteBlobAsync(azure, s, name, revision, ct); }
                 catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { return new(name, revision, null, true, false); }
             }
             else throw new ReviewServiceException("No repository available.");

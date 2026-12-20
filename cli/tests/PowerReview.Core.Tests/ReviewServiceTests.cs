@@ -390,6 +390,7 @@ public class ReviewServiceTests : IDisposable
         Assert.Equal(2, provider.GetThreadsCalls);
         new SessionService(b).SetLocalIdentity(source.Id, new() { Id = "different-account" });
         await Assert.ThrowsAsync<ReviewServiceException>(() => Client(b).SyncAsync(TestPrUrl));
+        await Assert.ThrowsAsync<ReviewServiceException>(() => Client(b).SyncAsync(TestPrUrl, options: new(ReadFreshness.PreferCached, 300)));
     }
 
     [Fact]

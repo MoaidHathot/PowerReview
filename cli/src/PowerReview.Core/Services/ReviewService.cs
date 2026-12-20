@@ -429,7 +429,8 @@ public sealed partial class ReviewService
     {
         options ??= new();
         if (options.MaxAgeSeconds < 0) throw new ArgumentException("Maximum age must be nonnegative.");
-        if (options.Freshness is ReadFreshness.CachedOnly or ReadFreshness.PreferCached)
+        var shared = _config.Cache.Enabled && _config.Cache.CacheRemoteContent;
+        if (options.Freshness == ReadFreshness.CachedOnly || options.Freshness == ReadFreshness.PreferCached && !shared)
         {
             var saved = ResolveSession(prUrl);
             if (options.Freshness == ReadFreshness.CachedOnly || (DateTimeOffset.TryParse(saved.Threads.SyncedAt, out var stamp) &&
@@ -443,7 +444,7 @@ public sealed partial class ReviewService
         // Lazy-populate the local identity so reply-classification has a
         // chance of working on the very first sync after upgrading from a
         // pre-v8 session.
-        if (session.LocalIdentity == null && !(_config.Cache.Enabled && _config.Cache.CacheRemoteContent))
+        if (session.LocalIdentity == null && !shared)
         {
             try
             {
@@ -455,13 +456,11 @@ public sealed partial class ReviewService
             }
         }
 
-        var shared = _config.Cache.Enabled && _config.Cache.CacheRemoteContent;
         if (shared)
         {
-            var me = await provider.GetCurrentUserIdentityAsync(ct);
-            if (string.IsNullOrWhiteSpace(me.Id) || session.LocalIdentity?.Id is string owner && !string.Equals(owner, me.Id, StringComparison.OrdinalIgnoreCase))
-                throw new ReviewServiceException("Authenticated identity does not match the workspace. Open in a separate workspace.");
-            session.LocalIdentity = me;
+            session.LocalIdentity = await VerifyCacheIdentityAsync(session, provider, ct);
+            if (options.Freshness == ReadFreshness.PreferCached && DateTimeOffset.TryParse(session.Threads.SyncedAt, out var prior) &&
+                prior <= DateTimeOffset.UtcNow && DateTimeOffset.UtcNow - prior <= TimeSpan.FromSeconds(options.MaxAgeSeconds)) return CachedSync(session);
         }
         var identity = session.LocalIdentity;
         var fetched = false;
@@ -518,6 +517,17 @@ public sealed partial class ReviewService
             IterationCheck = iterationCheck,
             Deltas = session.Threads.LastDeltas,
         };
+    }
+
+    private async Task<LocalIdentity> VerifyCacheIdentityAsync(ReviewSession session, IProvider provider, CancellationToken ct)
+    {
+        var me = await provider.GetCurrentUserIdentityAsync(ct);
+        var expected = _connections.Resolve(session.Provider.Organization).ExpectedUser;
+        if (string.IsNullOrWhiteSpace(me.Id) || session.LocalIdentity?.Id is string owner && !string.Equals(owner, me.Id, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrWhiteSpace(expected) && !string.Equals(expected, me.Id, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(expected, me.UniqueName, StringComparison.OrdinalIgnoreCase))
+            throw new ReviewServiceException("Authenticated identity does not match the workspace or profile.");
+        return me;
     }
 
     private static async Task<List<CommentThread>> PositionedThreadsAsync(IProvider provider, int pr, int? iteration, CancellationToken ct)

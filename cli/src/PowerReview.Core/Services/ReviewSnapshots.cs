@@ -46,6 +46,7 @@ public sealed partial class ReviewService
         return new ReviewSession
         {
             Id = s.Resource, Workspace = s.Workspace, Provider = s.Provider, PullRequest = s.PullRequest,
+            LocalIdentity = s.Account == null ? null : new() { Id = s.Account },
             Iteration = s.Iteration, Files = s.Files.ToList(), Git = new() { RepoPath = paths?.Repo, WorktreePath = paths?.Worktree },
         };
     }
