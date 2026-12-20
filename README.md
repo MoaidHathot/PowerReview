@@ -2,7 +2,7 @@
 
 A review engine for humans and AI agents. Review a local Git snapshot, an Azure DevOps Services PR or an Azure DevOps Server PR from the terminal, Neovim, or another client.
 
-**Start here:** [review workflows and client protocol](doc/workspace.md) · [PR discovery and automation](doc/discovery.md) · [session schema](doc/session-schema.md) · [trusted publishing](#release-and-trusted-publishing)
+**Start here:** [independent workspaces, snapshots and discussions](doc/independent-reviews.md) · [review workflows and client protocol](doc/workspace.md) · [PR discovery and automation](doc/discovery.md) · [session schema](doc/session-schema.md) · [trusted publishing](#release-and-trusted-publishing)
 
 ```sh
 powerreview open --staged                       # no remote or login needed
@@ -25,7 +25,7 @@ No business logic lives in Lua. The CLI can be used standalone or through the MC
 
 - **Draft operation workflow** -- `draft -> pending -> submitted` pipeline with human approval gate
 - **LLM safety guards** -- AI agents create local draft operations; remote PR mutations require user approval and submit
-- **MCP server** -- 47 tools exposed via stdio, including review briefs, paged diff hunks, code context, findings, checks, draft batches and per-agent checkpoints
+- **MCP server** -- 62 tools exposed via stdio, including review briefs, grouped discussions, revision snapshots, draft batches and per-agent checkpoints
 - **PR inbox** -- discover assignments, authored PRs, verified mentions, path/topic subscriptions and re-reviews across projects. Inspect the evidence, health and checkout availability for each match.
 - **Local reviews** -- branch ranges, individual commits, staged and working-tree snapshots, draft transfer and export
 - **Catch up** -- outstanding files, conversations, stale feedback, checks and approval blockers
@@ -339,6 +339,10 @@ All commands are under `:PowerReview`:
 |---------|-------------|
 | `:PowerReview <url>` | Start a review from a PR URL |
 | `:PowerReview inbox [scope] [search]` | Show cached PRs, then refresh; Enter opens, i explains, R refreshes, D deep scan, C cached. `inbox adaptive` budgets periodic discussion checks. |
+| `:PowerReview workspace [name]` | Switch to an independent review tab or choose a workspace (`<leader>pW`) |
+| `:PowerReview discussions [mode] [workspaces]` | Group discussions by location and inspect code. `:PowerReview cockpit` opens the default view (`<leader>pG`). |
+| `:PowerReview timeline [draft-id]` | Review recorded actions and attribution (`<leader>pH`) |
+| `:PowerReview snapshot` / `:PowerReview track [draft-id]` | Pin the current comparison or check the location of a draft |
 | `:PowerReview mentions [unread]` / `events` / `repos` | Verified mentions, unacknowledged events and checkout inventory |
 | `:PowerReview local staged` / `local working-tree` / `local commit HEAD` / `local main HEAD` | Start a local review |
 | `:PowerReview dashboard` / `catchup` / `checks` | Overview, incremental review, live checks |

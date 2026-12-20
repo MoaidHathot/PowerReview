@@ -14,6 +14,20 @@ Use `tools/list` for wire names (for example `get_review_brief`) and argument sc
 |---|---|---|
 | GetReviewBrief | — | Compact metadata, capabilities and readiness |
 | GetSessionUpdate | revision, updatedAt? | Unchanged, one-step patch, or a full snapshot for older baselines |
+| GetReviewTimeline | draftId?, kind?, clientId?, reviewerId?, executionId?, sinceRevision?, offset?, limit? | Recorded actions in the selected workspace |
+| GetCommentLocations | groupBy?, filePath?, distance?, includeResolved?, offset?, limit? | Coordinate groups with original IDs |
+| GetCommentsAtLocation | locationId, groupBy?, distance?, includeResolved? | Individual comments and replies |
+| GetDiscussionContext | locationId, groupBy?, distance?, radius?, includeResolved? | Members with pinned code |
+| PrepareReviewSnapshot | freshness?, maxAge?, expectedSource?, expectedTarget? | Pin factual data, excluding private progress and drafts |
+| GetReviewSnapshot | snapshotId | Complete pinned facts |
+| GetSnapshotFiles | snapshotId, offset?, limit? | Changed files |
+| GetSnapshotDiscussions | snapshotId, offset?, limit? | Published discussions at observation time |
+| GetSnapshotHunks | snapshotId, filePath, offset?, limit? | Hunk page for the pinned comparison |
+| GetSnapshotContext | snapshotId, filePath, offset?, limit? | Lines at the pinned revision (one-based offset) |
+| GetSnapshotChanges | from, to | Factual comparison of two snapshot IDs |
+| TrackDraftLocation | draftId | Suggested coordinates without modifying the draft |
+| TrackSnapshotLocation | snapshotId, filePath, line, end?, side? | Physical range changes since the snapshot |
+| GetWorkReceipt | scope, revision, key, eventKey? | Read a consumer's completion result; no lease mutation |
 | GetReviewDelta | agent?, offset?, limit? | Outstanding work, unread count and stale finding IDs |
 | GetReviewInstructions | — | Repository guidance and review filters |
 | ListUnreviewedFiles | agent?, offset?, limit?, includeIgnored? | Files remaining for the selected reviewer |
@@ -22,7 +36,7 @@ Use `tools/list` for wire names (for example `get_review_brief`) and argument sc
 | GetCodeContext | filePath, line, radius?, side? | Lines from pinned left or right revision |
 | ListUnresolvedThreads | offset?, limit? | Active and pending discussions |
 | FindRelatedComments | query?, filePath?, offset?, limit? | Matching published comments and drafts |
-| CreateDraftBatch | comments[], commit? | Atomic batch of at most 100 AI draft comments; use `authorName` per comment and the exact reviewed source commit. Returns ordered `ids`. |
+| CreateDraftBatch | comments[], commit?, clientOperationId? | Atomic batch of at most 100 AI draft comments; use `authorName` per comment and the exact reviewed source commit. Returns ordered `ids`. |
 | RecordFollowUp | draftId, outcome | Local finding annotation: addressed, partial, open, obsolete, needs_human |
 | GetPullRequestInbox | organization?, project?, scope?, search?, offset?, limit?, refresh?, state?, mode?, sort?, hintPrs?, checks? (no prUrl) | Discover active PRs by identity, subscriptions and evidence. Use `cached` when paging a previous scan. |
 | GetPullRequestMentions | organization?, project?, unreadOnly?, cached?, offset?, limit? (no prUrl) | Identity-verified mention locations and links |

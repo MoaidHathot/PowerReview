@@ -98,7 +98,9 @@ When reviewing a diff, look for:
 
 ### Step 4: Sync and check existing threads
 
-First, call `SyncThreads` to fetch the latest comment threads from the remote provider and check for new iterations. This ensures you have up-to-date data before reading threads.
+If a caller supplied a snapshot ID, use `GetSnapshotFiles`, `GetSnapshotHunks`, `GetSnapshotContext` and `GetSnapshotDiscussions` for the pinned comparison. Otherwise use focused reads or `PrepareReviewSnapshot` independently. For hosted reviews use `SyncThreads(freshness="prefer-cached", maxAge=30)` when a recent observation is sufficient. Use `force-refresh` when a notification or review requires a new observation. Inspect `observed_at`, `cached`, warnings and the persistent unread state. Recheck both commits after synchronization. `GetCommentLocations` groups discussions by coordinates only; inspect each member independently.
+
+Supply a stable `clientOperationId` when retrying the same draft creation request. Use a separate ID for an independent finding. Never infer resolution or combine drafts automatically based on proximity or relocation.
 
 The response includes both an `iteration_check` (new commits by the author) **and** a `deltas` summary (counts of new/edited reviewer comments classified by recipient: `reply_to_ai`, `reply_to_human`, `reply_in_others_thread`, `new_thread_others`). When doing an **incremental re-review** on a new iteration, read reviewer deltas before adding new comments — this avoids duplicating feedback that just arrived from another reviewer. If `deltas.reply_in_others_thread > 0` or `deltas.new_thread_others > 0`, call `GetNewReplies(prUrl, scope="to_others")` to inspect them; this is a pure cache read with no remote call. If `silent_priming` is `true`, the deltas were intentionally suppressed (first sync after upgrade) — fall back to scanning `ListCommentThreads`.
 

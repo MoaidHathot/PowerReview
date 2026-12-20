@@ -13,6 +13,12 @@ For a previous release, pass its `powerreview` executable as `--cli`. Add `--leg
 
 Each RPC workload starts a separate server. The harness excludes four warmups, times writing the request through reading the entire response, and validates the reply outside the timed region. CPU and peak resident memory are measured on the server process only on Windows and Linux. CPU is mean process time per request, subject to OS timer granularity. Peak RSS includes warmup, runtime and native memory. The Git workloads use a 4,001-line file; the large review has 1,000 files, 1,000 threads and 500 drafts. `patch 1000` means a session update after one draft, not a Git patch.
 
+Compare two runs with `python benchmarks/compare.py results.json --baseline previous.json`. Main CI also compares each OS with its previous successful benchmark artifact. The summary flags median increases over 25% and 0.5 ms, or RSS increases over 25% and 16 MiB. Treat these as leads to investigate on comparable hardware.
+
+## 0.28 development measurements
+
+On the Windows development host, projecting a single draft update from the authoritative file reduced the 1,000-file patch median from 13.39 to 8.12 ms and peak RSS from 67.4 to 53.4 MiB (24 requests after warmup). Full session reads in the latter run took 11.63 ms median. Timing varies with filesystem and host load. The client contract separately verifies a warm patch across two independent processes, with Git removed from the second process's PATH. Discussion coalescing tests use a controlled provider and separate stores.
+
 ## 0.22.0 measurements
 
 Windows 11, Core i9-14900KF, .NET 10. Same Python harness, 0.21.0 installed CLI (`execute`) vs 0.22.0 Release build (`execute_json`). Median warm round trips, 20 measurements except 12 draft groups and 200 requests for the large brief, unchanged check and full snapshot. Launch and network time are excluded.

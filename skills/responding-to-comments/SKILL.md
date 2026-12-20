@@ -8,6 +8,8 @@ compatibility: Requires the PowerReview MCP server connected via stdio. Requires
 
 ## Prerequisites
 
+Use the workspace selected by your caller. A new reply can arrive without a source commit change. For a targeted live notification use `SyncThreads(freshness="force-refresh")` before checking the latest reply. A pinned discussion snapshot supplies context only. Use `GetDiscussionContext` to see surrounding code and independent comments, and keep each reply attached to its original thread ID.
+
 Start with `GetReviewBrief` and check capabilities before preparing a fix. `GetNewReplies` now reads persistent unread replies even if the last sync delta was empty. Use `GetProposalContext` to check existing revisions and user requests. Use the exact branch returned by `CreateFixBranch`; never guess a branch name. Leave approval, test execution, application and publishing to the human.
 
 A review session must already be open for the PR. If `GetReviewBrief` reports no session, ask the user to open the session first:

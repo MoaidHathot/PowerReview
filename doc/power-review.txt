@@ -173,6 +173,24 @@ CLI Configuration File ~
 ==============================================================================
 5. COMMANDS                                          *power-review-commands*
 
+:PowerReview workspace [name]                         *:PowerReview-workspace*
+    Select a workspace in a dedicated tab. Use <leader>pW for the picker.
+
+:PowerReview discussions [mode] [workspaces]        *:PowerReview-discussions*
+    Inspect by hunk, overlap, exact, nearby, thread, file or none. A list of
+    comma-separated workspaces opens a read-only combined view. <leader>pG
+    opens the cockpit. Enter shows code, o opens the diff, ]c/[c move between
+    locations, ]p/[p change page, / filters, R refreshes and q closes.
+
+:PowerReview timeline [draft-id]                       *:PowerReview-timeline*
+    Inspect review events and their origin (<leader>pH).
+
+:PowerReview snapshot                                  *:PowerReview-snapshot*
+    Pin current facts and display the snapshot ID.
+
+:PowerReview track [draft-id]                             *:PowerReview-track*
+    Compare an original draft position to the current revision.
+
 :PowerReview inbox [scope]                                 *:PowerReview-inbox*
     Discover active PRs across profiles. Scopes: assigned, required, mine,
     team, personal, mentioned, subscribed, replies, rereview, recent, all.
