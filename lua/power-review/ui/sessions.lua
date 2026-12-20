@@ -399,14 +399,7 @@ function M._setup_keymaps(split, tree)
       prompt = string.format("Delete session for PR #%d '%s'? (y/n): ", s.pr_id, s.pr_title),
     }, function(input)
       if input == "y" or input == "Y" then
-        local store = require("power-review.store")
-        local ok_del, err = store.delete(node.session_id)
-        if ok_del then
-          log.info("Session deleted: %s", node.session_id)
-          M.refresh()
-        else
-          log.error("Failed to delete session: %s", err or "unknown")
-        end
+        require("power-review.store").delete_async(node.session_id, M.refresh)
       end
     end)
   end, { noremap = true })
@@ -498,9 +491,10 @@ end
 
 --- Fallback when nui.nvim is not available: use vim.ui.select.
 function M._select_fallback()
-  local store = require("power-review.store")
-  local summaries = store.list()
+  require("power-review.store").list_async(M._present_selection)
+end
 
+function M._present_selection(summaries)
   if #summaries == 0 then
     log.info("No saved review sessions")
     return
@@ -553,12 +547,7 @@ function M._select_fallback()
           prompt = string.format("Delete session for PR #%d? (y/n): ", selected.pr_id),
         }, function(input)
           if input == "y" or input == "Y" then
-            local ok_del, err = store.delete(selected.id)
-            if ok_del then
-              log.info("Session deleted")
-            else
-              log.error("Failed to delete: %s", err or "unknown")
-            end
+            require("power-review.store").delete_async(selected.id)
           end
         end)
       end

@@ -29,6 +29,19 @@ function M.delete(session_id)
   return cli.delete_session(session_id)
 end
 
+function M.delete_async(session_id, callback)
+  cli.run_async({ "sessions", "delete", "--session-id", session_id }, function(err, result)
+    if err or not result.deleted then
+      log.error("Failed to delete session: %s", err or "session not found")
+      return
+    end
+    log.info("Session deleted: %s", session_id)
+    if callback then
+      callback()
+    end
+  end)
+end
+
 --- List all saved review sessions (returns summaries).
 ---@return PowerReview.SessionSummary[]
 function M.list()

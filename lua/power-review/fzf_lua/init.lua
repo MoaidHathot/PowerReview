@@ -302,9 +302,12 @@ end
 --- <CR> resumes the selected session.
 ---@param opts? table fzf-lua opts
 function M.sessions(opts)
-  local store = require("power-review.store")
-  local summaries = store.list()
+  require("power-review.store").list_async(function(summaries)
+    M._show_sessions(opts, summaries)
+  end)
+end
 
+function M._show_sessions(opts, summaries)
   if #summaries == 0 then
     vim.notify("[PowerReview] No saved review sessions", vim.log.levels.INFO)
     return
@@ -327,6 +330,9 @@ function M.sessions(opts)
     local draft_label = s.draft_count > 0 and string.format(" [%d drafts]", s.draft_count) or ""
     local display =
       string.format("[%s]%s PR #%d: %s%s", s.provider_type:upper(), active_marker, s.pr_id, s.pr_title, draft_label)
+    if entry_map[display] then
+      display = display .. " (" .. s.id .. ")"
+    end
     table.insert(entries, display)
     entry_map[display] = s
   end

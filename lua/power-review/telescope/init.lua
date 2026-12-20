@@ -487,9 +487,12 @@ end
 --- <CR> resumes the selected session.
 ---@param opts? table Telescope picker opts
 function M.sessions(opts)
-  local store = require("power-review.store")
-  local summaries = store.list()
+  require("power-review.store").list_async(function(summaries)
+    M._show_sessions(opts, summaries)
+  end)
+end
 
+function M._show_sessions(opts, summaries)
   if #summaries == 0 then
     vim.notify("[PowerReview] No saved review sessions", vim.log.levels.INFO)
     return

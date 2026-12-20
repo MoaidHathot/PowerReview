@@ -4,6 +4,29 @@ end
 
 return {
   {
+    name = "Session pickers render only after async results arrive",
+    fn = function()
+      local store = require("power-review.store")
+      local old = store.list_async
+      for _, name in ipairs({ "fzf_lua", "telescope" }) do
+        local picker = require("power-review." .. name)
+        local render, pending, shown = picker._show_sessions
+        store.list_async = function(cb)
+          pending = cb
+        end
+        picker._show_sessions = function(opts, items)
+          shown = opts.test and items[1].id
+        end
+        picker.sessions({ test = true })
+        assert(pending and not shown)
+        pending({ { id = "correct" } })
+        picker._show_sessions = render
+        assert(shown == "correct")
+      end
+      store.list_async = old
+    end,
+  },
+  {
     name = "RPC decodes partial lines, closes idle processes and never replays a disconnected write",
     fn = function()
       local rpc = require("power-review.rpc")

@@ -639,15 +639,19 @@ end
 --- to querying it via the standalone `session --path-only` command.
 ---@param session PowerReview.ReviewSession
 function M._start_watcher(session)
+  if not require("power-review.config").get().watcher.enabled then
+    return
+  end
   local session_path = session._session_file_path
   if not session_path then
-    -- Fallback: query session path from CLI
-    local path, err = cli.get_session_path(session.pr_url)
-    if err or not path then
-      log.warn("Watcher: could not determine session file path: %s", err or "unknown")
-      return
-    end
-    session_path = path
+    return cli.run_async({ "session", "--pr-url", session.pr_url, "--path-only" }, function(err, raw)
+      if err or not raw.path then
+        log.warn("Watcher: could not determine session file path: %s", err or "unknown")
+        return
+      end
+      watcher.start(raw.path, session.pr_url)
+      watcher._on_change(session.pr_url)
+    end)
   end
 
   watcher.start(session_path, session.pr_url)

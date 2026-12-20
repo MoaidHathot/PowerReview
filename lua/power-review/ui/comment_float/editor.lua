@@ -330,14 +330,24 @@ function M.fallback(opts)
       return
     end
 
-    local pr = require("power-review")
-    if opts.draft_id then
-      local ok_edit, err = pr.api.edit_draft_comment(opts.draft_id, body)
-      if ok_edit then
-        log.info("Draft updated")
+    local session = require("power-review").get_current_session()
+    if not session or (opts.session and opts.session.id ~= session.id) then
+      return
+    end
+    local cli = require("power-review.cli")
+    local function saved(err)
+      if err then
+        log.error("Failed to save draft: %s", err)
       else
-        log.error("Failed to update draft: %s", err or "unknown")
+        log.info("Draft saved")
       end
+    end
+    if opts.draft_id then
+      cli.mutate(
+        { "comment", "edit", "--pr-url", session.pr_url, "--draft-id", opts.draft_id, "--body-stdin" },
+        saved,
+        { stdin = body }
+      )
     else
       local create_opts = {
         file_path = opts.file_path,
@@ -352,12 +362,7 @@ function M.fallback(opts)
       if opts.thread_id then
         create_opts.thread_id = opts.thread_id
       end
-      local draft, err = pr.api.create_draft_comment(create_opts)
-      if draft then
-        log.info("Draft comment created: %s", draft.id)
-      else
-        log.error("Failed to create comment: %s", err or "unknown")
-      end
+      cli.create_draft(session.pr_url, create_opts, saved)
     end
   end)
 end

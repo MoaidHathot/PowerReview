@@ -309,13 +309,10 @@ function M.open(opts, float_module)
     local function do_delete(draft)
       vim.ui.input({ prompt = "Delete draft? (y/n): " }, function(input)
         if input == "y" or input == "Y" then
-          local ok_del, err = require("power-review").api.delete_draft_comment(draft.id)
-          if ok_del then
+          require("power-review.cli").draft_action("delete", draft.id, function()
             log.info("Draft deleted")
             float_module.close()
-          else
-            log.error("Failed to delete draft: %s", err or "unknown")
-          end
+          end)
         end
       end)
     end
