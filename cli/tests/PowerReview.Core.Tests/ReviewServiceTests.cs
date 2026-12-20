@@ -354,6 +354,7 @@ public class ReviewServiceTests : IDisposable
         Assert.Equal(1, (await service.SubmitAsync(TestPrUrl)).Failed);
         Assert.Equal(1, provider.CreateThreadCalls);
         Assert.Contains(_store.Load(s.Id)!.DraftOperations.Values, o => o.Body == "other client");
+        Assert.Contains(service.Timeline(TestPrUrl, new(DraftId: draft.Id)).Items, e => e.Kind == "submission_uncertain");
         Assert.Equal(DraftStatus.Draft, service.Reconcile(TestPrUrl, draft.Id, false).Status);
         _sessionService.ApproveDraft(s.Id, draft.Id);
         Assert.Equal(1, (await service.SubmitAsync(TestPrUrl)).Submitted);
@@ -372,6 +373,8 @@ public class ReviewServiceTests : IDisposable
         var result = await service.SubmitAsync(TestPrUrl);
         Assert.Equal(1, result.Submitted);
         Assert.Equal(second.Id, result.Errors.Single().OperationId);
+        Assert.Equal(["drafted", "approved", "submission_started", "submission_failed"],
+            service.Timeline(TestPrUrl, new(DraftId: second.Id)).Items.Select(e => e.Kind));
         var third = _sessionService.CreateDraft(s.Id, new() { Body = "three" });
         _sessionService.ApproveDraft(s.Id, third.Id);
         provider.RejectBody = null;

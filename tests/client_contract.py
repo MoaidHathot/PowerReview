@@ -77,6 +77,8 @@ def main():
         assert not cli("drafts")
         drafts = cli("drafts", "--workspace=second")
         assert len(drafts) == 1 and next(iter(drafts.values()))["origin"]["reviewer_id"] == "independent"
+        entry = cli("timeline", "--workspace", "second", "--by-reviewer", "independent")["items"][0]
+        assert entry["origin"]["client_id"] == "mcp" and entry["actor_type"] == "ai" and entry["workspace"] == "second"
         assert cli("read-file", "--file", path.name)["content"] == "  reviewed"
         assert not cli("status")["capabilities"]["remote"]
         assert "+  reviewed" in cli("diff", path.name)["diff"]
@@ -131,6 +133,7 @@ def main():
                               finding=dict(severity="high", category="testing", blocking=True))]
                 ids = call("create_draft_batch", comments=batch, clientOperationId="batch-one")["ids"]
                 assert call("create_draft_batch", comments=batch, clientOperationId="batch-one")["ids"] == ids
+                assert call("get_review_timeline", draftId=ids[0])["total"] == 1
                 assert len(ids) == 1
                 pinned = call("get_review_snapshot", snapshotId=snap)
                 assert "draft_operations" not in pinned and pinned["iteration"]["source_commit"] == revision
@@ -186,6 +189,9 @@ def main():
                 assert structured("session", "--since-revision", str(prior - 1))["changes"]["removed"] == ids
                 assert execute("undo")["status"] == "Draft"
                 assert ids[0] in structured("session", "--since-revision", str(prior))["changes"]["upsert"]
+                events = structured("timeline", "--draft-id", ids[0])["items"]
+                assert [e["kind"] for e in events] == ["drafted", "approved", "unapproved", "deleted", "restored"]
+                assert events[0]["origin"]["client_id"] == "mcp" and events[-1]["origin"]["client_id"] == "rpc"
                 # Pipeline commands with different formats across the two lanes.
                 requests = [["doctor"], ["status", "--format", "markdown"], ["status"], ["--version"]]
                 for i, command in enumerate(requests):

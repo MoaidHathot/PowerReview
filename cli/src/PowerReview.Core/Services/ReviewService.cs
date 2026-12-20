@@ -281,6 +281,7 @@ public sealed partial class ReviewService
                     if (live.SubmissionInProgress)
                         throw new ReviewServiceException("Previous submission outcome unknown. Verify remotely before retrying.");
                     live.SubmissionInProgress = true;
+                    current.History.Add(new(Timestamp(), "submission_started", live.FilePath, current.Iteration.SourceCommit, Id: operationId));
                     _store.Save(current);
                 }
                 // The session remains available for new drafts while the provider responds.
@@ -289,12 +290,15 @@ public sealed partial class ReviewService
                 {
                     merge = await SubmitDraftOperationAsync(current, provider, operationId, live, ct);
                 }
-                catch (Exception ex) when (ex is ReviewServiceException or NotSupportedException ||
-                    ex is HttpRequestException { StatusCode: { } status } && (int)status is >= 400 and < 500)
+                catch (Exception ex)
                 {
+                    bool rejected = ex is ReviewServiceException or NotSupportedException ||
+                        ex is HttpRequestException { StatusCode: { } status } && (int)status is >= 400 and < 500 and not 408;
                     using var failureLock = _store.AcquireLock(session.Id);
                     current = ResolveSession(prUrl);
-                    current.DraftOperations[operationId].SubmissionInProgress = false;
+                    if (rejected) current.DraftOperations[operationId].SubmissionInProgress = false;
+                    current.History.Add(new(Timestamp(), rejected ? "submission_failed" : "submission_uncertain",
+                        live.FilePath, live.ReviewedCommit ?? current.Iteration.SourceCommit, Id: operationId));
                     _store.Save(current);
                     throw;
                 }
@@ -308,7 +312,7 @@ public sealed partial class ReviewService
                     published.Status = DraftStatus.Submitted;
                     published.UpdatedAt = Timestamp();
                     merge(current);
-                    current.History.Add(new(published.UpdatedAt, "submitted", published.FilePath, current.Iteration.SourceCommit, Id: operationId));
+                    current.History.Add(new(published.UpdatedAt, "submitted", published.FilePath, live.ReviewedCommit ?? current.Iteration.SourceCommit, Id: operationId));
                     _store.Save(current);
                 }
                 result.Submitted++;

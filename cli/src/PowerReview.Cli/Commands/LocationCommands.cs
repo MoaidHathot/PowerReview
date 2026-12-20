@@ -34,5 +34,21 @@ internal static partial class CommandBuilder
         });
         comments.Add(locations);
         root.Add(comments);
+
+        var timelineUrl = PrUrlOption();
+        var draft = new Option<string?>("--draft-id");
+        var kind = new Option<string?>("--kind");
+        var client = new Option<string?>("--by-client");
+        var reviewer = new Option<string?>("--by-reviewer");
+        var execution = new Option<string?>("--by-execution");
+        var since = new Option<long?>("--since-revision");
+        var skip = new Option<int?>("--offset");
+        var take = new Option<int?>("--limit");
+        var timeline = new Command("timeline", "Query local review lifecycle events in recorded order.")
+            { timelineUrl, draft, kind, client, reviewer, execution, since, skip, take };
+        timeline.SetAction(p => CliOutput.WriteJson(sv.ReviewService.Timeline(p.GetValue(timelineUrl)!,
+            new(p.GetValue(draft), p.GetValue(kind), p.GetValue(client), p.GetValue(reviewer), p.GetValue(execution),
+                p.GetValue(since), p.GetValue(skip) ?? 0, p.GetValue(take) ?? 100))));
+        root.Add(timeline);
     }
 }

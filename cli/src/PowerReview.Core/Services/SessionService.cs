@@ -111,7 +111,8 @@ public sealed class SessionService
             session.DraftOperations.Add(id, op);
             Record(session, token, [id]);
             created.Add(id);
-            session.History.Add(new(op.CreatedAt, "drafted", op.FilePath, session.Iteration.SourceCommit, op.AuthorName ?? op.Author.ToString(), id));
+            session.History.Add(new(op.CreatedAt, "drafted", op.FilePath, session.Iteration.SourceCommit, op.AuthorName ?? op.Author.ToString(), id,
+                op.Author == DraftAuthor.Ai ? "ai" : "human"));
             ids.Add(id);
         }
         if (created.Count > 0)
@@ -232,11 +233,13 @@ public sealed class SessionService
             throw new SessionServiceException(
                 $"Cannot edit draft {operationId}: author mismatch (draft author: '{operation.Author}', caller: '{callerAuthor.Value}')");
 
+        var historyStart = session.History.Count;
         if (!operation.CanEdit)
         {
             if (callerAuthor == DraftAuthor.Ai && operation.Status == DraftStatus.Pending)
             {
                 operation.Status = DraftStatus.Draft;
+                session.History.Add(new(Timestamp(), "unapproved", operation.FilePath, session.Iteration.SourceCommit, "ai", operationId));
             }
             else
             {
@@ -248,7 +251,7 @@ public sealed class SessionService
         operation.Body = newBody;
         operation.UpdatedAt = Timestamp();
         session.History.Add(new(operation.UpdatedAt, "edited", operation.FilePath, session.Iteration.SourceCommit, callerAuthor?.ToString() ?? "human", operationId));
-        _store.SaveDrafts(session, [operationId], 1);
+        _store.SaveDrafts(session, [operationId], session.History.Count - historyStart);
         return operation;
     }
 
@@ -266,7 +269,7 @@ public sealed class SessionService
             throw new SessionServiceException(
                 $"Cannot delete draft {operationId}: status is '{operation.Status}' (only 'Draft' operations can be deleted)");
 
-        Archive(session, operationId);
+        Archive(session, operationId, callerAuthor);
         _store.SaveDrafts(session, [operationId], 1, archive: true);
     }
 
@@ -301,7 +304,8 @@ public sealed class SessionService
         if (operation.SubmissionInProgress) throw new SessionServiceException("Reconcile the previous submission first.");
         operation.Status = DraftStatus.Draft;
         operation.UpdatedAt = Timestamp();
-        _store.SaveDrafts(session, [operationId]);
+        session.History.Add(new(operation.UpdatedAt, "unapproved", operation.FilePath, session.Iteration.SourceCommit, "human", operationId));
+        _store.SaveDrafts(session, [operationId], 1);
         return operation;
     }
 
@@ -355,11 +359,12 @@ public sealed class SessionService
         return toDelete.Count;
     }
 
-    private static void Archive(ReviewSession session, string id)
+    private static void Archive(ReviewSession session, string id, DraftAuthor? actor = null)
     {
         session.DeletedDrafts[id] = session.DraftOperations[id];
         session.DraftOperations.Remove(id);
-        session.History.Add(new(Timestamp(), "deleted", Id: id));
+        session.History.Add(new(Timestamp(), "deleted", session.DeletedDrafts[id].FilePath, session.Iteration.SourceCommit,
+            actor == DraftAuthor.Ai ? "ai" : "human", id));
         while (session.DeletedDrafts.Count > 100) session.DeletedDrafts.Remove(session.DeletedDrafts.Keys.First());
     }
 
@@ -371,7 +376,7 @@ public sealed class SessionService
         if (id == null || !session.DeletedDrafts.Remove(id, out var operation)) throw new SessionServiceException("Deleted draft not found.");
         if (operation.ReviewedCommit != null && operation.ReviewedCommit != session.Iteration.SourceCommit) operation.Outdated = true;
         session.DraftOperations.Add(id, operation);
-        session.History.Add(new(Timestamp(), "restored", Id: id));
+        session.History.Add(new(Timestamp(), "restored", operation.FilePath, session.Iteration.SourceCommit, "human", id));
         _store.SaveDrafts(session, [id], 1, archive: true);
         return operation;
     }
@@ -396,7 +401,7 @@ public sealed class SessionService
         op.ReviewedCommit = updated.ReviewedCommit;
         op.Status = DraftStatus.Draft;
         op.UpdatedAt = Timestamp();
-        session.History.Add(new(op.UpdatedAt, "reanchored", op.FilePath, op.ReviewedCommit, Id: id));
+        session.History.Add(new(op.UpdatedAt, "reanchored", op.FilePath, op.ReviewedCommit, "human", id));
         _store.SaveDrafts(session, [id], 1);
         return op;
     }
@@ -525,6 +530,7 @@ public sealed class SessionService
             operation.PublishedThreadId = publishedThreadId;
         if (publishedCommentId.HasValue)
             operation.PublishedCommentId = publishedCommentId;
+        session.History.Add(new(operation.UpdatedAt, "submitted", operation.FilePath, session.Iteration.SourceCommit, Id: operationId));
         _store.Save(session);
     }
 
@@ -564,6 +570,7 @@ public sealed class SessionService
                 At = now,
                 AckedBy = string.IsNullOrEmpty(ackedBy) ? "human" : ackedBy,
             };
+            session.History.Add(new(now, "acknowledged", Commit: session.Iteration.SourceCommit, Actor: ackedBy, Id: $"{threadId}:{through}"));
             changed++;
         }
 
@@ -630,7 +637,8 @@ public sealed class SessionService
         Record(session, token, [id]);
         operation.Origin = _store.Origin;
         session.DraftOperations[id] = operation;
-        session.History.Add(new(operation.CreatedAt, "drafted", operation.FilePath, session.Iteration.SourceCommit, operation.AuthorName ?? operation.Author.ToString(), id));
+        session.History.Add(new(operation.CreatedAt, "drafted", operation.FilePath, session.Iteration.SourceCommit, operation.AuthorName ?? operation.Author.ToString(), id,
+            operation.Author == DraftAuthor.Ai ? "ai" : "human"));
         _store.SaveDrafts(session, [id], 1);
         return (id, operation);
     }

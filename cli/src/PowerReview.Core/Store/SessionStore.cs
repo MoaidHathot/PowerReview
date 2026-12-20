@@ -86,6 +86,18 @@ public sealed partial class SessionStore
         session.LastChange = edit;
         session.Revision++;
         session.UpdatedAt = DateTime.UtcNow.ToString("o");
+        // Attribute only new events. A migration or later writer must not
+        // claim authorship of events loaded from another process.
+        for (var i = session.PriorEvents; i < session.History.Count; i++)
+        {
+            var e = session.History[i];
+            var actor = e.ActorType ?? e.Actor?.ToLowerInvariant() switch
+            {
+                "ai" => "ai", "user" or "human" => "human", _ => null,
+            };
+            session.History[i] = e with { ActorType = actor, Origin = e.Origin ?? Origin, Workspace = Workspace, Revision = session.Revision };
+        }
+        session.PriorEvents = session.History.Count;
         session.Metadata = ReviewMetadata.FromSession(session);
 
         Directory.CreateDirectory(_sessionsDir);
@@ -144,6 +156,7 @@ public sealed partial class SessionStore
             return null;
 
         if (session.Workspace != Workspace) throw new InvalidDataException("Session workspace does not match its store.");
+        session.PriorEvents = session.History.Count;
 
         // Run migration if needed
         if (session.Version < ReviewSession.CurrentVersion)

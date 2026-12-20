@@ -31,6 +31,8 @@ public sealed class ReviewSession
     [JsonPropertyName("history")]
     public List<ReviewEvent> History { get; set; } = [];
 
+    [JsonIgnore] internal int PriorEvents { get; set; }
+
     [JsonPropertyName("deleted_drafts")]
     public Dictionary<string, DraftOperation> DeletedDrafts { get; set; } = new();
 

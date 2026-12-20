@@ -15,6 +15,11 @@ public sealed class WorkspaceTools
     [McpServerTool, Description("Compact review metadata, commit, capabilities, blockers and separate human/agent progress. Prefer over full session.")]
     public static string GetReviewBrief(ReviewService service, string prUrl) => Read(() => service.GetBrief(prUrl));
 
+    [McpServerTool, Description("Inspect local review lifecycle events, including human and AI edits, approvals, and publication outcomes.")]
+    public static string GetReviewTimeline(ReviewService service, string prUrl, string? draftId = null, string? kind = null,
+        string? clientId = null, string? reviewerId = null, string? executionId = null, long? sinceRevision = null,
+        int offset = 0, int limit = 50) => Read(() => service.Timeline(prUrl, new(draftId, kind, clientId, reviewerId, executionId, sinceRevision, offset, limit)));
+
     [McpServerTool, Description("Check caller-defined completion evidence for a comparison without acquiring a lease.")]
     public static string GetWorkReceipt(DiscoveryStore cache, string prUrl, string scope, string revision, string key, string? eventKey = null) =>
         Read(() => new { cache.GetWork(new(ToolHelpers.ResolveSessionId(prUrl), scope, revision, key, eventKey)).Receipt });

@@ -7,6 +7,17 @@ public sealed partial class ReviewService
 {
     public ReviewSession Session(string url) => ResolveSession(url);
 
+    public ResultPage<ReviewEvent> Timeline(string url, HistoryQuery query)
+    {
+        if (query.SinceRevision < 0) throw new ArgumentException("Expected a nonnegative session revision.");
+        var s = ResolveSession(url);
+        return ResultPage<ReviewEvent>.From(s.History.Where(e =>
+            (query.DraftId == null || query.DraftId == e.Id) && (query.Kind == null || query.Kind == e.Kind) &&
+            (query.Client == null || query.Client == e.Origin?.ClientId) && (query.Reviewer == null || query.Reviewer == e.Origin?.ReviewerId) &&
+            (query.Execution == null || query.Execution == e.Origin?.ExecutionId) &&
+            (query.SinceRevision == null || e.Revision > query.SinceRevision)), query.Offset, query.Limit);
+    }
+
     public string SelectSession(string? selector, string directory)
     {
         if (selector != null)
@@ -73,7 +84,7 @@ public sealed partial class ReviewService
         op.Status = published ? DraftStatus.Submitted : DraftStatus.Draft;
         op.SubmissionInProgress = false;
         op.UpdatedAt = Timestamp();
-        s.History.Add(new(op.UpdatedAt, "reconciled_" + op.Status, Id: id));
+        s.History.Add(new(op.UpdatedAt, "reconciled_" + op.Status, op.FilePath, s.Iteration.SourceCommit, "human", id));
         _store.Save(s);
         return op;
     }
