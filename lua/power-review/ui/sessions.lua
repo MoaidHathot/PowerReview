@@ -134,6 +134,9 @@ local function build_nodes(summaries, active_id)
       })
     )
 
+    for i, child in ipairs(children) do
+      child.detail_id = s.id .. ":" .. i
+    end
     table.insert(
       session_nodes,
       NuiTree.Node({
@@ -233,7 +236,6 @@ function M.open()
   ensure_highlights()
 
   local NuiTree = require("nui.tree")
-  local store = require("power-review.store")
   local ui_cfg = config.get_ui_config()
   local panel_cfg = ui_cfg.comments.panel
 
@@ -267,15 +269,12 @@ function M.open()
 
   split:mount()
 
-  local pr = require("power-review")
-  local current = pr.get_current_session()
-  local active_id = current and current.id or nil
-
-  local summaries = store.list()
-  local nodes = build_nodes(summaries, active_id)
   local tree = NuiTree({
     bufnr = split.bufnr,
-    nodes = nodes,
+    nodes = { NuiTree.Node({ text = "Loading sessions…", node_type = "empty" }) },
+    get_node_id = function(node)
+      return node.node_type .. ":" .. (node.session_id or node.detail_id or "")
+    end,
     prepare_node = prepare_node,
   })
 
@@ -286,6 +285,7 @@ function M.open()
   M._visible = true
 
   M._setup_keymaps(split, tree)
+  M.refresh()
 end
 
 --- Close the sessions panel.
@@ -306,21 +306,15 @@ function M.refresh()
     return
   end
 
-  local NuiTree = require("nui.tree")
-  local store = require("power-review.store")
-
-  local pr = require("power-review")
-  local current = pr.get_current_session()
+  local current = require("power-review").get_current_session()
   local active_id = current and current.id or nil
-
-  local summaries = store.list()
-  local nodes = build_nodes(summaries, active_id)
-  M._tree = NuiTree({
-    bufnr = M._split.bufnr,
-    nodes = nodes,
-    prepare_node = prepare_node,
-  })
-  M._tree:render()
+  local request = {}
+  M._request = request
+  require("power-review.store").list_async(function(summaries)
+    if M._request == request and M._visible and M._tree then
+      require("power-review.ui.tree_refresh")(M._tree, M._split, build_nodes(summaries, active_id))
+    end
+  end)
 end
 
 --- Check if visible.

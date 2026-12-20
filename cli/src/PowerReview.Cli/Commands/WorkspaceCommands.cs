@@ -129,11 +129,13 @@ internal static partial class CommandBuilder
         {
             protocol_version = 1,
             session_version = ReviewSession.CurrentVersion,
+            rpc_methods = new[] { "contract", "execute", "execute_json" },
             version = typeof(CommandBuilder).Assembly.GetName().Version?.ToString(3),
             commands = root.Subcommands.Select(DescribeCommand),
             schemas = new
             {
                 session = options.GetJsonSchemaAsNode(typeof(ReviewSession)),
+                session_update = options.GetJsonSchemaAsNode(typeof(SessionUpdate)),
                 brief = options.GetJsonSchemaAsNode(typeof(ReviewBrief)),
                 inbox = options.GetJsonSchemaAsNode(typeof(InboxResult)),
                 discovery_event = options.GetJsonSchemaAsNode(typeof(DiscoveryEvent)),
@@ -217,7 +219,7 @@ internal static partial class CommandBuilder
                     { "published" => true, "not-published" => false, _ => throw new ArgumentException("Verify remotely then use published or not-published.") }),
                     "follow-up" => sv.ReviewService.FollowUp(pr, p.GetValue(id)!, p.GetValue(value)!),
                     "transfer" => await sv.ReviewService.TransferAsync(pr, p.GetValue(value)!, ct),
-                    _ => sv.SessionService.CreateDraftBatch(sid, JsonSerializer.Deserialize<CreateDraftOperationRequest[]>(await Console.In.ReadToEndAsync(ct), CliOutput.JsonOptions)
+                    _ => sv.SessionService.CreateDraftBatch(sid, JsonSerializer.Deserialize<CreateDraftOperationRequest[]>(await CliOutput.Input.ReadToEndAsync(ct), CliOutput.JsonOptions)
                         ?? throw new ArgumentException("Provide a draft array."), DraftAuthor.User),
                 };
                 CliOutput.WriteJson(result);

@@ -8,7 +8,7 @@ namespace PowerReview.Core.Store;
 /// Persists and retrieves review sessions as JSON files on disk.
 /// Thread-safe via file locking for concurrent access from multiple tools.
 /// </summary>
-public sealed class SessionStore
+public sealed partial class SessionStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -58,9 +58,18 @@ public sealed class SessionStore
     /// file name is also unique per write, and the rename is retried on transient
     /// sharing errors (a concurrent reader momentarily holding the destination).
     /// </summary>
-    public void Save(ReviewSession session)
+    public void Save(ReviewSession session) => Save(session, null);
+
+    internal void SaveDrafts(ReviewSession session, IEnumerable<string> ids, int events = 0, bool archive = false) =>
+        Save(session, new(session.Revision, session.UpdatedAt, ids.ToArray(), session.History.Count - events, false, archive));
+
+    internal void SaveProgress(ReviewSession session, int historyStart) =>
+        Save(session, new(session.Revision, session.UpdatedAt, [], historyStart, true, false));
+
+    private void Save(ReviewSession session, SessionEdit? edit)
     {
         session.NormalizeDraftOperations();
+        session.LastChange = edit;
         session.Revision++;
         session.UpdatedAt = DateTime.UtcNow.ToString("o");
         session.Metadata = ReviewMetadata.FromSession(session);
@@ -72,12 +81,11 @@ public sealed class SessionStore
         // would otherwise share "{path}.tmp".
         var tmpPath = $"{path}.{Guid.NewGuid():N}.tmp";
 
-        var json = JsonSerializer.Serialize(session, JsonOptions);
-
-        File.WriteAllText(tmpPath, json);
-
         try
         {
+            using (var stream = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, session, JsonOptions);
+
             // Serialize the replace against other writers of the same session.
             using var writeLock = AcquireWriteLock(path);
             MoveWithRetry(tmpPath, path);
@@ -103,12 +111,22 @@ public sealed class SessionStore
     /// "not found".
     /// </summary>
     /// <returns>The session, or null if not found.</returns>
-    public ReviewSession? Load(string sessionId)
-    {
-        var path = GetSessionPath(sessionId);
+    public ReviewSession? Load(string sessionId) => ReadWithRetry<ReviewSession>(GetSessionPath(sessionId), ReadSession);
 
-        var (found, session) = ReadWithRetry(path);
-        if (!found || session == null)
+    // Never cache the mutable session graph. Match a derived view against the
+    // open snapshot, so a concurrent replacement cannot pair data with the
+    // next writer's change stamp.
+    internal T? ReadView<T>(string id, Func<string, T?> lookup, Func<string, ReviewSession, T> create) where T : class =>
+        ReadWithRetry<T>(GetSessionPath(id), stream =>
+        {
+            var stamp = SessionFileStamp.Read(stream);
+            return lookup(stamp) ?? (ReadSession(stream) is { } session ? create(stamp, session) : null);
+        });
+
+    private static ReviewSession? ReadSession(FileStream stream)
+    {
+        var session = JsonSerializer.Deserialize<ReviewSession>(stream, JsonOptions);
+        if (session == null)
             return null;
 
         // Run migration if needed
@@ -129,11 +147,7 @@ public sealed class SessionStore
     /// Read and deserialize a session file, retrying transient I/O and parse
     /// failures that can occur when the file is concurrently replaced.
     /// </summary>
-    /// <returns>
-    /// (found, session). <c>found=false</c> means the file does not exist.
-    /// <c>found=true, session=null</c> means the file existed but was empty.
-    /// </returns>
-    private static (bool Found, ReviewSession? Session) ReadWithRetry(string path)
+    private static T? ReadWithRetry<T>(string path, Func<FileStream, T?> read) where T : class
     {
         Exception? lastTransient = null;
 
@@ -146,23 +160,32 @@ public sealed class SessionStore
                 ? AcquireWriteLock(path) : null;
             try
             {
-                var json = ReadAllTextShared(path);
-                if (json == null)
-                    return (false, null);
-                if (string.IsNullOrWhiteSpace(json))
-                    return (true, null);
-
-                var session = JsonSerializer.Deserialize<ReviewSession>(json, JsonOptions);
-                return (true, session);
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (stream.Length == 0) return null;
+                try
+                {
+                    return read(stream);
+                }
+                catch (JsonException)
+                {
+                    // Retain the legacy empty/whitespace file behavior without
+                    // allocating a UTF-16 copy on successful reads.
+                    stream.Position = 0;
+                    using var reader = new StreamReader(stream);
+                    int c;
+                    while ((c = reader.Read()) != -1)
+                        if (!char.IsWhiteSpace((char)c)) throw;
+                    return null;
+                }
             }
             catch (FileNotFoundException)
             {
                 // Deleted between open attempts (TOCTOU) — treat as not found.
-                return (false, null);
+                return null;
             }
             catch (DirectoryNotFoundException)
             {
-                return (false, null);
+                return null;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
@@ -175,40 +198,6 @@ public sealed class SessionStore
 
         // Exhausted retries — surface the last transient error.
         throw lastTransient ?? new IOException($"Failed to read session file: {path}");
-    }
-
-    /// <summary>
-    /// Read a file using sharing flags that tolerate a concurrent writer
-    /// replacing or deleting it (<see cref="FileShare.ReadWrite"/> +
-    /// <see cref="FileShare.Delete"/>). Returns null if the file does not exist.
-    /// This avoids the Windows sharing conflict between <c>File.ReadAllText</c>
-    /// and a concurrent <c>File.Move(overwrite:true)</c>.
-    /// </summary>
-    private static string? ReadAllTextShared(string path)
-    {
-        FileStream stream;
-        try
-        {
-            stream = new FileStream(
-                path,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete);
-        }
-        catch (FileNotFoundException)
-        {
-            return null;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return null;
-        }
-
-        using (stream)
-        using (var reader = new StreamReader(stream))
-        {
-            return reader.ReadToEnd();
-        }
     }
 
     private static void MoveWithRetry(string sourcePath, string destPath)
@@ -282,41 +271,7 @@ public sealed class SessionStore
     /// </summary>
     public List<SessionSummary> List()
     {
-        if (!Directory.Exists(_sessionsDir))
-            return [];
-
-        var summaries = new List<SessionSummary>();
-
-        foreach (var file in Directory.GetFiles(_sessionsDir, "*.json"))
-        {
-            try
-            {
-                var (_, session) = ReadWithRetry(file);
-                if (session == null) continue;
-
-                summaries.Add(new SessionSummary
-                {
-                    Id = session.Id,
-                    PrId = session.PullRequest.Id,
-                    PrTitle = session.PullRequest.Title,
-                    PrUrl = session.PullRequest.Url,
-                    PrStatus = session.PullRequest.Status,
-                    ProviderType = session.Provider.Type,
-                    Organization = session.Provider.Organization,
-                    Project = session.Provider.Project,
-                    Repository = session.Provider.Repository,
-                    DraftCount = session.DraftOperations.Values.Count(o => o.Status != DraftStatus.Submitted),
-                    CreatedAt = session.CreatedAt,
-                    UpdatedAt = session.UpdatedAt,
-                });
-            }
-            catch
-            {
-                // Skip malformed session files
-            }
-        }
-
-        // Sort by most recently updated first
+        var summaries = Projections().Select(row => row.Summary.Copy()).ToList();
         summaries.Sort((a, b) => string.Compare(b.UpdatedAt, a.UpdatedAt, StringComparison.Ordinal));
         return summaries;
     }
@@ -334,6 +289,12 @@ public sealed class SessionStore
         foreach (var file in files)
         {
             try { File.Delete(file); } catch { /* best effort */ }
+        }
+        lock (_indexLock)
+        {
+            _rows.Clear();
+            _initialized = false;
+            try { File.Delete(IndexFile); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
         return files.Length;
     }
@@ -355,6 +316,7 @@ public sealed class SessionStore
 /// </summary>
 public sealed class SessionSummary
 {
+    internal SessionSummary Copy() => (SessionSummary)MemberwiseClone();
     public string Id { get; set; } = "";
     public int PrId { get; set; }
     public string PrTitle { get; set; } = "";

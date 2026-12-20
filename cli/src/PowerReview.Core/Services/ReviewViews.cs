@@ -71,9 +71,31 @@ public sealed partial class ReviewService
         return new(blockers.Count == 0 && warnings.Count == 0, blockers, warnings);
     }
 
+    // A single compact entry benefits status polling without retaining full PR
+    // graphs. Rehydrate a private copy for callers, and recheck local availability.
+    private sealed record CachedBrief(string Id, string Stamp, string? Repo, bool Available, byte[] Json);
+    private volatile CachedBrief? _brief;
+
     public ReviewBrief GetBrief(string url)
     {
-        var s = ResolveSession(url);
+        var id = SessionIdFor(url);
+        return _store.ReadView<ReviewBrief>(id, stamp =>
+        {
+            var hit = _brief;
+            return hit?.Id == id && hit.Stamp == stamp && Directory.Exists(hit.Repo) == hit.Available
+                ? JsonSerializer.Deserialize<ReviewBrief>(hit.Json) : null;
+        }, (stamp, s) =>
+        {
+            var brief = Brief(s);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(brief);
+            if (bytes.Length <= 64 * 1024)
+                _brief = new(id, stamp, s.Git.RepoPath, brief.Capabilities.RepositoryAccess, bytes);
+            return brief;
+        }) ?? throw new ReviewServiceException($"No session found for PR {url}. Run 'powerreview open --pr-url {url}' first.");
+    }
+
+    private static ReviewBrief Brief(ReviewSession s)
+    {
         var pr = s.PullRequest;
         return new(s.Id, pr.Url, pr.Title, pr.Author.Name, pr.SourceBranch, pr.TargetBranch, s.Revision,
             s.Iteration, s.Metadata, Capabilities(s), Readiness(s), Replies(s, "all").TotalComments,
@@ -88,9 +110,14 @@ public sealed partial class ReviewService
         var unread = replies.Threads.ToLookup(t => t.FilePath);
         var active = ActiveThreads(s).ToLookup(t => t.FilePath);
         var drafts = s.DraftOperations.Values.Where(o => o.Status != DraftStatus.Submitted).ToLookup(o => o.FilePath);
-        var files = s.Files.Select(file => new FileProgress(file, IsReviewed(s, file, agent),
-            agent == null ? s.Review.ChangedSinceReview.Contains(file.Path) : Checkpoint(s, file.Path, agent) != null && !IsReviewed(s, file, agent),
-            unread[file.Path].Sum(t => t.Comments.Count), active[file.Path].Count(), drafts[file.Path].Count()))
+        var reviewed = agent == null ? s.Review.ReviewedFiles.ToHashSet() : null;
+        var changed = agent == null ? s.Review.ChangedSinceReview.ToHashSet() : null;
+        var files = s.Files.Select(file =>
+            {
+                var done = reviewed?.Contains(file.Path) ?? IsReviewed(s, file, agent);
+                return new FileProgress(file, done, changed?.Contains(file.Path) ?? (!done && Checkpoint(s, file.Path, agent) != null),
+                    unread[file.Path].Sum(t => t.Comments.Count), active[file.Path].Count(), drafts[file.Path].Count());
+            })
             .Where(f => !f.Reviewed || f.Unread > 0 || f.Active > 0 || f.Drafts > 0).OrderByDescending(f => f.Changed).ToArray();
         var affected = files.Where(f => f.Changed).Select(f => f.File.Path).ToHashSet();
         var baseline = agent == null ? s.Review.ReviewedSourceCommit : s.Review.AgentCheckpoints.GetValueOrDefault(agent)?.Values.MaxBy(p => p.At)?.Commit;
@@ -109,9 +136,10 @@ public sealed partial class ReviewService
     public static IEnumerable<CommentThread> ActiveThreads(ReviewSession s) => s.Threads.Items
         .Where(t => !t.IsDeleted && t.Status is ThreadStatus.Active or ThreadStatus.Pending);
 
-    public ReviewInstructions GetInstructions(string url)
+    public ReviewInstructions GetInstructions(string url) => GetInstructions(ResolveSession(url));
+
+    private static ReviewInstructions GetInstructions(ReviewSession s)
     {
-        var s = ResolveSession(url);
         var root = s.Git.WorktreePath ?? s.Git.RepoPath;
         string? Read(string name)
         {
@@ -136,28 +164,40 @@ public sealed partial class ReviewService
             throw new ArgumentException("Use a relative path within the review.");
         if (s.Iteration.SourceCommit == null)
             return root == null ? ReadFileResult.Error("No revision available.") : WorktreeFileService.ReadFile(root, path, offset, limit);
-        var text = root == null
-            ? await (await RemoteAsync(url, ct)).Azure.GetBlobAsync(path, s.Iteration.SourceCommit, _config.MaxDiffChars, ct)
-            : await GitOperations.RunAsync(["cat-file", "blob", $"{s.Iteration.SourceCommit}:{path}"], root, ct: ct, raw: true, maxChars: _config.MaxDiffChars);
-        if (text.Contains('\0')) return ReadFileResult.Error($"Cannot read binary file: '{path}'");
-        var lines = text.ReplaceLineEndings("\n").Split('\n');
-        var count = lines.Length - (lines[^1] == "" ? 1 : 0);
         offset = Math.Max(1, offset);
+        using var owned = _objects == null ? new GitObjectReader() : null;
+        var window = await ReadWindowAsync(_objects ?? owned!, s, root, s.Iteration.SourceCommit, path, new(offset, limit), ct)
+            ?? throw new GitException($"File not found at revision: {path}");
+        if (window.Binary) return ReadFileResult.Error($"Cannot read binary file: '{path}'");
         return new()
         {
             Path = path,
-            Content = string.Join('\n', lines.Take(count).Skip(offset - 1).Take(limit ?? count)),
-            TotalLines = count,
+            Content = string.Join('\n', window.Lines),
+            TotalLines = window.Total,
             Offset = offset,
             Limit = limit
         };
     }
 
-    public async Task<ListFilesResult> SnapshotFilesAsync(string url, string? directory, string? pattern, bool recursive, CancellationToken ct)
+    private async Task<TextWindow?> ReadWindowAsync(GitObjectReader objects, ReviewSession session, string? root, string revision,
+        string path, LineRange range, CancellationToken ct)
     {
+        if (root != null) return (await objects.ReadAsync(root, revision, path, _config.MaxDiffChars, ct, range))?.Window;
+        try
+        {
+            var text = await (await RemoteAsync(session.PullRequest.Url, ct, session)).Azure.GetBlobAsync(path, revision, _config.MaxDiffChars, ct);
+            return await TextWindow.ReadAsync(new StringReader(text), range, _config.MaxDiffChars, ct);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }
+    }
+
+    public async Task<ListFilesResult> SnapshotFilesAsync(string url, string? directory, string? pattern, bool recursive, CancellationToken ct,
+        int offset = 0, int? limit = null)
+    {
+        if (offset < 0 || limit < 0) throw new ArgumentException("Offset and limit must be non-negative.");
         var session = ResolveSession(url);
         var root = session.Git.RepoPath ?? session.Git.WorktreePath ?? throw new ReviewServiceException("A local checkout is required to list files.");
-        if (session.Iteration.SourceCommit == null) return WorktreeFileService.ListFiles(root, directory, pattern, recursive);
+        if (session.Iteration.SourceCommit == null) return WorktreeFileService.ListFiles(root, directory, pattern, recursive, offset, limit, ct);
         var dir = (directory ?? "").Replace('\\', '/').Trim('/');
         if (dir == ".") dir = "";
         if (dir.Split('/').Contains("..")) throw new ArgumentException("Use a repository-relative directory.");
@@ -165,17 +205,20 @@ public sealed partial class ReviewService
         var args = new List<string> { "ls-tree", "-z" };
         if (recursive) args.Add("-r");
         args.Add(tree);
-        var raw = await GitOperations.RunAsync(args, root, ct: ct, raw: true);
         var entries = new List<FileEntry>();
-        foreach (var record in raw.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        var count = 0;
+        await GitOperations.RunAsync(args, root, ct: ct, nullTerminatedRecord: record =>
         {
-            var entry = record.Split('\t', 2);
-            var name = entry[1].Split('/')[^1];
-            var isDirectory = entry[0].Contains(" tree ", StringComparison.Ordinal);
-            if (!isDirectory && pattern != null && !System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(pattern, name)) continue;
-            entries.Add(new() { Path = dir == "" ? entry[1] : dir + "/" + entry[1], Name = name, Type = isDirectory ? "directory" : "file" });
-        }
-        return new() { BasePath = dir == "" ? "." : dir, Entries = entries };
+            var separator = record.IndexOf('\t');
+            if (separator < 0) throw new GitException("Invalid ls-tree entry.");
+            var path = record.AsSpan(separator + 1);
+            var name = path[(path.LastIndexOf('/') + 1)..];
+            var isDirectory = record.AsSpan(0, separator).Contains(" tree ", StringComparison.Ordinal);
+            if (!isDirectory && pattern != null && !System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(pattern, name)) return;
+            if (count++ < offset || entries.Count >= limit) return;
+            entries.Add(new() { Path = dir == "" ? path.ToString() : string.Concat(dir, "/", path), Name = name.ToString(), Type = isDirectory ? "directory" : "file" });
+        });
+        return new() { BasePath = dir == "" ? "." : dir, Entries = entries, TotalCount = count };
     }
 
     public string Permalink(string url, string? path = null, int? line = null, int? end = null, int? threadId = null, string side = "right")
@@ -196,8 +239,9 @@ public sealed partial class ReviewService
     public IEnumerable<ChangedFile> Unreviewed(string url, string? agent = null, bool includeIgnored = false)
     {
         var s = ResolveSession(url);
-        var patterns = includeIgnored ? [] : GetInstructions(url).Review.Ignore ?? [];
-        return s.Files.Where(f => !IsReviewed(s, f, agent) && !patterns.Any(p => Glob(p, f.Path)));
+        var patterns = includeIgnored ? [] : GetInstructions(s).Review.Ignore ?? [];
+        var reviewed = agent == null ? s.Review.ReviewedFiles.ToHashSet() : null;
+        return s.Files.Where(f => !(reviewed?.Contains(f.Path) ?? IsReviewed(s, f, agent)) && !patterns.Any(p => Glob(p, f.Path)));
     }
 
     private static bool Glob(string pattern, string path)
@@ -213,7 +257,7 @@ public sealed partial class ReviewService
         var file = FindChangedFile(s, path);
         if (file == null && to.HasValue && s.LocalReview == null)
         {
-            var (_, remote) = await RemoteAsync(url, ct);
+            var (_, remote) = await RemoteAsync(url, ct, s);
             file = (await remote.GetIterationChangesAsync(s.PullRequest.Id, to.Value, 0, ct)).Find(f => f.Path == path);
         }
         if (file == null) throw new ReviewServiceException("File not found in this review.");
@@ -237,26 +281,23 @@ public sealed partial class ReviewService
         }
         if (left == null) throw new ReviewServiceException("Missing base revision. Review the full diff first.");
         if (left == right) throw new ReviewServiceException("No changes between these revisions.");
+        using var owned = _objects == null ? new GitObjectReader() : null;
+        var objects = _objects ?? owned!;
         AzDoProvider? azure = null;
         if (dir == null || (s.LocalReview == null && (from != null || to != null) &&
-            (!(await GitOperations.TryRunAsync(["cat-file", "-e", left], dir, ct: ct)).Success ||
-             !(await GitOperations.TryRunAsync(["cat-file", "-e", right], dir, ct: ct)).Success)))
+            !await objects.HasRevisionsAsync(dir, [left, right], ct)))
         {
             dir = null;
-            azure = (await ResolveSessionAndProviderAsync(url, ct)).Provider as AzDoProvider;
+            azure = (await ResolveSessionAndProviderAsync(url, ct, s)).Provider as AzDoProvider;
         }
         async Task<DiffSide> Read(string revision, string name)
         {
             string text;
             if (dir != null)
             {
-                var exists = await GitOperations.TryRunAsync(["cat-file", "-e", $"{revision}:{name}"], dir, ct: ct);
-                if (!exists.Success)
-                {
-                    await GitOperations.RunAsync(["cat-file", "-e", revision], dir, ct: ct);
-                    return new(name, revision, null, true, false);
-                }
-                text = await GitOperations.RunAsync(["cat-file", "blob", $"{revision}:{name}"], dir, ct: ct, raw: true, maxChars: _config.MaxDiffChars);
+                var blob = await objects.ReadAsync(dir, revision, name, _config.MaxDiffChars, ct);
+                if (blob == null) return new(name, revision, null, true, false);
+                text = blob.Text!;
             }
             else if (azure != null)
             {
@@ -288,10 +329,26 @@ public sealed partial class ReviewService
     public async Task<object> CodeContextAsync(string url, string file, int line, int radius = 10, string side = "right", CancellationToken ct = default)
     {
         if (line < 1 || radius is < 0 or > 250 || side is not ("left" or "right")) throw new ArgumentException("Invalid context request.");
-        var view = await GetDiffViewAsync(url, file, ct: ct);
-        var source = side == "left" ? view.Left : view.Right;
-        if (source.Text == null) throw new ReviewServiceException("No text on this side.");
+        var session = ResolveSession(url);
+        var change = RequireFile(session, file);
+        var root = session.Git.RepoPath ?? session.Git.WorktreePath;
+        var iteration = session.Iteration;
+        var revision = iteration.SourceCommit ?? throw new ReviewServiceException("No source revision.");
+        if (side == "left")
+            revision = iteration.CommonCommit ?? (root != null && iteration.TargetCommit != null
+                ? await GitOperations.RunAsync(["merge-base", iteration.TargetCommit, revision], root, ct: ct)
+                : throw new ReviewServiceException("Missing base revision. Review the full diff first."));
+        var path = side == "left" ? change.OriginalPath ?? change.Path : change.Path;
         var start = Math.Max(1, line - radius);
-        return new { source.Path, source.Revision, start, lines = source.Text.ReplaceLineEndings("\n").Split('\n').Skip(start - 1).Take(line - start + radius + 1) };
+        var range = new LineRange(start, line - start + radius + 1, IncludeTrailingEmpty: true);
+        using var owned = _objects == null ? new GitObjectReader() : null;
+        var window = await ReadWindowAsync(_objects ?? owned!, session, root, revision, path, range, ct);
+        if (window == null && change.OriginalPath != null && change.OriginalPath != change.Path)
+        {
+            path = side == "left" ? change.Path : change.OriginalPath;
+            window = await ReadWindowAsync(_objects ?? owned!, session, root, revision, path, range, ct);
+        }
+        if (window == null || window.Binary) throw new ReviewServiceException("No text on this side.");
+        return new { Path = path, Revision = revision, start, lines = window.Lines };
     }
 }

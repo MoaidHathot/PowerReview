@@ -129,6 +129,7 @@ local function explain(item)
   table.insert(lines, "\n## " .. item.state .. "\n" .. item.state_reason)
   table.insert(lines, "Checkout: " .. item.availability .. "  " .. (item.repo_path or ""))
   table.insert(lines, "Observed: " .. item.observed_at .. (item.stale and " (stale)" or ""))
+  table.insert(lines, "Discussion checked: " .. (item.activity_checked_at or "not checked"))
   for _, mention in ipairs(item.mentions or {}) do
     table.insert(lines, mention.url)
   end
@@ -209,7 +210,7 @@ function M.inbox(args)
   local cfg = config.get().inbox
   local command = inbox_args({ "inbox" })
   local requested = args[2]
-  local depth = vim.tbl_contains({ "cached", "fast", "deep" }, requested) and requested or nil
+  local depth = vim.tbl_contains({ "cached", "fast", "deep", "adaptive" }, requested) and requested or nil
   if cfg.checks then
     table.insert(command, "--checks")
   end
@@ -222,8 +223,8 @@ function M.inbox(args)
     vim.list_extend(command, { "--" .. name, value })
   end
   local buf = M.panel("Inbox", "Loading pull requests…", "power-review-inbox")
-  local loading = false
-  local function load(refresh)
+  local loading, shown = false, nil
+  local function load(refresh, warming)
     if loading or not vim.api.nvim_buf_is_valid(buf) then
       return
     end
@@ -239,12 +240,39 @@ function M.inbox(args)
         return
       end
       if err then
-        M.panel("Inbox", err, nil, buf)
+        if warming then
+          return load()
+        end
+        if shown then
+          vim.bo[buf].modifiable = true
+          vim.api.nvim_buf_set_lines(
+            buf,
+            1,
+            2,
+            false,
+            { "Refresh failed · showing cached rows · " .. err:gsub("[\r\n]", " ") }
+          )
+          vim.bo[buf].modifiable = false
+        else
+          M.panel("Inbox", err, nil, buf)
+        end
         return
       end
+      local win = vim.fn.bufwinid(buf)
+      local selected = win > 0 and shown and shown[vim.api.nvim_win_get_cursor(win)[1] - 2]
       local lines = {
         "PowerReview | <CR> open   i why   R refresh   D deep   C cache   / search   q close",
-        data.last_refresh or "",
+        (warming and "Cached · refreshing" or data.refresh or mode or "fast")
+          .. " · "
+          .. (data.last_refresh or "never refreshed")
+          .. (
+            (data.reused_activity or 0) > 0
+              and (" · %d discussion checks reused, %d overdue"):format(
+                data.reused_activity,
+                data.budget_deferred or 0
+              )
+            or ""
+          ),
       }
       for _, item in ipairs(data.items) do
         table.insert(
@@ -267,7 +295,27 @@ function M.inbox(args)
       for _, message in ipairs(data.warnings or {}) do
         table.insert(lines, "Warning: " .. message)
       end
-      M.panel("Inbox", table.concat(lines, "\n"), nil, buf)
+      -- Keep the selected PR and avoid replacing unchanged rows during polling.
+      local old = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      vim.bo[buf].modifiable = true
+      for i, text in ipairs(lines) do
+        text = text:gsub("[\r\n]", " ")
+        if old[i] ~= text then
+          vim.api.nvim_buf_set_lines(buf, i - 1, i, false, { text })
+        end
+      end
+      if #old > #lines then
+        vim.api.nvim_buf_set_lines(buf, #lines, -1, false, {})
+      end
+      vim.bo[buf].modifiable = false
+      shown = data.items
+      if selected then
+        for i, item in ipairs(shown) do
+          if item.url == selected.url then
+            vim.api.nvim_win_set_cursor(win, { i + 2, 0 })
+          end
+        end
+      end
       vim.keymap.set("n", "i", function()
         local item = data.items[vim.fn.line(".") - 2]
         if item then
@@ -287,6 +335,9 @@ function M.inbox(args)
           end
         end)
       end, { buffer = buf })
+      if warming then
+        load()
+      end
     end, { timeout = 120000, background = true })
   end
   vim.keymap.set("n", "R", load, { buffer = buf })
@@ -296,7 +347,11 @@ function M.inbox(args)
   vim.keymap.set("n", "C", function()
     load("cached")
   end, { buffer = buf })
-  load()
+  if cfg.cache_first and (depth or cfg.refresh) ~= "cached" then
+    load("cached", true)
+  else
+    load()
+  end
   if (cfg.refresh_seconds or 0) > 0 then
     local timer = vim.uv.new_timer()
     local ms = math.max(30, cfg.refresh_seconds) * 1000

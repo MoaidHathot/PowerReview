@@ -505,3 +505,23 @@ describe("count_new_replies_for_file", function()
     assert.equal(0, helpers.count_new_replies_for_file(session, "missing.cs"))
   end)
 end)
+describe("snapshot indexes", function()
+  it("keeps thread-local unread counts, status and normalized paths separate across revisions", function()
+    local h = require("power-review.session_helpers")
+    local s = {
+      revision = 1,
+      threads = {
+        { id = 2, file_path = "a/b", line_start = 1, comments = { { id = 1 } } },
+        { id = 3, file_path = "a/c", line_start = 1, comments = { { id = 1 } } },
+      },
+      unread = { reply_to_ai = { { thread_id = 2, comment_id = 1 } } },
+      reviewed_files = { "a/b" },
+    }
+    assert.equal(1, h.count_new_replies_for_file(s, "a\\b"))
+    assert.equal(0, h.count_new_replies_for_file(s, "a/c"))
+    assert.is_true(h.is_file_reviewed(s, "a\\b"))
+    s.revision, s.reviewed_files, s.threads[1].status = 2, {}, "fixed"
+    assert.is_false(h.is_file_reviewed(s, "a/b"))
+    assert.same({ 0, 1, 0 }, { h.file_counts(s, "a/b") })
+  end)
+end)

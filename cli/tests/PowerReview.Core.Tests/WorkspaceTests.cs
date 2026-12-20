@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using PowerReview.Core.Auth;
 using PowerReview.Core.Configuration;
 using PowerReview.Core.Git;
@@ -37,6 +38,89 @@ public class WorkspaceTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(Repo, "a b.txt"), "  base\n");
         await Git("add", ".");
         await Git("commit", "-m", "baseline");
+    }
+
+    [Fact]
+    public void IndexedSelectionHonorsRootBoundariesLongestMatchAndAmbiguity()
+    {
+        void Add(string id, string root, string? fix = null) => _store.Save(new()
+        {
+            Id = id, PullRequest = new() { Url = id, Id = 3 },
+            Git = new() { RepoPath = root }, FixWorktree = fix == null ? null : new() { Path = fix },
+        });
+        var nested = Path.Combine(Repo, "child");
+        Add("one", Repo);
+        Add("two", nested, Path.Combine(_root, "fix"));
+        Assert.Equal("two", _reviews.SelectSession(null, Path.Combine(nested, "src")));
+        Assert.Equal("one", _reviews.SelectSession(null, nested + "-other"));
+        Assert.Equal("two", _reviews.SelectSession(null, Path.Combine(_root, "fix")));
+        Assert.Throws<ReviewServiceException>(() => _reviews.SelectSession("3", Repo));
+        Assert.Throws<ReviewServiceException>(() => _reviews.SelectSession("../one", Repo));
+        Add("three", nested);
+        Assert.Throws<ReviewServiceException>(() => _reviews.SelectSession(null, nested));
+        Assert.Equal("three", _reviews.SelectSession("three", Repo));
+    }
+
+    [Fact]
+    public void BriefCacheIsPrivateAndTracksOtherWritersAndRepositoryAvailability()
+    {
+        const string url = "https://dev.azure.com/demo/pr/_git/test/pullrequest/7";
+        var s = new ReviewSession
+        {
+            Id = ReviewSession.ComputeId(ProviderType.AzDo, "demo", "pr", "test", 7),
+            PullRequest = new() { Url = url, Id = 7, Title = "First" },
+            Git = new() { RepoPath = Repo },
+        };
+        _store.Save(s);
+        var brief = _reviews.GetBrief(url);
+        Assert.False(brief.Capabilities.RepositoryAccess);
+        brief.Readiness.Warnings.Add("local edit");
+        Assert.DoesNotContain("local edit", _reviews.GetBrief(url).Readiness.Warnings);
+        Directory.CreateDirectory(Repo);
+        Assert.True(_reviews.GetBrief(url).Capabilities.RepositoryAccess);
+        s.PullRequest.Title = "Other";
+        new SessionStore(_config).Save(s);
+        Assert.Equal("Other", _reviews.GetBrief(url).Title);
+    }
+
+    [Fact]
+    public async Task BatchReaderFramesBinaryUnicodeAndRenamesAndBoundsRangesAndCache()
+    {
+        await InitAsync();
+        await Git("config", "core.autocrlf", "false");
+        var before = await Git("rev-parse", "HEAD");
+        await Git("mv", "a b.txt", "moved.txt");
+        await File.WriteAllTextAsync(Path.Combine(Repo, "unicode.txt"), new string('x', 16383) + "\r\n🌎\nthree\r\nfour");
+        await File.WriteAllBytesAsync(Path.Combine(Repo, "binary.dat"), [1, 0, 13, 10, 8]);
+        await Git("add", ".");
+        await Git("commit", "-m", "rename and add");
+        var head = await Git("rev-parse", "HEAD");
+        using var objects = new GitObjectReader();
+        var reviews = new ReviewService(_store, _drafts, _config, new AuthResolver(_config.Auth), objects: objects);
+        var session = (await reviews.OpenLocalAsync(Repo, new("commit", null, "HEAD"))).Session;
+        var url = session.PullRequest.Url;
+        var window = await reviews.ReadSnapshotAsync(url, "unicode.txt", 2, 2);
+        Assert.Equal(4, window.TotalLines);
+        Assert.Equal("🌎\nthree", window.Content);
+        var context = await reviews.CodeContextAsync(url, "unicode.txt", 2, 0);
+        Assert.Equal("🌎", JsonSerializer.SerializeToElement(context).GetProperty("lines")[0].GetString());
+        var binary = await reviews.GetDiffViewAsync(url, "binary.dat");
+        Assert.True(binary.Left.Missing && binary.Right.Binary);
+        var diff = await reviews.GetDiffViewAsync(url, "moved.txt");
+        Assert.Equal("a b.txt", diff.Left.Path);
+        Assert.Equal(diff.Left.Text, diff.Right.Text);
+        var reads = objects.ContentReads;
+        await reviews.GetDiffViewAsync(url, "moved.txt");
+        Assert.Equal(reads, objects.ContentReads);
+        Assert.Equal(1, objects.Starts);
+        Assert.Null(await objects.ReadAsync(Repo, head, "a b.txt", 1000, default));
+        await Assert.ThrowsAsync<GitException>(() => objects.ReadAsync(Repo, "not-a-revision", "a b.txt", 1000, default));
+        await Assert.ThrowsAsync<GitException>(() => objects.ReadAsync(Repo, head, "unicode.txt", 5, default));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => objects.ReadAsync(Repo, head, "unicode.txt", 99999, new(true)));
+        Assert.StartsWith("  base", (await objects.ReadAsync(Repo, before, "a b.txt", 100, default))?.Text);
+        var page = await reviews.SnapshotFilesAsync(url, null, "*.txt", true, default, 1, 1);
+        Assert.Equal(2, page.TotalCount);
+        Assert.Equal("unicode.txt", Assert.Single(page.Entries).Path);
     }
 
     [Fact]

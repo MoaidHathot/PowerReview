@@ -1,5 +1,6 @@
 using PowerReview.Core.Auth;
 using PowerReview.Core.Configuration;
+using PowerReview.Core.Git;
 using PowerReview.Core.Services;
 using PowerReview.Core.Store;
 
@@ -8,8 +9,10 @@ namespace PowerReview.Cli;
 /// <summary>
 /// Creates and caches service instances for CLI command handlers.
 /// </summary>
-internal sealed class ServiceFactory
+internal sealed class ServiceFactory : IDisposable
 {
+    private readonly GitObjectReader _objects = new();
+    public void Dispose() => _objects.Dispose();
     private readonly Lazy<PowerReviewConfig> _config;
     private readonly Lazy<SessionStore> _store;
     private readonly Lazy<SessionService> _sessionService;
@@ -30,7 +33,7 @@ internal sealed class ServiceFactory
             _sessionService.Value,
             _config.Value,
             new AuthResolver(_config.Value.Auth),
-            _fixWorktreeService.Value));
+            _fixWorktreeService.Value, objects: _objects));
         _proposalService = new Lazy<ProposalService>(() => new ProposalService(
             _store.Value,
             _sessionService.Value,

@@ -25,7 +25,7 @@ public sealed class SessionService
         return SaveNewOperation(session, operation);
     }
 
-    private static DraftOperation MakeComment(ReviewSession session, CreateDraftOperationRequest request)
+    private static DraftOperation MakeComment(ReviewSession session, CreateDraftOperationRequest request, HashSet<string>? knownFiles = null)
     {
         var body = request.Body ?? "";
         if (string.IsNullOrWhiteSpace(body))
@@ -35,7 +35,7 @@ public sealed class SessionService
         if (!string.IsNullOrEmpty(filePath))
         {
             var normalized = NormalizePath(filePath);
-            var fileExists = session.Files.Any(f =>
+            var fileExists = knownFiles?.Contains(normalized) ?? session.Files.Any(f =>
                 NormalizePath(f.Path).Equals(normalized, StringComparison.OrdinalIgnoreCase));
 
             if (!fileExists)
@@ -78,16 +78,18 @@ public sealed class SessionService
         if (expectedCommit != null && expectedCommit != session.Iteration.SourceCommit)
             throw new SessionServiceException("The reviewed commit has changed.");
         var ids = new List<string>();
+        var files = session.Files.Select(f => NormalizePath(f.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var request in requests)
         {
             if (ids.Count >= 100) throw new SessionServiceException("At most 100 drafts per batch.");
-            var op = MakeComment(session, request);
+            var op = MakeComment(session, request, files);
             op.Author = author ?? op.Author;
             var id = Guid.NewGuid().ToString("D");
             session.DraftOperations.Add(id, op);
+            session.History.Add(new(op.CreatedAt, "drafted", op.FilePath, session.Iteration.SourceCommit, op.AuthorName ?? op.Author.ToString(), id));
             ids.Add(id);
         }
-        if (ids.Count > 0) _store.Save(session);
+        if (ids.Count > 0) _store.SaveDrafts(session, ids, ids.Count);
         return ids.ToArray();
     }
 
@@ -217,7 +219,7 @@ public sealed class SessionService
         operation.Body = newBody;
         operation.UpdatedAt = Timestamp();
         session.History.Add(new(operation.UpdatedAt, "edited", operation.FilePath, session.Iteration.SourceCommit, callerAuthor?.ToString() ?? "human", operationId));
-        _store.Save(session);
+        _store.SaveDrafts(session, [operationId], 1);
         return operation;
     }
 
@@ -236,7 +238,7 @@ public sealed class SessionService
                 $"Cannot delete draft {operationId}: status is '{operation.Status}' (only 'Draft' operations can be deleted)");
 
         Archive(session, operationId);
-        _store.Save(session);
+        _store.SaveDrafts(session, [operationId], 1, archive: true);
     }
 
     public DraftOperation ApproveDraft(string sessionId, string operationId)
@@ -253,7 +255,7 @@ public sealed class SessionService
         operation.Status = DraftStatus.Pending;
         operation.UpdatedAt = Timestamp();
         session.History.Add(new(operation.UpdatedAt, "approved", operation.FilePath, session.Iteration.SourceCommit, "human", operationId));
-        _store.Save(session);
+        _store.SaveDrafts(session, [operationId], 1);
         return operation;
     }
 
@@ -270,7 +272,7 @@ public sealed class SessionService
         if (operation.SubmissionInProgress) throw new SessionServiceException("Reconcile the previous submission first.");
         operation.Status = DraftStatus.Draft;
         operation.UpdatedAt = Timestamp();
-        _store.Save(session);
+        _store.SaveDrafts(session, [operationId]);
         return operation;
     }
 
@@ -281,7 +283,7 @@ public sealed class SessionService
         if (expectedRevision != null && expectedRevision != session.Revision)
             throw new SessionServiceException("Drafts changed. Review the updated list before approving.");
         var now = Timestamp();
-        var count = 0;
+        var changed = new List<string>();
 
         foreach (var (id, operation) in session.DraftOperations)
         {
@@ -291,14 +293,14 @@ public sealed class SessionService
                 operation.Status = DraftStatus.Pending;
                 operation.UpdatedAt = now;
                 session.History.Add(new(now, "approved", operation.FilePath, session.Iteration.SourceCommit, "human", id));
-                count++;
+                changed.Add(id);
             }
         }
 
-        if (count > 0)
-            _store.Save(session);
+        if (changed.Count > 0)
+            _store.SaveDrafts(session, changed, changed.Count);
 
-        return count;
+        return changed.Count;
     }
 
     public int DeleteAllDrafts(string sessionId, DraftAuthor? authorFilter = null, long? expectedRevision = null)
@@ -319,7 +321,7 @@ public sealed class SessionService
         }
 
         if (toDelete.Count > 0)
-            _store.Save(session);
+            _store.SaveDrafts(session, toDelete, toDelete.Count, archive: true);
 
         return toDelete.Count;
     }
@@ -341,7 +343,7 @@ public sealed class SessionService
         if (operation.ReviewedCommit != null && operation.ReviewedCommit != session.Iteration.SourceCommit) operation.Outdated = true;
         session.DraftOperations.Add(id, operation);
         session.History.Add(new(Timestamp(), "restored", Id: id));
-        _store.Save(session);
+        _store.SaveDrafts(session, [id], 1, archive: true);
         return operation;
     }
 
@@ -363,7 +365,7 @@ public sealed class SessionService
         op.ReviewedCommit = updated.ReviewedCommit;
         op.Status = DraftStatus.Draft;
         op.UpdatedAt = Timestamp();
-        _store.Save(session);
+        _store.SaveDrafts(session, [id]);
         return op;
     }
 
@@ -412,9 +414,11 @@ public sealed class SessionService
     public Dictionary<string, DraftOperation> GetDraftOperations(string sessionId, string? filePath = null)
     {
         var session = _store.Load(sessionId);
-        if (session == null)
-            return new Dictionary<string, DraftOperation>();
+        return session == null ? [] : OperationsFor(session, filePath);
+    }
 
+    public static Dictionary<string, DraftOperation> OperationsFor(ReviewSession session, string? filePath = null)
+    {
         if (filePath == null)
             return session.DraftOperations;
 
@@ -567,7 +571,7 @@ public sealed class SessionService
         var id = Guid.NewGuid().ToString("D");
         session.DraftOperations[id] = operation;
         session.History.Add(new(operation.CreatedAt, "drafted", operation.FilePath, session.Iteration.SourceCommit, operation.AuthorName ?? operation.Author.ToString(), id));
-        _store.Save(session);
+        _store.SaveDrafts(session, [id], 1);
         return (id, operation);
     }
 

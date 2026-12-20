@@ -75,10 +75,13 @@ Call `require("power-review").setup(opts)` with any of these options:
 cli ~
   CLI tool settings.
 
-  `cli.executable`    Table or string for CLI invocation.
-                      Default: { "dnx", "--yes", "--add-source",
-                        "https://api.nuget.org/v3/index.json",
-                        "PowerReview", "--" }
+  `cli.executable`    "auto" (default) uses a compatible PATH executable,
+                      falling back to dnx with the matching package version.
+                      Override with an explicit string or command vector.
+  `cli.persistent`    Reuse the service for async requests (default true).
+  `cli.idle_ms`       Close an idle service after 120000 ms (0 disables).
+  `cli.structured`    Set false for a pre-0.22 executable override.
+  `inbox.cache_first` Display cached rows before refresh (default true).
   `cli.timeouts`      Table of operation timeouts (ms).
                       default=30000, open=60000, submit=60000,
                       vote=30000, sync=30000
@@ -436,7 +439,8 @@ Configure your AI tool's MCP settings: >json
 MCP tools (23 total):
 
   Read-only:
-    GetReviewSession, ListChangedFiles, GetFileDiff,
+    GetReviewBrief, GetSessionUpdate, GetReviewSession, CreateDraftBatch,
+    GetDiffHunks, GetCodeContext, ListChangedFiles, GetFileDiff,
     ListCommentThreads, GetDraftCounts, GetPullRequestDescription
 
   Sync & iteration:

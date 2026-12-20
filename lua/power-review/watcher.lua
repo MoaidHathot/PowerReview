@@ -5,12 +5,12 @@ local cli = require("power-review.cli")
 local log = require("power-review.utils.log")
 local uv = vim.uv or vim.loop
 
-function M.render(state)
+function M.render(state, paths)
   if state ~= tabs.current() or not state.session then
     return
   end
   local session = state.session
-  require("power-review.ui").refresh_neotree()
+  require("power-review.ui").refresh_neotree(paths)
   for _, name in ipairs({ "drafts" }) do
     local panel = package.loaded["power-review.ui." .. name]
     if panel and panel.is_visible() then
@@ -30,42 +30,116 @@ local function count_ai(session)
   return count
 end
 
-function M._on_change(url, state)
-  state = state or tabs.current()
+local function notify(current, updated)
+  local notifications = require("power-review.notifications")
+  notifications.watcher_update(updated)
+  local before, after = count_ai(current), count_ai(updated)
+  if before ~= after then
+    notifications.ai_drafts_changed(before, after)
+  end
+  local d = updated.last_deltas
+  if d and d.computed_at ~= (current.last_deltas or {}).computed_at then
+    notifications.replies_to_me(#(d.reply_to_ai or {}), #(d.reply_to_human or {}))
+    notifications.replies_to_others(#(d.reply_in_others_thread or {}), #(d.new_thread_others or {}))
+  end
+end
+
+-- Merge explicit reloads with a pending directory event. Changes arriving
+-- during a read require one trailing read, not one read per notification.
+local function reload(state, request)
   local current = state.session
-  if state.disposed or not current or current.pr_url ~= url then
+  if state.disposed or not current or current.pr_url ~= request.url or state.reload ~= request then
     return
   end
-  local args = { "session", "--pr-url", url, "--if-modified-since", current.updated_at }
-  cli.run_async(args, function(err, raw)
-    if err then
+  local callbacks = request.callbacks
+  request.callbacks, request.running, request.again = {}, true, false
+  if state.watch then
+    state.watch.timer:stop()
+  end
+  local function complete(err, updated, paths)
+    if state.reload ~= request or state.disposed then
+      return
+    end
+    if state.session == current and updated and updated ~= current and updated.id == current.id then
+      updated._session_file_path = current._session_file_path
+      state.session = updated
+      M.render(state, paths)
+      if #callbacks == 0 then
+        notify(current, updated)
+      end
+    end
+    if err and #callbacks == 0 then
       log.warn("Watcher: %s", err)
-      return
     end
-    if raw.found == false or state.disposed or not state.session or state.session.id ~= raw.id then
-      return
+    if request.again then
+      vim.schedule(function()
+        reload(state, request)
+      end)
+    else
+      state.reload = nil
     end
-    if raw.revision and raw.revision <= (state.session.revision or 0) then
-      return
+    for _, cb in ipairs(callbacks) do
+      cb(err)
     end
-    local updated = cli.adapt_session(raw)
-    state.session = updated
-    M.render(state)
-    local notifications = require("power-review.notifications")
-    notifications.watcher_update(updated)
-    if count_ai(current) ~= count_ai(updated) then
-      notifications.ai_drafts_changed(count_ai(current), count_ai(updated))
+  end
+  local function read(incremental)
+    local args = { "session", "--pr-url", request.url }
+    if incremental then
+      vim.list_extend(
+        args,
+        { "--since-revision", tostring(current.revision), "--if-modified-since", current.updated_at }
+      )
     end
-    local d = updated.last_deltas
-    if d and d.computed_at ~= (current.last_deltas or {}).computed_at then
-      notifications.replies_to_me(#(d.reply_to_ai or {}), #(d.reply_to_human or {}))
-      notifications.replies_to_others(#(d.reply_in_others_thread or {}), #(d.new_thread_others or {}))
+    cli.run_async(args, function(err, raw)
+      if err then
+        return complete(err)
+      end
+      if raw.found == false then
+        return complete("Session not found")
+      end
+      if not incremental then
+        return complete(nil, cli.adapt_session(raw))
+      end
+      local updated, paths = require("power-review.session_update")(current, raw)
+      if not updated then
+        return read(false)
+      end
+      complete(nil, updated, paths)
+    end, { background = true })
+  end
+  read(config.get().cli.structured and current.revision and current.updated_at)
+end
+
+function M.reload(url, callback, state)
+  state = state or tabs.current()
+  if state.disposed or not state.session or state.session.pr_url ~= url then
+    if callback then
+      callback("Review has changed")
     end
-  end, { background = true })
+    return
+  end
+  local request = state.reload
+  if not request or request.url ~= url then
+    request = { url = url, callbacks = {} }
+    state.reload = request
+    vim.schedule(function()
+      reload(state, request)
+    end)
+  elseif request.running then
+    request.again = true
+  end
+  if callback then
+    table.insert(request.callbacks, tabs.bind(callback))
+  end
+end
+
+function M._on_change(url, state)
+  M.reload(url, nil, state)
 end
 
 function M.stop(state)
   state = state or tabs.current()
+  state.reload = nil
   local watch = state.watch
   if not watch then
     return

@@ -172,9 +172,6 @@ local function build_nodes(session)
 
   -- Root node
   local root_text = string.format("PR #%d: %s", session.pr_id, session.pr_title)
-  if counts.total + counts.actions_total > 0 then
-    root_text = root_text .. string.format(" [%d drafts, %d actions]", counts.total, counts.actions_total)
-  end
 
   local root = NuiTree.Node({
     text = root_text,
@@ -212,6 +209,10 @@ local function prepare_node(node)
   if node.type == "root" then
     line:append(" ", HL.ROOT)
     line:append(node.text, HL.ROOT)
+    local counts = node.draft_counts
+    if counts.total + counts.actions_total > 0 then
+      line:append(string.format(" [%d drafts, %d actions]", counts.total, counts.actions_total), HL.ROOT)
+    end
     -- Review progress indicator
     local progress = node.review_progress
     if progress and progress.total > 0 and (progress.reviewed > 0 or progress.changed > 0) then
@@ -358,10 +359,14 @@ function M.open(session)
   M._visible = true
 
   -- Build the tree
+  M._session = session
   local nodes = build_nodes(session)
   M._tree = NuiTree({
     winid = M._split.winid,
     nodes = nodes,
+    get_node_id = function(node)
+      return node.type .. ":" .. (node.file_path or node.dir_path or "")
+    end,
     prepare_node = prepare_node,
   })
 
@@ -390,7 +395,7 @@ function M.open(session)
 
     if node.type == "file" and node.file_path then
       local ui = require("power-review.ui")
-      ui.open_file_diff(session, node.file_path)
+      ui.open_file_diff(M._session, node.file_path)
     elseif node:has_children() then
       if node:is_expanded() then
         node:collapse()
@@ -456,7 +461,7 @@ function M.open(session)
     end
 
     local ui = require("power-review.ui")
-    ui.open_file_diff(session, node.file_path, function()
+    ui.open_file_diff(M._session, node.file_path, function()
       ui.add_comment()
     end)
   end, map_opts)
@@ -472,7 +477,7 @@ function M.open(session)
     comment_float.open_comment_editor({
       file_path = node.file_path,
       line = nil,
-      session = session,
+      session = M._session,
     })
   end, map_opts)
 
@@ -576,33 +581,33 @@ function M.close()
     M._split = nil
   end
   M._tree = nil
+  M._session = nil
   M._visible = false
 end
 
 --- Refresh the builtin file panel with current session data.
 ---@param session PowerReview.ReviewSession
-function M.refresh(session)
+function M.refresh(session, paths)
   if not M._visible or not M._split or not M._tree then
     return
   end
 
-  local NuiTree = require("nui.tree")
-  local nodes = build_nodes(session)
-
-  -- Rebuild tree (preserving expand state is complex; just re-expand root)
-  M._tree = NuiTree({
-    winid = M._split.winid,
-    nodes = nodes,
-    prepare_node = prepare_node,
-  })
-
-  -- Expand root by default
-  local root_nodes = M._tree:get_nodes()
-  for _, node in ipairs(root_nodes) do
-    node:expand()
+  if paths and M._session and M._session.files == session.files then
+    local helpers = require("power-review.session_helpers")
+    local root = M._tree:get_node("root:")
+    root.draft_counts = helpers.get_draft_counts(session)
+    for path in pairs(paths) do
+      local node = M._tree:get_node("file:" .. path)
+      if node then
+        node.draft_count = #helpers.get_drafts_for_file(session, path)
+      end
+    end
+    M._session = session
+    M._tree:render()
+    return
   end
-
-  M._tree:render()
+  M._session = session
+  require("power-review.ui.tree_refresh")(M._tree, M._split, build_nodes(session))
 end
 
 --- Quickfix fallback when nui.nvim is also not available.

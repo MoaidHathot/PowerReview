@@ -38,8 +38,8 @@ describe("get", function()
 
   it("has default CLI executable", function()
     local cfg = config.get()
-    assert.is_table(cfg.cli.executable)
-    assert.truthy(#cfg.cli.executable > 0)
+    assert.equal("auto", cfg.cli.executable)
+    assert.is_true(cfg.cli.persistent)
   end)
 
   it("has default timeouts", function()

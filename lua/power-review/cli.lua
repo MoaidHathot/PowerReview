@@ -6,32 +6,18 @@ local M = {}
 local log = require("power-review.utils.log")
 local config = require("power-review.config")
 
-local DEFAULT_DNX_EXECUTABLE =
-  { "dnx", "--yes", "--add-source", "https://api.nuget.org/v3/index.json", "PowerReview", "--" }
+local launcher = require("power-review.launcher")
 
 --- The CLI executable. Can be a string (single command) or a table (command prefix).
 --- When a table, the first element is the executable and the rest are prepended args.
 --- Example: { "dotnet", "run", "--project", "/path/to/project", "--" }
 ---@type string|string[]
-M._executable = vim.deepcopy(DEFAULT_DNX_EXECUTABLE)
+M._executable = "auto"
 
 --- Normalize configured executable into a vim.system() argv vector.
---- On Windows, a bare `PowerReview` package name is not directly spawnable, so route it through `dnx`.
 ---@return string[]
-local function build_command_prefix()
-  if type(M._executable) == "table" then
-    return { unpack(M._executable) }
-  end
-
-  local executable = M._executable
-  if vim.fn.has("win32") == 1 and executable then
-    local normalized = executable:lower()
-    if normalized == "powerreview" then
-      return vim.deepcopy(DEFAULT_DNX_EXECUTABLE)
-    end
-  end
-
-  return { executable }
+function M.command_prefix()
+  return launcher.resolve(M._executable)
 end
 
 --- Configure the CLI bridge.
@@ -39,6 +25,10 @@ end
 function M.configure(opts)
   opts = opts or {}
   if opts.executable then
+    launcher.reset()
+    if package.loaded["power-review.rpc"] then
+      require("power-review.rpc").stop()
+    end
     M._executable = opts.executable
   end
 end
@@ -57,20 +47,18 @@ function M.run(args, opts)
   local cfg_timeouts = config.get().cli.timeouts or {}
   local timeout = opts.timeout or cfg_timeouts.default or 30000
 
-  local cmd = build_command_prefix()
+  local cmd = M.command_prefix()
   for _, arg in ipairs(args) do
     table.insert(cmd, arg)
   end
 
   log.debug("CLI: %s", table.concat(cmd, " "))
 
-  local result = vim
-    .system(cmd, {
-      text = true,
-      stdin = opts.stdin,
-      timeout = timeout,
-    })
-    :wait()
+  local spawned, job = pcall(vim.system, cmd, { text = true, stdin = opts.stdin, timeout = timeout })
+  if not spawned then
+    return nil, tostring(job)
+  end
+  local result = job:wait()
 
   -- Check for process errors
   if result.code ~= 0 then
@@ -103,20 +91,20 @@ function M.run_async(args, callback, opts)
   local cfg_timeouts = config.get().cli.timeouts or {}
   local timeout = opts.timeout or cfg_timeouts.default or 30000
 
-  local cmd = build_command_prefix()
-  for _, arg in ipairs(args) do
-    table.insert(cmd, arg)
-  end
-
-  log.debug("CLI async: %s", table.concat(cmd, " "))
-
+  local cwd = vim.fn.getcwd()
+  local cfg = config.get().cli
   if not opts.background then
     callback = require("power-review.tabs").bind(callback)
   end
   local function complete(result)
     vim.schedule(function()
       if
-        result.code ~= 0 and not (args[1] == "submit" and result.code == 1 and (result.stdout or ""):find('"failed"'))
+        result.code ~= 0
+        and not (
+          args[1] == "submit"
+          and result.code == 1
+          and ((result.data and result.data.failed) or (result.stdout or ""):find('"failed"'))
+        )
       then
         local err_msg = M._parse_error(result.stderr, result.code)
         log.debug("CLI async error (exit %d): %s", result.code, err_msg)
@@ -124,6 +112,9 @@ function M.run_async(args, callback, opts)
         return
       end
 
+      if result.data ~= nil then
+        return callback(nil, result.data)
+      end
       local stdout = (result.stdout or ""):match("^%s*(.-)%s*$")
       if stdout == "" then
         callback(nil, {})
@@ -139,15 +130,19 @@ function M.run_async(args, callback, opts)
       callback(nil, parsed)
     end)
   end
-  if config.get().cli.persistent and args[1] ~= "open" then
-    return require("power-review.rpc").request(build_command_prefix(), args, opts.stdin, timeout, complete)
-  end
-  local ok, job = pcall(vim.system, cmd, { text = true, stdin = opts.stdin, timeout = timeout }, complete)
-  if not ok then
-    callback(tostring(job))
-  else
+  return launcher.resolve(M._executable, function(cmd)
+    log.debug("CLI async: %s", table.concat(args, " "))
+    -- Open resolves relative paths in the invoking tab's cwd.
+    if cfg.persistent and args[1] ~= "open" then
+      return require("power-review.rpc").request(cmd, args, opts.stdin, timeout, complete, cfg, cwd)
+    end
+    vim.list_extend(cmd, args)
+    local ok, job = pcall(vim.system, cmd, { text = true, stdin = opts.stdin, timeout = timeout, cwd = cwd }, complete)
+    if not ok then
+      return callback(tostring(job))
+    end
     return job
-  end
+  end)
 end
 
 -- ============================================================================
@@ -495,11 +490,8 @@ function M.mutate(args, callback, opts)
     if err then
       return callback(err)
     end
-    M.get_session(current.pr_url, function(reload_err, session)
-      if session then
-        require("power-review")._set_current_session(session)
-        require("power-review.watcher").render(require("power-review.tabs").current())
-      elseif reload_err then
+    require("power-review.watcher").reload(current.pr_url, function(reload_err)
+      if reload_err then
         log.warn("Refresh failed: %s", reload_err)
       end
       callback(nil, result)

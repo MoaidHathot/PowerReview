@@ -9,7 +9,7 @@ using Pr = PowerReview.Core.Providers.AzureDevOps.AzDoApiModels.PullRequestRespo
 namespace PowerReview.Core.Services;
 
 /// <summary>Read-only Azure discovery. Never opens a review session or creates a checkout.</summary>
-public sealed partial class InboxService(AzureConnections connections, SessionStore store, PowerReviewConfig config)
+public sealed partial class InboxService(AzureConnections connections, SessionStore store, PowerReviewConfig config, TimeProvider? clock = null)
 {
     private readonly DiscoveryStore _cache = new(config);
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
@@ -34,8 +34,8 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
         config.Discovery.Validate();
         if (query.Scope is not ("all" or "mine" or "assigned" or "required" or "team" or "rereview" or "replies" or "recent" or "mentioned" or "subscribed" or "personal"))
             throw new ArgumentException("Use all, mine, assigned, required, team, rereview, replies, recent, mentioned, personal or subscribed.");
-        if (query.Refresh is not ("fast" or "deep" or "cached") || query.Mode is not ("all" or "authored" or "reviewer" or "health"))
-            throw new ArgumentException("Expected fast/deep/cached and all/authored/reviewer/health.");
+        if (query.Refresh is not ("fast" or "deep" or "adaptive" or "cached") || query.Mode is not ("all" or "authored" or "reviewer" or "health"))
+            throw new ArgumentException("Expected fast/deep/adaptive/cached and all/authored/reviewer/health.");
         if (query.HintPrs is { Length: > 0 } && (query.Organization == null || query.Project == null || query.HintPrs.Any(id => id <= 0)))
             throw new ArgumentException("Hints require --org, --project and positive PR numbers.");
         if (query.Since < 0) throw new ArgumentException("Invalid discovery cursor.");
@@ -44,7 +44,7 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
             throw new ArgumentException("An initial sweep requires an organization, project, timestamp and nonnegative offset for reviewer discovery.");
         if (query.Sort is not ("attention" or "created" or "activity" or "reviewed" or "repository"))
             throw new ArgumentException("Use attention, created, activity, reviewed or repository.");
-        if (query.HintPrs is { Length: > 0 } && query.Refresh != "deep") throw new ArgumentException("PR hints require a deep refresh.");
+        if (query.HintPrs is { Length: > 0 } && query.Refresh is not ("deep" or "adaptive")) throw new ArgumentException("PR hints require a deep or adaptive refresh.");
         var channel = query.Mode == "all" ? query.Channel : $"{query.Channel}:{query.Mode}";
         var start = query.Since ?? _cache.Cursor(channel);
         var warnings = new List<string>();
@@ -160,6 +160,8 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
             Events = events,
             Refresh = query.Refresh,
             Pending = snapshots.Sum(s => s.Pending.Length),
+            ReusedActivity = snapshots.Sum(s => s.ReusedActivity),
+            BudgetDeferred = snapshots.Sum(s => s.BudgetDeferred),
             PendingIds = single?.Pending,
             Sweep = single?.SweepBefore is string before ? new DiscoverySweep(before, single.SweepOffset) : null,
             LastRefresh = snapshots.MaxBy(p => p.ObservedAt)?.ObservedAt
@@ -213,7 +215,7 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
         // Import an external watcher's position only when this channel has no
         // saved snapshot. A replayed watcher request must never rewind the scan.
         var seed = old.Version == 0 ? query.InitialSweep : null;
-        var now = DateTimeOffset.UtcNow;
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
         var next = new ProjectSnapshot
         {
             Organization = org,
@@ -228,7 +230,7 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
         var rules = options.Repositories.Where(r => Names.Equals(r.Organization, org) && Names.Equals(r.Project, project)).ToDictionary(r => r.Repository, Names);
         var activeRules = rules.Values.Where(r => r.Enabled && r.Scope != "disabled").ToArray();
         var authorOnly = query.Mode is "authored" or "health";
-        var deep = query.Refresh == "deep" && query.Mode != "health";
+        var deep = query.Refresh is "deep" or "adaptive" && query.Mode != "health";
         var candidates = new Dictionary<int, Pr>();
         var inspect = new HashSet<int>();
         var retry = new ConcurrentDictionary<int, bool>();
@@ -263,36 +265,53 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
                 full = false;
             }
         }
-        if (full) Add(await client.ActiveAsync(project, ct), false);
+        // Each worker owns an ordered pagination chain. Start the slow sweep
+        // first, but fold results in the same deterministic order as serial
+        // discovery, with the reconciliation page last.
+        var lists = new List<Func<CancellationToken, Task<List<Pr>>>>();
+        if (full) lists.Add(token => client.ActiveAsync(project, token));
         else
         {
-            if (query.Mode != "reviewer") Add(await client.ActiveAsync(project, ct, creatorId: old.Owner), true);
+            if (query.Mode != "reviewer") lists.Add(token => client.ActiveAsync(project, token, creatorId: old.Owner));
             if (!authorOnly)
             {
-                foreach (var reviewer in teams.Prepend(old.Owner)) Add(await client.ActiveAsync(project, ct, reviewerId: reviewer), true);
+                foreach (var reviewer in teams.Prepend(old.Owner).Distinct(Names))
+                    lists.Add(token => client.ActiveAsync(project, token, reviewerId: reviewer));
                 foreach (var rule in activeRules.Where(r => deep || r.Scope == "all"))
-                    Add(await client.ActiveAsync(project, ct, repository: rule.Repository), true);
+                    lists.Add(token => client.ActiveAsync(project, token, repository: rule.Repository));
             }
         }
-        if (deep && !authorOnly && options.MentionSweepPageSize > 0)
+        var parallel = new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = options.Concurrency };
+        var pages = new List<Pr>[lists.Count];
+        var sweep = deep && !authorOnly && options.MentionSweepPageSize > 0;
+        List<Pr>? page = null;
+        await Parallel.ForEachAsync(Enumerable.Range(sweep ? -1 : 0, lists.Count + (sweep ? 1 : 0)), parallel, async (index, token) =>
         {
+            if (index >= 0)
+            {
+                pages[index] = await lists[index](token);
+                return;
+            }
             try
             {
                 next.SweepBefore ??= next.ObservedAt;
-                var page = await client.SweepAsync(project, next.SweepBefore, next.SweepOffset, options.MentionSweepPageSize, ct);
-                Add(page, true);
-                if (page.Count == 0) { next.SweepBefore = null; next.SweepOffset = 0; }
-                else next.SweepOffset += page.Count;
+                page = await client.SweepAsync(project, next.SweepBefore, next.SweepOffset, options.MentionSweepPageSize, token);
             }
-            catch (Exception ex) when (Unavailable(ex, ct)) { warnings.Add($"{org}/{project}: mention sweep deferred at offset {next.SweepOffset}."); }
+            catch (Exception ex) when (Unavailable(ex, token)) { warnings.Add($"{org}/{project}: mention sweep deferred at offset {next.SweepOffset}."); }
+        });
+        foreach (var rows in pages) Add(rows, !full);
+        if (page != null)
+        {
+            Add(page, true);
+            if (page.Count == 0) { next.SweepBefore = null; next.SweepOffset = 0; }
+            else next.SweepOffset += page.Count;
         }
         if (!authorOnly)
         {
             var extra = (full ? hints : hints.Concat(trackedIds)).Distinct().ToArray();
             inspect.UnionWith(extra);
             var resolved = new ConcurrentBag<Pr>();
-            await Parallel.ForEachAsync(extra.Where(id => !candidates.ContainsKey(id)),
-                new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = options.Concurrency }, async (id, token) =>
+            await Parallel.ForEachAsync(extra.Where(id => !candidates.ContainsKey(id)), parallel, async (id, token) =>
             {
                 try
                 {
@@ -310,17 +329,28 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
             foreach (var id in retry.Keys)
                 if (!candidates.ContainsKey(id) && old.Items.TryGetValue(id, out var kept)) next.Items[id] = kept with { Stale = true };
         }
-        var results = new ConcurrentBag<(int Id, InboxItem? Item, PolicyCache? Cache)>();
-        await Parallel.ForEachAsync(candidates.Values, new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = options.Concurrency }, async (pr, token) =>
+        bool Eligible(Pr pr)
         {
-            int id = pr.PullRequestId;
             var repo = pr.Repository!.Name!;
             var rule = rules.GetValueOrDefault(repo);
             var mine = Names.Equals(old.Owner, pr.CreatedBy?.Id);
             if (pr.Status != null && !Names.Equals(pr.Status, "active") || authorOnly && !mine || query.Mode == "reviewer" && mine ||
-                rule is { Enabled: false } or { Scope: "disabled" } || pr.IsDraft && !(rule?.IncludeDrafts ?? options.IncludeDrafts)) return;
-            if (rule?.TargetBranches.Length > 0 && !rule.TargetBranches.Any(p => SubscriptionMatcher.MatchesPath(
-                (pr.TargetRefName ?? "").Replace("refs/heads/", ""), p))) return;
+                rule is { Enabled: false } or { Scope: "disabled" } || pr.IsDraft && !(rule?.IncludeDrafts ?? options.IncludeDrafts)) return false;
+            return rule?.TargetBranches.Length is not > 0 || rule.TargetBranches.Any(p => SubscriptionMatcher.MatchesPath(
+                (pr.TargetRefName ?? "").Replace("refs/heads/", ""), p));
+        }
+        var eligible = candidates.Values.Where(Eligible).ToArray();
+        var mandatory = hints.Concat(page?.Select(p => p.PullRequestId) ?? []).ToHashSet();
+        bool NeedsActivity(Pr p) => deep && (Names.Equals(old.Owner, p.CreatedBy?.Id) || rules.ContainsKey(p.Repository!.Name!) ||
+            inspect.Contains(p.PullRequestId) || old.Items.ContainsKey(p.PullRequestId) ||
+            p.Reviewers?.Any(r => Names.Equals(r.Id, old.Owner) || r.Id != null && teams.Contains(r.Id)) == true);
+        var probes = ScheduleActivity(eligible.Where(NeedsActivity), mandatory, old, next, now, query.Refresh == "adaptive", options);
+        var results = new ConcurrentBag<(int Id, InboxItem? Item, PolicyCache? Cache)>();
+        await Parallel.ForEachAsync(eligible, parallel, async (pr, token) =>
+        {
+            int id = pr.PullRequestId;
+            var repo = pr.Repository!.Name!;
+            var rule = rules.GetValueOrDefault(repo);
             var url = $"{profile.Collection}/{Uri.EscapeDataString(project)}/_git/{Uri.EscapeDataString(repo)}/pullrequest/{id}";
             var sessionId = ReviewSession.ComputeId(ProviderType.AzDo, org, project, repo, id);
             var session = sessionIds.Contains(sessionId) ? store.Load(sessionId) : null;
@@ -329,15 +359,14 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
             var azure = connections.Connect(org, project, pr.Repository.Id ?? repo, header);
             var context = new Candidate(pr, url, session, old.Owner, old.Account, teams, previous, rule, repos.GetValueOrDefault($"{org}/{project}/{repo}"));
             void Deferred(string reason) { warnings.Add($"{org}/{project} #{id}: {reason}"); retry[id] = true; }
-            var probe = deep && (mine || rule != null || inspect.Contains(id) || hints.Contains(id) || previous != null ||
-                pr.Reviewers?.Any(r => Names.Equals(r.Id, old.Owner) || r.Id != null && teams.Contains(r.Id)) == true);
-            var (item, cache) = await EvaluateAsync(context, org, project, azure, old.Policies.GetValueOrDefault(id), probe, query, now, Deferred, token);
+            var (item, cache) = await EvaluateAsync(context, org, project, azure, old.Policies.GetValueOrDefault(id), probes.Contains(id), deep, query, now, Deferred, token);
             results.Add((id, item, cache));
         });
         foreach (var r in results)
         {
             if (r.Item != null) next.Items[r.Id] = r.Item;
             if (r.Cache != null) next.Policies[r.Id] = r.Cache;
+            if (retry.ContainsKey(r.Id)) next.Probes.Remove(r.Id);
         }
         next.Pending = retry.Keys.Order().ToArray();
         next.Warnings = warnings.Order().ToArray();

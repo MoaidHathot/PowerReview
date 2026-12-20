@@ -22,7 +22,7 @@ internal static partial class CommandBuilder
             var sort = new Option<string?>("--sort") { Description = "attention, created, activity, reviewed or repository" };
             var search = new Option<string?>("--search");
             var state = new Option<string?>("--state");
-            var refresh = new Option<string?>("--refresh") { Description = "fast, deep or cached" };
+            var refresh = new Option<string?>("--refresh") { Description = "fast, deep, adaptive or cached" };
             var mode = new Option<string?>("--mode") { Description = "all, authored, reviewer or health" };
             var hints = new Option<string?>("--hint-pr") { Description = "Comma-separated PR IDs; verification requires --org and --project" };
             var since = new Option<long?>("--since");
@@ -48,11 +48,12 @@ internal static partial class CommandBuilder
             }
             cmd.SetAction(async (p, ct) =>
             {
-                var input = p.GetValue(cursorInput) ? JsonSerializer.Deserialize<WatchInput>(await Console.In.ReadToEndAsync(ct), LineOptions) : null;
+                var input = p.GetValue(cursorInput) ? JsonSerializer.Deserialize<WatchInput>(await CliOutput.Input.ReadToEndAsync(ct), LineOptions) : null;
                 var hintIds = (p.GetValue(hints)?.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse) ?? []).Concat(input?.Hints ?? []).Distinct().ToArray();
                 var selected = name == "mentions" ? "mentioned" : p.GetValue(scope) ?? "all";
+                var automatic = name is "discover" or "watch" && (input?.Discovery ?? sv.Config.Discovery).AdaptiveRefresh;
                 var depth = p.GetValue(cached) ? "cached" : p.GetValue(refresh) ??
-                    (name is "discover" or "watch" || selected is "mentioned" or "subscribed" || hintIds.Length > 0 ? "deep" : "fast");
+                    (automatic ? "adaptive" : name is "discover" or "watch" || selected is "mentioned" or "subscribed" || hintIds.Length > 0 ? "deep" : "fast");
                 var query = new DiscoveryQuery(p.GetValue(org), p.GetValue(project), selected, p.GetValue(search), p.GetValue(sort) ?? "attention",
                     depth, p.GetValue(mode) ?? "all", p.GetValue(state), p.GetValue(since) ?? input?.Cursor, hintIds,
                     p.GetValue(checks), p.GetValue(unread), p.GetValue(expected), p.GetValue(channel) ?? "default", p.GetValue(direct), p.GetValue(preview), input?.Sweep);
@@ -79,7 +80,7 @@ internal static partial class CommandBuilder
                 while (!ct.IsCancellationRequested)
                 {
                     var result = await service.DiscoverAsync(query, ct);
-                    Console.WriteLine(JsonSerializer.Serialize(result, LineOptions));
+                    CliOutput.Output.WriteLine(JsonSerializer.Serialize(result, LineOptions));
                     if (p.GetValue(once)) return;
                     query = query with { Since = result.Cursor, HintPrs = [] };
                     await Task.Delay(TimeSpan.FromSeconds(seconds), ct);
@@ -173,7 +174,7 @@ internal static partial class CommandBuilder
                     CliOutput.WriteJson(cache.Claim(pr, sha, group, run, p.GetValue(ttl) ?? 60, current?.Tokens?.RevisionToken));
                     return;
                 }
-                var data = action == "complete" ? JsonSerializer.Deserialize<Completion>(await Console.In.ReadToEndAsync(ct), LineOptions) : null;
+                var data = action == "complete" ? JsonSerializer.Deserialize<Completion>(await CliOutput.Input.ReadToEndAsync(ct), LineOptions) : null;
                 if (action == "complete" && session != null && data?.FilesTotal != session.Files.Count)
                     throw new ArgumentException("The reported file count does not match the session.");
                 CliOutput.WriteJson(cache.UpdateClaim(action, pr, sha, group, run, p.GetValue(lease)!, p.GetValue(ttl) ?? 60,

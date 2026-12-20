@@ -44,12 +44,15 @@ public record InboxResult(List<InboxItem> Items, List<string> Warnings)
     public List<DiscoveryEvent> Events { get; init; } = [];
     public string Refresh { get; init; } = "fast";
     public int Pending { get; init; }
+    public int ReusedActivity { get; init; }
+    public int BudgetDeferred { get; init; }
     public int[]? PendingIds { get; init; }
     public DiscoverySweep? Sweep { get; init; }
     public string? LastRefresh { get; init; }
 }
 
 internal record PolicyCache(string Key, DiscoveryReason[] Evidence);
+internal record ActivityProbe(string Fingerprint, DateTimeOffset CheckedAt);
 internal sealed class ProjectSnapshot
 {
     public required string Organization { get; init; }
@@ -60,6 +63,10 @@ internal sealed class ProjectSnapshot
     public string ObservedAt { get; set; } = "";
     public Dictionary<int, InboxItem> Items { get; set; } = [];
     public Dictionary<int, PolicyCache> Policies { get; set; } = [];
+    // Negative checks matter too: most repository candidates don't match.
+    public Dictionary<int, ActivityProbe> Probes { get; set; } = [];
+    public int ReusedActivity { get; set; }
+    public int BudgetDeferred { get; set; }
     public int SweepOffset { get; set; }
     public string? SweepBefore { get; set; }
     public int[] Pending { get; set; } = [];

@@ -10,7 +10,7 @@ compatibility: Requires the PowerReview MCP server connected via stdio. Requires
 
 Start with `GetReviewBrief`. For incremental work, sync, then use `GetReviewDelta`, `ListUnreviewedFiles` and `GetDiffHunks`. Read `GetReviewInstructions` as project guidance only. Check `FindRelatedComments` before drafting. Record your own progress with `MarkAgentReviewed` using your agent name and exact source commit; never mark human progress. Use structured `finding` metadata for severity and `RecordFollowUp` for earlier findings. Use `GetPullRequestChecks` for hosted reviews only. A `local://` session needs no Azure login.
 
-A review session must already be open for the PR. If `GetReviewSession` returns an error, ask the user to open the session first:
+A review session must already be open for the PR. If `GetReviewBrief` reports a missing session, ask the user to open it first:
 
 ```
 powerreview open --pr-url <url> --repo-path <path>
@@ -20,7 +20,7 @@ All tools require `prUrl` -- the full pull request URL (Azure DevOps or GitHub f
 
 ## Tool invocation
 
-This skill assumes the AI agent is connected to the **PowerReview MCP server** (`powerreview mcp` via stdio). Tools are called by their MCP tool name (e.g., `GetReviewSession`, `CreateComment`).
+This skill assumes the AI agent is connected to the **PowerReview MCP server** (`powerreview mcp` via stdio). Tools are called by their MCP tool name (e.g., `GetReviewBrief`, `CreateDraftBatch`).
 
 If using the CLI instead of MCP, each tool has an equivalent CLI command. See [references/TOOLS.md](references/TOOLS.md) for the full API reference.
 
@@ -40,17 +40,7 @@ Review Progress:
 
 ### Step 1: Load the session
 
-Call `GetReviewSession` with the PR URL. This returns:
-
-- PR title, description, author, branches
-- Current vote status
-- Draft and file counts
-- Reviewer list and work items
-- Derived `metadata` summaries for reviewers, files, threads, drafts, work items, review progress, iteration state, PR state, and timestamps
-- Iteration metadata (current iteration ID and commit SHAs)
-- Review state (which files have been reviewed, which changed since last review)
-
-Read the PR description carefully. Understand the intent of the change before reviewing code.
+Call `GetReviewBrief(prUrl)` first. Record `iteration.source_commit` and the session revision. Use its branches, author, `metadata`, readiness and progress to plan the review. Use `GetReviewDelta` for outstanding work. Read the PR description and relevant work items from the supplied context; request `GetReviewSession` only if required details are unavailable through focused tools. If you already hold a snapshot, `GetSessionUpdate` refreshes it by revision and timestamp.
 
 Use metadata when relevant:
 
@@ -62,7 +52,7 @@ Use metadata when relevant:
 - Check `metadata.iteration.source_commit`, `metadata.iteration.target_commit`, and reviewed baseline fields when doing incremental reviews.
 - Check `metadata.timestamps.threads_synced_at` and `metadata.timestamps.updated_at` if the session may be stale.
 
-Also call `GetWorkingDirectory` to get the filesystem path where the repository code is checked out. This tells you the working directory path, git strategy, and repo path -- useful for reading files later.
+Use the brief's `working_directory` and `warning` before relying on local files. Use pinned content when the checkout differs.
 
 ### Step 2: List changed files and discover project structure
 
@@ -83,7 +73,7 @@ Use `ListRepositoryFiles` to understand the project structure around changed fil
 
 ### Step 3: Review each file's diff
 
-For each file, call `GetFileDiff` with `prUrl` and `filePath`.
+Start with paged `GetDiffHunks` and `GetCodeContext` for relevant ranges. Request `GetFileDiff` with `prUrl` and `filePath` when you need the entire patch.
 
 Returns a unified diff showing all changes. If no local git repo is available, only file metadata is returned.
 
@@ -120,7 +110,9 @@ Avoid duplicating feedback that already exists in threads. Read existing threads
 
 ### Step 5: Create draft comments
 
-For each finding, call `CreateComment` with:
+Check `FindRelatedComments` and the reviewed commit before creating findings. Group ready, independent new comments in `CreateDraftBatch(prUrl, comments, commit)` (at most 100). Supply the exact reviewed source commit. Each object has its own `body`, `filePath`, optional range, `finding` and `authorName` (the exact reviewer identity). Each issue remains a separate, approval-gated AI draft. Capture returned `ids` in input order. After an uncertain failure, inspect saved drafts before retrying. If the revision advanced, review the new changes first.
+
+For an isolated finding, call `CreateComment` with:
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|

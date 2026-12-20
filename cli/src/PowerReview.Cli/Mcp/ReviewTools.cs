@@ -129,17 +129,15 @@ public sealed class ReviewTools
         "optionally filtered by file path.")]
     public static string ListCommentThreads(
         ReviewService reviewService,
-        SessionService sessionService,
         [Description("The pull request URL")] string prUrl,
         [Description("Optional: filter threads to a specific file path. Omit to get all threads.")] string? filePath = null)
     {
-        var threads = reviewService.GetThreads(prUrl, filePath);
-        if (threads == null)
+        var snapshot = reviewService.GetSession(prUrl)?.Session;
+        if (snapshot == null)
             return ToolHelpers.ToJson(new { error = "No session found for this PR." });
 
-        // Also include draft comments for context
-        var sessionId = ToolHelpers.ResolveSessionId(prUrl);
-        var operations = sessionService.GetDraftOperations(sessionId, filePath);
+        var threads = ReviewService.ThreadsFor(snapshot, filePath);
+        var operations = SessionService.OperationsFor(snapshot, filePath);
 
         return ToolHelpers.ToJson(new
         {
@@ -256,7 +254,7 @@ public sealed class ReviewTools
         [Description("Whether to list files recursively.")] bool recursive = false, int offset = 0, int? limit = null, CancellationToken ct = default)
     {
         ListFilesResult listResult;
-        try { listResult = await reviewService.SnapshotFilesAsync(prUrl, directory, pattern, recursive, ct); }
+        try { listResult = await reviewService.SnapshotFilesAsync(prUrl, directory, pattern, recursive, ct, offset, limit); }
         catch (Exception ex) { return McpError.FromException(ex); }
 
         if (listResult.IsError)
@@ -265,8 +263,8 @@ public sealed class ReviewTools
         return ToolHelpers.ToJson(new
         {
             base_path = listResult.BasePath,
-            count = listResult.Entries.Count,
-            entries = listResult.Entries.Skip(offset).Take(limit ?? int.MaxValue).Select(e => new
+            count = listResult.TotalCount,
+            entries = listResult.Entries.Select(e => new
             {
                 name = e.Name,
                 type = e.Type,

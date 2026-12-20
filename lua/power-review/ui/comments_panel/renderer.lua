@@ -267,7 +267,7 @@ function M.build_sections(session, panel_width, collapsed)
   end
 
   for _, draft in ipairs(session.drafts) do
-    local fp = draft.file_path
+    local fp = draft.file_path or ""
     if not files_map[fp] then
       files_map[fp] = { threads = {}, drafts = {} }
       table.insert(file_order, fp)
@@ -277,15 +277,7 @@ function M.build_sections(session, panel_width, collapsed)
     end
   end
 
-  local reply_drafts_by_thread = {} ---@type table<number, PowerReview.DraftComment[]>
-  for _, draft in ipairs(session.drafts) do
-    if draft.thread_id then
-      if not reply_drafts_by_thread[draft.thread_id] then
-        reply_drafts_by_thread[draft.thread_id] = {}
-      end
-      table.insert(reply_drafts_by_thread[draft.thread_id], draft)
-    end
-  end
+  local reply_drafts_by_thread = helpers.index(session).replies
 
   table.sort(file_order)
 

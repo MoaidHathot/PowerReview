@@ -159,17 +159,28 @@ Ignore patterns filter `unreviewed` suggestions only. Focus and minimum severity
 
 `PowerReview.Core` owns state and Git operations. Use `powerreview contract` for the command tree, option types, `protocol_version`, `session_version` and JSON Schemas for common read models. `powerreview doctor` is a smaller compatibility probe. Bind one session URL per view. Treat session IDs as opaque and never write the session file directly. After mutations, fetch `session --pr-url <url>` and discard responses older than the current revision. Watch the containing directory for atomic replacements or query `session --if-modified-since <updated_at>`.
 
-Use `powerreview serve` for a persistent trusted desktop/editor process. One JSON-RPC 2.0 request per UTF-8 line; requests execute sequentially. The methods are `contract` and `execute`. `params.args` is an argument vector, not a shell string. `stdin` is optional text for body input. `timeout_ms` bounds cancellable commands. The response's `result` contains `code`, `stdout`, `stderr` with the same semantics as a one-shot invocation. Decode `stdout` as JSON for default output. `--format table`, `--format markdown` and `diff --format raw` are human output modes. End the process with EOF. Do not automatically replay uncertain mutations.
+`session --since-revision N [--if-modified-since TIMESTAMP]` and MCP `GetSessionUpdate` return the `session_update` schema. Supply the exact `updated_at` too, to identify the base across session recreation. A missing review returns `found: false` in the CLI. Otherwise:
+
+* `unchanged: true`: keep the snapshot.
+* `changes`: require the same ID, `previous_revision`, `changes.last_change.previous_updated_at` and history length (`history_start`). Remove `removed` IDs and merge `upsert` into `draft_operations`. Append `history`; replace `metadata`, `last_change`, and any supplied `review` or `deleted_drafts`. Set `revision` and `updated_at` from the envelope.
+* `session`: replace the snapshot. This is also the recovery path after missed revisions, legacy writes, remote refresh and operations without a compact change descriptor. Discard responses to superseded requests. Fetch a full session if patch validation fails.
+
+Use `powerreview serve` for a persistent trusted desktop/editor process. One JSON-RPC 2.0 request per UTF-8 line. `params.args` is an argument vector, `stdin` optional body text, and `timeout_ms` bounds cancellable work including queue time. `execute` retains FIFO execution and `result.code`, `stdout`, `stderr` as in a one-shot invocation. `execute_json` returns JSON values directly in `result.data`; non-JSON output still uses `stdout`. Check `code` and retain partial submission failures. Discover supported methods via `contract.rpc_methods`.
+
+Structured requests can complete out of order: a separate bounded queue handles network and Git work while local queries and drafting remain available. Match IDs and await dependencies before issuing the next mutation. The process uses its launch directory, so supply explicit URLs and absolute repository paths. End with EOF. Check persisted state after timeout or disconnect; never replay uncertain mutations automatically.
 
 ```jsonl
 {"jsonrpc":"2.0","id":1,"method":"contract"}
 {"jsonrpc":"2.0","id":2,"method":"execute","params":{"args":["sessions","list"]}}
 {"jsonrpc":"2.0","id":3,"method":"execute","params":{"args":["comment","create","--pr-url","<url>","--body-stdin"],"stdin":"First line\nSecond line"}}
+{"jsonrpc":"2.0","id":4,"method":"execute_json","params":{"args":["session","--pr-url","<url>","--since-revision","42"]}}
 ```
 
 Use `powerreview mcp` for agents. It exposes draft and context tools without human approval, publication, test execution or merge commands. See [the tool reference](../skills/reviewing-prs/references/TOOLS.md). The [cross-client test](../tests/client_contract.py) demonstrates the protocols end to end with a disposable repository.
 
 ## Neovim
+
+The default `cli.executable = "auto"` probes `powerreview` (`powerreview.exe` on Windows) once at first use. It accepts stable 0.x versions from 0.22.0 and uses `dnx --yes PowerReview@0.22.0 --` with the machine's configured NuGet sources otherwise. Set an explicit argv prefix to override detection. The persistent client closes after `cli.idle_ms` (120000 by default), on directory change or editor exit. The next request starts a new service. `open` and synchronous API calls run as one-shot commands. For an explicit older executable set `cli.structured = false` to use `execute` and full reads. Set `cli.persistent = false` to disable reuse.
 
 Opening a different PR in an active review creates a separate tab. Native diff tabs share the owning review. `cli.persistent = true` uses `serve` for asynchronous requests. `watcher.sync_seconds` and `inbox.refresh_seconds` enable optional polling. `remember_layout` restores built-in panels, last diff and cursor on explicit close/resume. Native views show pinned snapshots. Optional `codediff`/`diffview` use commit pairs on supported checkouts. Workspace selections support `snacks` and `mini.pick`, falling back to `vim.ui.select`.
 

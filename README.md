@@ -129,8 +129,10 @@ All Lua options with their defaults:
 ```lua
 require("power-review").setup({
   cli = {
-    persistent = false, -- opt in to JSON-RPC for asynchronous requests
-    executable = { "dnx", "--yes", "--add-source", "https://api.nuget.org/v3/index.json", "PowerReview", "--" },
+    executable = "auto", -- compatible powerreview on PATH, else dnx --yes PowerReview@0.22.0 --
+    persistent = true, -- reuse a local service for asynchronous requests
+    structured = true, -- use execute_json; set false with a pre-0.22 executable override
+    idle_ms = 120000, -- close unused service after two minutes (0 disables)
     timeouts = {
       default = 30000,
       open = 60000,
@@ -181,7 +183,7 @@ require("power-review").setup({
     debounce_ms = 200,
     sync_seconds = 0, -- opt-in remote polling; minimum 15 seconds
   },
-  inbox = { refresh_seconds = 0 },
+  inbox = { cache_first = true, refresh_seconds = 0 },
   diagnostics = false,
   remember_layout = true,
 
@@ -336,7 +338,7 @@ All commands are under `:PowerReview`:
 | Command | Description |
 |---------|-------------|
 | `:PowerReview <url>` | Start a review from a PR URL |
-| `:PowerReview inbox [scope] [search]` | Discover PRs; Enter opens, i explains, R refreshes, D deep scan, C cached |
+| `:PowerReview inbox [scope] [search]` | Show cached PRs, then refresh; Enter opens, i explains, R refreshes, D deep scan, C cached. `inbox adaptive` budgets periodic discussion checks. |
 | `:PowerReview mentions [unread]` / `events` / `repos` | Verified mentions, unacknowledged events and checkout inventory |
 | `:PowerReview local staged` / `local working-tree` / `local commit HEAD` / `local main HEAD` | Start a local review |
 | `:PowerReview dashboard` / `catchup` / `checks` | Overview, incremental review, live checks |
@@ -538,6 +540,7 @@ The CLI handles all PR review business logic. The Neovim plugin calls it under t
 ```
 powerreview open --pr-url <url> [--repo-path <path>]
 powerreview session --pr-url <url>
+powerreview session --pr-url <url> --since-revision 42
 powerreview files --pr-url <url>
 powerreview diff --pr-url <url> --file <path> [--format patch|metadata]
 powerreview threads --pr-url <url> [--file <path>]
@@ -593,7 +596,9 @@ For the incremental workspace tools, see the [MCP reference](skills/reviewing-pr
 
 | Tool | Parameters | Description |
 |------|-----------|-------------|
-| `GetReviewSession` | `prUrl` | Get session metadata (PR info, drafts, vote, derived counts) |
+| `GetReviewBrief` | `prUrl` | Start here for compact metadata, progress, capabilities and readiness |
+| `GetSessionUpdate` | `prUrl`, `revision`, `updatedAt?` | Refresh a snapshot with a patch or a full fallback |
+| `GetReviewSession` | `prUrl` | Full snapshot including drafts, vote, threads and derived counts |
 | `ListChangedFiles` | `prUrl` | List all changed files with change types |
 | `GetFileDiff` | `prUrl`, `filePath` | Get unified diff for a specific file |
 | `ListCommentThreads` | `prUrl`, `filePath?` | List remote threads and local drafts |
@@ -634,6 +639,8 @@ The MCP server operates standalone. The Neovim plugin picks up changes by watchi
 ## File Watcher
 
 When enabled (default), PowerReview watches the session JSON file using `vim.uv` filesystem events. When an AI agent modifies the session through the MCP server, the Neovim UI updates automatically -- signs refresh, panels update, and notifications appear for new AI drafts.
+
+The [client protocol](doc/workspace.md#implementing-a-client) supports structured results and revision updates. See the [performance benchmarks](doc/performance.md) for reproducible local measurements.
 
 Configure via:
 

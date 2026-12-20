@@ -57,35 +57,16 @@ public sealed class WorktreeFileService
         if (IsBinaryFile(resolvedPath))
             return ReadFileResult.Error($"Cannot read binary file: '{relativePath}'");
 
-        var allLines = File.ReadAllLines(resolvedPath);
-        var totalLines = allLines.Length;
-
-        // Clamp offset to valid range
-        if (offset < 1) offset = 1;
-        if (offset > totalLines)
-        {
-            return new ReadFileResult
-            {
-                Path = NormalizePath(relativePath),
-                Content = "",
-                TotalLines = totalLines,
-                Offset = offset,
-                Limit = limit,
-            };
-        }
-
-        var startIndex = offset - 1; // Convert to 0-indexed
-        var count = limit.HasValue
-            ? Math.Min(limit.Value, totalLines - startIndex)
-            : totalLines - startIndex;
-
-        var selectedLines = allLines.AsSpan(startIndex, count);
-        var content = string.Join('\n', selectedLines.ToArray());
+        offset = Math.Max(1, offset);
+        var selected = new List<string>();
+        int totalLines = 0;
+        foreach (var line in File.ReadLines(resolvedPath))
+            if (++totalLines >= offset && selected.Count < (limit ?? int.MaxValue)) selected.Add(line);
 
         return new ReadFileResult
         {
             Path = NormalizePath(relativePath),
-            Content = content,
+            Content = string.Join('\n', selected),
             TotalLines = totalLines,
             Offset = offset,
             Limit = limit,
@@ -100,7 +81,8 @@ public sealed class WorktreeFileService
     /// <param name="pattern">Optional glob pattern to filter files (e.g., "*.cs").</param>
     /// <param name="recursive">Whether to list recursively.</param>
     /// <returns>A result containing the directory entries.</returns>
-    public static ListFilesResult ListFiles(string rootPath, string? directory = null, string? pattern = null, bool recursive = false)
+    public static ListFilesResult ListFiles(string rootPath, string? directory = null, string? pattern = null, bool recursive = false,
+        int offset = 0, int? limit = null, CancellationToken ct = default)
     {
         var targetPath = rootPath;
         if (!string.IsNullOrEmpty(directory))
@@ -117,6 +99,12 @@ public sealed class WorktreeFileService
         var normalizedRoot = Path.GetFullPath(rootPath);
         var basePath = directory != null ? NormalizePath(directory) : ".";
         var entries = new List<FileEntry>();
+        int total = 0;
+        bool Include()
+        {
+            ct.ThrowIfCancellationRequested();
+            return total++ >= offset && entries.Count < (limit ?? int.MaxValue);
+        }
 
         if (recursive)
         {
@@ -132,6 +120,7 @@ public sealed class WorktreeFileService
                     if (IsVcsPath(normalizedRelative))
                         continue;
 
+                    if (!Include()) continue;
                     entries.Add(new FileEntry
                     {
                         Name = Path.GetFileName(filePath),
@@ -158,6 +147,7 @@ public sealed class WorktreeFileService
                         continue; // Skip hidden directories like .git
 
                     var relativePath = Path.GetRelativePath(normalizedRoot, dirPath);
+                    if (!Include()) continue;
                     entries.Add(new FileEntry
                     {
                         Name = dirName,
@@ -171,6 +161,7 @@ public sealed class WorktreeFileService
                 foreach (var filePath in Directory.EnumerateFiles(targetPath, searchPattern))
                 {
                     var fileName = Path.GetFileName(filePath);
+                    if (!Include()) continue;
                     var relativePath = Path.GetRelativePath(normalizedRoot, filePath);
                     entries.Add(new FileEntry
                     {
@@ -189,6 +180,7 @@ public sealed class WorktreeFileService
         return new ListFilesResult
         {
             BasePath = basePath,
+            TotalCount = total,
             Entries = entries,
         };
     }
@@ -248,6 +240,7 @@ public sealed class ReadFileResult
 /// </summary>
 public sealed class ListFilesResult
 {
+    public int TotalCount { get; set; }
     public string BasePath { get; set; } = ".";
     public List<FileEntry> Entries { get; set; } = [];
     public string? ErrorMessage { get; set; }

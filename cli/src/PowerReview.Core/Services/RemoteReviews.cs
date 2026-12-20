@@ -6,9 +6,9 @@ namespace PowerReview.Core.Services;
 
 public sealed partial class ReviewService
 {
-    private async Task<(ReviewSession Session, AzDoProvider Azure)> RemoteAsync(string url, CancellationToken ct)
+    private async Task<(ReviewSession Session, AzDoProvider Azure)> RemoteAsync(string url, CancellationToken ct, ReviewSession? loaded = null)
     {
-        var (session, provider) = await ResolveSessionAndProviderAsync(url, ct);
+        var (session, provider) = await ResolveSessionAndProviderAsync(url, ct, loaded);
         return (session, provider as AzDoProvider ?? throw new ReviewServiceException("Requires Azure DevOps."));
     }
 

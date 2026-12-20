@@ -26,7 +26,8 @@ public static class GitOperations
         string? input = null,
         int? maxChars = null,
         bool diffExitCode = false,
-        bool nonInteractive = false)
+        bool nonInteractive = false,
+        Action<string>? nullTerminatedRecord = null)
     {
         var argsList = args.ToList();
         var psi = new ProcessStartInfo
@@ -66,7 +67,8 @@ public static class GitOperations
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeoutMs);
         var token = timeoutCts.Token;
-        var stdoutTask = ReadAsync(process.StandardOutput, maxChars, token);
+        var stdoutTask = nullTerminatedRecord == null ? ReadAsync(process.StandardOutput, maxChars, token)
+            : ReadRecordsAsync(process.StandardOutput, nullTerminatedRecord, token);
         var stderrTask = process.StandardError.ReadToEndAsync(token);
 
         try
@@ -76,14 +78,20 @@ public static class GitOperations
                 await process.StandardInput.WriteAsync(input.AsMemory(), token);
             }
             process.StandardInput.Close();
+            await stdoutTask;
             await process.WaitForExitAsync(token);
-            await Task.WhenAll(stdoutTask, stderrTask);
+            await stderrTask;
         }
         catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); } catch { /* best effort */ }
             ct.ThrowIfCancellationRequested();
             throw new GitException($"Git command timed out after {timeoutMs}ms: git {string.Join(' ', argsList)}");
+        }
+        catch
+        {
+            try { process.Kill(entireProcessTree: true); } catch { /* best effort */ }
+            throw;
         }
 
         if (process.ExitCode != 0 && !(diffExitCode && process.ExitCode == 1))
@@ -96,7 +104,27 @@ public static class GitOperations
         return raw ? stdout : stdout.Trim();
     }
 
-    private static async Task<string> ReadAsync(StreamReader reader, int? maxChars, CancellationToken ct)
+    private static async Task<string> ReadRecordsAsync(StreamReader reader, Action<string> accept, CancellationToken ct)
+    {
+        var buffer = new char[8192];
+        var record = new StringBuilder();
+        int n;
+        while ((n = await reader.ReadAsync(buffer.AsMemory(), ct)) > 0)
+        {
+            int start = 0;
+            while (Array.IndexOf(buffer, '\0', start, n - start) is var end && end >= 0)
+            {
+                accept(record.Length == 0 ? new string(buffer, start, end - start) : record.Append(buffer, start, end - start).ToString());
+                record.Clear();
+                start = end + 1;
+            }
+            record.Append(buffer, start, n - start);
+        }
+        if (record.Length != 0) throw new GitException("Truncated Git record.");
+        return "";
+    }
+
+    internal static async Task<string> ReadAsync(StreamReader reader, int? maxChars, CancellationToken ct)
     {
         if (maxChars == null) return await reader.ReadToEndAsync(ct);
         var result = new StringBuilder();

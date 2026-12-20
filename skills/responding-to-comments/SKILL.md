@@ -10,7 +10,7 @@ compatibility: Requires the PowerReview MCP server connected via stdio. Requires
 
 Start with `GetReviewBrief` and check capabilities before preparing a fix. `GetNewReplies` now reads persistent unread replies even if the last sync delta was empty. Use `GetProposalContext` to check existing revisions and user requests. Use the exact branch returned by `CreateFixBranch`; never guess a branch name. Leave approval, test execution, application and publishing to the human.
 
-A review session must already be open for the PR. If `GetReviewSession` returns an error, ask the user to open the session first:
+A review session must already be open for the PR. If `GetReviewBrief` reports no session, ask the user to open the session first:
 
 ```
 powerreview open --pr-url <url> --repo-path <path>
@@ -88,8 +88,7 @@ Response Progress:
    every thread on a busy PR.
 3. Optionally call `ListCommentThreads` if you need the full thread context for
    threads that aren't in the deltas.
-4. Call `GetReviewSession` to understand the PR context (branches, files, iteration,
-   reviewers, work items, and `metadata`).
+4. Use `GetReviewBrief` for branches, iteration, readiness and `metadata`. Fetch targeted `GetCodeContext` ranges, hunks and discussions as needed. Reserve `GetReviewSession` for missing details such as identity. Batch only independent new findings with `CreateDraftBatch` pinned to the reviewed commit; replies still use `ReplyToThread`.
 
 Use session `metadata` when relevant:
 

@@ -11,7 +11,13 @@ public sealed class ReviewSession
     public const int CurrentVersion = 9;
 
     [JsonPropertyName("revision")]
+    [JsonPropertyOrder(-2)]
     public long Revision { get; set; }
+
+    // Bounded, one-step change descriptor. An unknown writer or a full save
+    // automatically invalidates it. Never used to authorize a mutation.
+    [JsonPropertyName("last_change")]
+    public SessionEdit? LastChange { get; set; }
 
     [JsonPropertyName("local_review")]
     public LocalReview? LocalReview { get; set; }
@@ -102,6 +108,7 @@ public sealed class ReviewSession
     public string CreatedAt { get; set; } = "";
 
     [JsonPropertyName("updated_at")]
+    [JsonPropertyOrder(-1)]
     public string UpdatedAt { get; set; } = "";
 
     /// <summary>

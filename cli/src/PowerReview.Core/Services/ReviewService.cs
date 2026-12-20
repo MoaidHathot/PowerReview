@@ -21,6 +21,7 @@ public sealed partial class ReviewService
     private readonly AzureConnections _connections;
     private readonly FixWorktreeService? _fixWorktreeService;
     private readonly Func<ParsedUrl, string, IProvider> _providerFactory;
+    private readonly GitObjectReader? _objects;
 
     public ReviewService(
         SessionStore store,
@@ -28,7 +29,8 @@ public sealed partial class ReviewService
         PowerReviewConfig config,
         AuthResolver authResolver,
         FixWorktreeService? fixWorktreeService = null,
-        Func<ParsedUrl, string, IProvider>? providerFactory = null)
+        Func<ParsedUrl, string, IProvider>? providerFactory = null,
+        GitObjectReader? objects = null)
     {
         _store = store;
         _sessionService = sessionService;
@@ -37,6 +39,7 @@ public sealed partial class ReviewService
         _connections = new AzureConnections(config, authResolver);
         _fixWorktreeService = fixWorktreeService;
         _providerFactory = providerFactory ?? CreateProvider;
+        _objects = objects;
     }
 
     /// <summary>
@@ -858,16 +861,9 @@ public sealed partial class ReviewService
     /// </summary>
     public SessionQueryResult? GetSession(string prUrl, string? ifModifiedSince = null)
     {
-        var parsed = UrlParser.Parse(prUrl)
-            ?? throw new ReviewServiceException($"Could not parse PR URL: {prUrl}");
-
-        var sessionId = ReviewSession.ComputeId(
-            parsed.ProviderType,
-            parsed.Organization,
-            parsed.Project,
-            parsed.Repository,
-            parsed.PrId);
-
+        var sessionId = SessionIdFor(prUrl);
+        if (ifModifiedSince != null && string.CompareOrdinal(_store.VersionOf(sessionId)?.UpdatedAt, ifModifiedSince) <= 0)
+            return null;
         var path = _store.GetSessionPath(sessionId);
         var session = _store.Load(sessionId);
 
@@ -886,6 +882,37 @@ public sealed partial class ReviewService
             Session = session,
             Path = path,
         };
+    }
+
+    public string? SessionPath(string url, string? ifModifiedSince = null)
+    {
+        var id = SessionIdFor(url);
+        return _store.VersionOf(id) is { } h && (ifModifiedSince == null || string.CompareOrdinal(h.UpdatedAt, ifModifiedSince) > 0)
+            ? _store.GetSessionPath(id) : null;
+    }
+
+    public SessionUpdate? SessionSince(string url, long revision, string? updatedAt = null)
+    {
+        if (revision < 0) throw new ArgumentException("Expected a non-negative session revision.");
+        var id = SessionIdFor(url);
+        var header = _store.VersionOf(id);
+        if (header == null) return null;
+        if (revision == header.Revision && (updatedAt == null || updatedAt == header.UpdatedAt))
+            return new(id, revision, revision, header.UpdatedAt, Unchanged: true);
+        var s = _store.Load(id);
+        if (s == null) return null;
+        if (s.LastChange is not { } edit || edit.PreviousRevision != revision || s.Revision != revision + 1 ||
+            (updatedAt != null && updatedAt != edit.PreviousUpdatedAt) || edit.HistoryStart < 0 || edit.HistoryStart > s.History.Count)
+            return new(id, revision, s.Revision, s.UpdatedAt, Session: s);
+
+        var upsert = new Dictionary<string, DraftOperation>();
+        var removed = new List<string>();
+        foreach (var key in edit.DraftIds)
+            if (s.DraftOperations.TryGetValue(key, out var draft)) upsert[key] = draft;
+            else removed.Add(key);
+        return new(id, revision, s.Revision, s.UpdatedAt, Changes: new(upsert, removed.ToArray(),
+            s.History.Skip(edit.HistoryStart).ToArray(), s.Metadata, edit, edit.ReviewChanged ? s.Review : null,
+            edit.ArchiveChanged ? s.DeletedDrafts : null));
     }
 
     /// <summary>
@@ -1005,9 +1032,12 @@ public sealed partial class ReviewService
     public List<CommentThread>? GetThreads(string prUrl, string? filePath = null)
     {
         var result = GetSession(prUrl);
-        if (result == null) return null;
+        return result == null ? null : ThreadsFor(result.Session, filePath);
+    }
 
-        var threads = result.Session.Threads.Items;
+    public static List<CommentThread> ThreadsFor(ReviewSession session, string? filePath = null)
+    {
+        var threads = session.Threads.Items;
 
         if (filePath != null)
         {
@@ -1030,11 +1060,8 @@ public sealed partial class ReviewService
     /// </summary>
     public ReviewState MarkFileReviewed(string prUrl, string filePath)
     {
+        using var _ = _store.AcquireLock(SessionIdFor(prUrl));
         var session = ResolveSession(prUrl);
-
-        using var _ = _store.AcquireLock(session.Id);
-        session = _store.Load(session.Id)
-            ?? throw new ReviewServiceException($"Session disappeared: {session.Id}");
 
         var file = RequireFile(session, filePath);
         filePath = file.Path;
@@ -1049,7 +1076,7 @@ public sealed partial class ReviewService
         // Remove from changed_since_review if present (file has been re-reviewed)
         session.Review.ChangedSinceReview.RemoveAll(f => f.Replace('\\', '/') == normalized);
 
-        _store.Save(session);
+        _store.SaveProgress(session, session.History.Count - 1);
         return session.Review;
     }
 
@@ -1058,18 +1085,15 @@ public sealed partial class ReviewService
     /// </summary>
     public ReviewState UnmarkFileReviewed(string prUrl, string filePath)
     {
+        using var _ = _store.AcquireLock(SessionIdFor(prUrl));
         var session = ResolveSession(prUrl);
-
-        using var _ = _store.AcquireLock(session.Id);
-        session = _store.Load(session.Id)
-            ?? throw new ReviewServiceException($"Session disappeared: {session.Id}");
 
         var normalized = FindChangedFile(session, filePath)?.Path ?? filePath.Replace('\\', '/');
         session.Review.ReviewedFiles.RemoveAll(f => f.Replace('\\', '/') == normalized);
         session.Review.Checkpoints.Remove(normalized);
         session.History.Add(new(Timestamp(), "unreviewed", normalized, session.Iteration.SourceCommit));
 
-        _store.Save(session);
+        _store.SaveProgress(session, session.History.Count - 1);
         return session.Review;
     }
 
@@ -1078,18 +1102,15 @@ public sealed partial class ReviewService
     /// </summary>
     public ReviewState MarkAllFilesReviewed(string prUrl)
     {
+        using var _ = _store.AcquireLock(SessionIdFor(prUrl));
         var session = ResolveSession(prUrl);
-
-        using var _ = _store.AcquireLock(session.Id);
-        session = _store.Load(session.Id)
-            ?? throw new ReviewServiceException($"Session disappeared: {session.Id}");
 
         foreach (var file in session.Files) Stamp(session, file, null);
 
         session.Review.ReviewedFiles = session.Files.Select(f => f.Path).ToList();
         session.Review.ChangedSinceReview.Clear();
 
-        _store.Save(session);
+        _store.SaveProgress(session, session.History.Count - session.Files.Count);
         return session.Review;
     }
 
@@ -1151,7 +1172,7 @@ public sealed partial class ReviewService
     /// Used by operations that need both.
     /// </summary>
     private async Task<(ReviewSession Session, IProvider Provider)> ResolveSessionAndProviderAsync(
-        string prUrl, CancellationToken ct)
+        string prUrl, CancellationToken ct, ReviewSession? loaded = null)
     {
         var parsed = UrlParser.Parse(prUrl)
             ?? throw new ReviewServiceException($"Could not parse PR URL: {prUrl}");
@@ -1163,7 +1184,7 @@ public sealed partial class ReviewService
             parsed.Repository,
             parsed.PrId);
 
-        var session = _store.Load(sessionId)
+        var session = loaded ?? _store.Load(sessionId)
             ?? throw new ReviewServiceException(
                 $"No session found for PR {prUrl}. Run 'powerreview open --pr-url {prUrl}' first.");
 
@@ -1196,21 +1217,24 @@ public sealed partial class ReviewService
     }
 
     /// <summary>
-    /// Resolve a PR URL to its session (no auth needed).
+    /// Resolve a PR URL to its session ID (no auth or session read needed).
     /// </summary>
-    private ReviewSession ResolveSession(string prUrl)
+    private static string SessionIdFor(string prUrl)
     {
         var parsed = UrlParser.Parse(prUrl)
             ?? throw new ReviewServiceException($"Could not parse PR URL: {prUrl}");
 
-        var sessionId = ReviewSession.ComputeId(
+        return ReviewSession.ComputeId(
             parsed.ProviderType,
             parsed.Organization,
             parsed.Project,
             parsed.Repository,
             parsed.PrId);
+    }
 
-        return _store.Load(sessionId)
+    private ReviewSession ResolveSession(string prUrl)
+    {
+        return _store.Load(SessionIdFor(prUrl))
             ?? throw new ReviewServiceException(
                 $"No session found for PR {prUrl}. Run 'powerreview open --pr-url {prUrl}' first.");
     }

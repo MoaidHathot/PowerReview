@@ -8,6 +8,10 @@
 -- Add plugin root to rtp so lua/ and plugin/ are found
 local plugin_root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.rtp:prepend(plugin_root)
+if vim.env.POWERREVIEW_TEST_NUI then
+  vim.opt.rtp:prepend(vim.env.POWERREVIEW_TEST_NUI)
+  require("nui.tree")
+end
 
 -- Add tests/ to Lua package path so tests can require("tests.nvim.*")
 package.path = plugin_root .. "/tests/?.lua;" .. plugin_root .. "/tests/?/init.lua;" .. package.path

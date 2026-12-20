@@ -4,6 +4,19 @@
 --- without any business logic or side effects.
 local M = {}
 
+-- Session snapshots are immutable. Key by object as well as revision: two tabs
+-- may hold different snapshots of the same PR, including after a re-open.
+local indexes = setmetatable({}, { __mode = "k" })
+local function norm(path)
+  return ((path or ""):gsub("\\", "/"))
+end
+
+local function add(map, key, value)
+  local bucket = map[key] or {}
+  map[key] = bucket
+  bucket[#bucket + 1] = value
+end
+
 -- ============================================================================
 -- Draft helpers
 -- ============================================================================
@@ -13,15 +26,7 @@ local M = {}
 ---@param file_path string
 ---@return PowerReview.DraftComment[]
 function M.get_drafts_for_file(session, file_path)
-  local file_drafts = {}
-  local norm_path = file_path:gsub("\\", "/")
-  for _, draft in ipairs(session.drafts or {}) do
-    local dp = (draft.file_path or ""):gsub("\\", "/")
-    if dp == norm_path then
-      table.insert(file_drafts, draft)
-    end
-  end
-  return file_drafts
+  return M.index(session).drafts[norm(file_path)] or {}
 end
 
 --- Get a single draft by ID.
@@ -29,18 +34,17 @@ end
 ---@param draft_id string
 ---@return PowerReview.DraftComment|nil
 function M.get_draft(session, draft_id)
-  for _, draft in ipairs(session.drafts or {}) do
-    if draft.id == draft_id then
-      return draft
-    end
-  end
-  return nil
+  return M.index(session).by_id[draft_id]
 end
 
 --- Get draft comment/reply counts by status, with action counts separate.
 ---@param session PowerReview.ReviewSession
 ---@return table { draft: number, pending: number, submitted: number, total: number }
 function M.get_draft_counts(session)
+  return M.index(session).counts
+end
+
+local function draft_counts(session)
   local counts = {
     draft = 0,
     pending = 0,
@@ -134,12 +138,7 @@ end
 ---@param action_id string
 ---@return PowerReview.DraftAction|nil
 function M.get_draft_action(session, action_id)
-  for _, action in ipairs(session.draft_actions or {}) do
-    if action.id == action_id then
-      return action
-    end
-  end
-  return nil
+  return M.index(session).actions[action_id]
 end
 
 -- ============================================================================
@@ -151,18 +150,7 @@ end
 ---@param file_path string
 ---@return PowerReview.CommentThread[]
 function M.get_threads_for_file(session, file_path)
-  local threads = session.threads or {}
-  local file_threads = {}
-  local norm_path = file_path:gsub("\\", "/")
-  for _, thread in ipairs(threads) do
-    if thread.file_path then
-      local tp = thread.file_path:gsub("\\", "/")
-      if tp == norm_path then
-        table.insert(file_threads, thread)
-      end
-    end
-  end
-  return file_threads
+  return M.index(session).threads[norm(file_path)] or {}
 end
 
 -- ============================================================================
@@ -182,6 +170,10 @@ end
 ---@param session PowerReview.ReviewSession
 ---@return table<number, string> bucket_by_comment_id Empty if no deltas / silent priming.
 function M.get_new_replies_lookup(session)
+  return M.index(session).lookup
+end
+
+local function reply_lookup(session)
   local lookup = {}
   local deltas = session.unread or session.last_deltas
   if type(deltas) ~= "table" then
@@ -236,12 +228,97 @@ end
 ---@param lookup? table<number, string> Optional precomputed lookup
 ---@return number
 function M.count_new_replies_for_file(session, file_path, lookup)
-  lookup = lookup or M.get_new_replies_lookup(session)
+  local index = M.index(session)
+  if not lookup or lookup == index.lookup then
+    return index.unread[norm(file_path)] or 0
+  end
   local total = 0
   for _, t in ipairs(M.get_threads_for_file(session, file_path)) do
     total = total + M.count_new_replies_on_thread(lookup, t)
   end
   return total
+end
+
+-- Returned tables are read-only views. Reuse the remote side on draft-only
+-- changes without retaining older sessions or chains of previous revisions.
+function M.index(session, previous)
+  local index = indexes[session]
+  if index and index.revision == session.revision then
+    return index
+  end
+  local base = previous and indexes[previous]
+  index =
+    { revision = session.revision, drafts = {}, by_id = {}, actions = {}, replies = {}, counts = draft_counts(session) }
+  for _, d in ipairs(session.drafts or {}) do
+    add(index.drafts, norm(d.file_path), d)
+    if d.id then
+      index.by_id[d.id] = d
+    end
+    if d.thread_id then
+      add(index.replies, d.thread_id, d)
+    end
+  end
+  for _, d in ipairs(session.draft_actions or {}) do
+    if d.id then
+      index.actions[d.id] = d
+    end
+  end
+  if
+    base
+    and session.files == previous.files
+    and session.threads == previous.threads
+    and session.unread == previous.unread
+    and session.last_deltas == previous.last_deltas
+  then
+    for _, field in ipairs({ "files", "threads", "thread_ids", "lookup", "unread", "active", "resolved" }) do
+      index[field] = base[field]
+    end
+  else
+    index.files, index.threads, index.thread_ids = {}, {}, {}
+    index.lookup, index.unread, index.active, index.resolved = reply_lookup(session), {}, {}, {}
+    for _, f in ipairs(session.files or {}) do
+      index.files[norm(f.path)] = f
+    end
+    for _, t in ipairs(session.threads or {}) do
+      if t.id then
+        index.thread_ids[t.id] = t
+      end
+      if t.file_path then
+        local path = norm(t.file_path)
+        add(index.threads, path, t)
+        if next(index.lookup) then
+          index.unread[path] = (index.unread[path] or 0) + M.count_new_replies_on_thread(index.lookup, t)
+        end
+        if t.line_start and t.line_start > 0 and not t.is_deleted then
+          local status = (t.status or "active"):lower()
+          local counts = (status == "active" or status == "pending") and index.active or index.resolved
+          counts[path] = (counts[path] or 0) + 1
+        end
+      end
+    end
+  end
+  if
+    base
+    and session.reviewed_files == previous.reviewed_files
+    and session.changed_since_review == previous.changed_since_review
+  then
+    index.reviewed, index.changed = base.reviewed, base.changed
+  else
+    index.reviewed, index.changed = {}, {}
+    for _, path in ipairs(session.reviewed_files or {}) do
+      index.reviewed[norm(path)] = true
+    end
+    for _, path in ipairs(session.changed_since_review or {}) do
+      index.changed[norm(path)] = true
+    end
+  end
+  indexes[session] = index
+  return index
+end
+
+function M.file_counts(session, file_path)
+  local index, path = M.index(session), norm(file_path)
+  return index.active[path] or 0, index.resolved[path] or 0, index.drafts[path] and #index.drafts[path] or 0
 end
 
 -- ============================================================================
@@ -296,13 +373,7 @@ end
 ---@param file_path string
 ---@return boolean
 function M.is_file_reviewed(session, file_path)
-  local norm_path = file_path:gsub("\\", "/")
-  for _, reviewed in ipairs(session.reviewed_files or {}) do
-    if reviewed:gsub("\\", "/") == norm_path then
-      return true
-    end
-  end
-  return false
+  return M.index(session).reviewed[norm(file_path)] == true
 end
 
 --- Check if a file has changes since the last reviewed iteration.
@@ -312,13 +383,7 @@ end
 ---@param file_path string
 ---@return boolean
 function M.is_file_changed_since_review(session, file_path)
-  local norm_path = file_path:gsub("\\", "/")
-  for _, changed in ipairs(session.changed_since_review or {}) do
-    if changed:gsub("\\", "/") == norm_path then
-      return true
-    end
-  end
-  return false
+  return M.index(session).changed[norm(file_path)] == true
 end
 
 --- Get the review status of a file for display purposes.

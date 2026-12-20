@@ -15,6 +15,10 @@ public sealed class WorkspaceTools
     [McpServerTool, Description("Compact review metadata, commit, capabilities, blockers and separate human/agent progress. Prefer over full session.")]
     public static string GetReviewBrief(ReviewService service, string prUrl) => Read(() => service.GetBrief(prUrl));
 
+    [McpServerTool, Description("Refresh a cached session from its revision and updatedAt. Returns unchanged, a one-step patch or the full snapshot. Use GetReviewBrief for an initial overview.")]
+    public static string GetSessionUpdate(ReviewService service, string prUrl, long revision, string? updatedAt = null) =>
+        Read(() => service.SessionSince(prUrl, revision, updatedAt) ?? throw new ReviewServiceException("Session not found."));
+
     [McpServerTool, Description("Files needing attention, replies, stale drafts and findings to revisit since review. Cached: sync first.")]
     public static Task<string> GetReviewDelta(ReviewService service, string prUrl, CancellationToken ct, string? agent = null,
         int offset = 0, int limit = 50) => Query(async () =>
@@ -74,7 +78,7 @@ public sealed class WorkspaceTools
         return ResultPage<object>.From(results, offset, limit);
     });
 
-    [McpServerTool, Description("Create up to 100 local AI comments with optional structured findings. All or none. No approvals.")]
+    [McpServerTool, Description("Prefer for multiple findings. Create up to 100 local AI comments atomically. Pass the reviewed commit and each comment's authorName. Returns ordered draft IDs; no approvals.")]
     public static string CreateDraftBatch(SessionService service, string prUrl, CreateDraftOperationRequest[] comments, string? commit = null) =>
         Read(() => new { ids = service.CreateDraftBatch(ToolHelpers.ResolveSessionId(prUrl), comments, DraftAuthor.Ai, commit) });
 
@@ -82,14 +86,14 @@ public sealed class WorkspaceTools
     public static string RecordFollowUp(ReviewService service, string prUrl, string draftId, string outcome) =>
         Read(() => service.FollowUp(prUrl, draftId, outcome, true));
 
-    [McpServerTool, Description("List Azure DevOps PRs awaiting attention across configured projects and teams.")]
+    [McpServerTool, Description("List Azure DevOps PRs across projects and teams. Use cached for paging, fast for listings, adaptive for polling or deep for full verification.")]
     public static Task<string> GetPullRequestInbox(InboxService inbox, CancellationToken ct, string? organization = null,
         string? project = null, string scope = "all", string? search = null, int offset = 0, int limit = 30,
         string? refresh = null, string? state = null, string mode = "all", string sort = "attention", int[]? hintPrs = null, bool checks = false) => Query(async () =>
     {
         var depth = refresh ?? (scope is "mentioned" or "subscribed" || hintPrs?.Length > 0 ? "deep" : "fast");
         var result = await inbox.DiscoverAsync(new(organization, project, scope, search, sort, depth, mode, state, HintPrs: hintPrs, Checks: checks), ct);
-        return new { result.Warnings, result.Cursor, result.LastRefresh, result.Pending, items = ResultPage<InboxItem>.From(result.Items, offset, limit) };
+        return new { result.Warnings, result.Cursor, result.LastRefresh, result.Pending, result.ReusedActivity, result.BudgetDeferred, items = ResultPage<InboxItem>.From(result.Items, offset, limit) };
     });
 
     [McpServerTool, Description("Find verified Azure identity mentions, including PRs without a session or reviewer assignment.")]

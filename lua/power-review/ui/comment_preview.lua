@@ -81,13 +81,7 @@ function M.build(item, session)
     add("")
 
     -- Full thread with all comments
-    local full_thread = nil
-    for _, t in ipairs(session.threads or {}) do
-      if t.id == item.thread_id then
-        full_thread = t
-        break
-      end
-    end
+    local full_thread = helpers.index(session).thread_ids[item.thread_id]
 
     if full_thread and full_thread.comments then
       for ci, comment in ipairs(full_thread.comments) do
@@ -122,12 +116,7 @@ function M.build(item, session)
     end
 
     -- Reply drafts
-    local reply_drafts = {}
-    for _, draft in ipairs(session.drafts or {}) do
-      if draft.thread_id == item.thread_id then
-        table.insert(reply_drafts, draft)
-      end
-    end
+    local reply_drafts = helpers.index(session).replies[item.thread_id] or {}
 
     if #reply_drafts > 0 then
       add(string.rep("─", 60), "Comment")

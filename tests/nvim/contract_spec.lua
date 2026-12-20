@@ -77,6 +77,10 @@ table.insert(tests, {
         return pr.get_current_session().drafts[1].status == "pending"
       end, "second atomic change missed")
       local actual = pr.get_current_session()
+      assert(
+        actual.files == staged.files and actual.threads == staged.threads,
+        "draft-only patch reloaded entire snapshot"
+      )
       assert(require("power-review.session_helpers").get_draft_counts(actual).pending == 1)
       local signs = require("power-review.ui.signs")
       assert(#signs.build_indicators(actual, "space here.txt", "left") == 1)
@@ -121,6 +125,7 @@ table.insert(tests, {
     for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
       require("power-review.watcher").stop(require("power-review.tabs").current(tab))
     end
+    require("power-review.rpc").stop()
     vim.cmd("tcd " .. vim.fn.fnameescape(orig))
     vim.env.XDG_DATA_HOME, vim.env.XDG_CONFIG_HOME = data, config
     vim.fn.delete(root, "rf")

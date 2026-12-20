@@ -100,6 +100,86 @@ public sealed class DiscoveryEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task AdaptiveActivityVerifiesHintsRetriesAndChangesAndRotatesEvenWithoutNewCommits()
+    {
+        var clock = new Clock();
+        _config.Discovery.ActivityBudget = 1;
+        var inbox = new InboxService(new AzureConnections(_config, new AuthResolver(_config.Auth), new FakeHttp(Respond)), _sessions, _config, clock);
+        var q = new DiscoveryQuery("org", "proj", Mode: "reviewer", Refresh: "adaptive");
+        var first = await inbox.DiscoverAsync(q);
+        Assert.True(_threadCalls > 1);
+        _threadCalls = 0;
+        var second = await inbox.DiscoverAsync(q);
+        Assert.Equal(0, _threadCalls);
+        Assert.True(second.ReusedActivity > 0);
+        Assert.Empty(second.Events);
+        Assert.Equal(first.Items.Select(i => i.Id).Order(), second.Items.Select(i => i.Id).Order());
+        // A mail hint for a previously negative PR with the SAME source commit.
+        _mentioned.Add(3);
+        _threadsOffline = true;
+        var failed = await inbox.DiscoverAsync(q with { HintPrs = [3] });
+        Assert.Contains(3, failed.PendingIds!);
+        _threadsOffline = false;
+        var retry = await inbox.DiscoverAsync(q);
+        Assert.Contains(retry.Items, i => i.Id == 3 && i.Mentions.Length == 1);
+        Assert.Empty(retry.PendingIds!);
+        _assigned.Add(3);
+        _threadCalls = 0;
+        await inbox.DiscoverAsync(q);
+        Assert.Equal(1, _threadCalls);
+        _threadCalls = 0;
+        clock.Now += TimeSpan.FromHours(2);
+        var due = await inbox.DiscoverAsync(q);
+        Assert.Equal(1, _threadCalls);
+        Assert.True(due.BudgetDeferred > 0);
+        Assert.Equal(due.BudgetDeferred - 1, (await inbox.DiscoverAsync(q)).BudgetDeferred);
+        _threadCalls = 0;
+        await inbox.DiscoverAsync(q with { Refresh = "deep" });
+        Assert.True(_threadCalls > 1);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task ConcurrentListingsShareTheCapWithSweepAndPreservePagination()
+    {
+        _config.Discovery.Concurrency = 2;
+        _config.Discovery.MentionSweepPageSize = 1;
+        using var http = new ConcurrentLists(new FakeHttp(Respond));
+        var inbox = new InboxService(new AzureConnections(_config, new AuthResolver(_config.Auth), http), _sessions, _config);
+        var result = await inbox.DiscoverAsync(new("org", "proj", Refresh: "adaptive"));
+        Assert.Empty(result.Warnings);
+        Assert.Equal(2, http.Peak);
+        Assert.Equal(1, result.Sweep?.Skip);
+        Assert.Contains(result.Items, i => i.Id == 7);
+        Assert.Contains(result.Items, i => i.Id == 6);
+    }
+
+    private sealed class ConcurrentLists(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        private int _active;
+        public int Peak;
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/pullrequests")) return await base.SendAsync(request, ct);
+            var active = Interlocked.Increment(ref _active);
+            try
+            {
+                if (active >= 2) _started.TrySetResult();
+                if (active > Peak) Interlocked.Exchange(ref Peak, active);
+                await _started.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                return await base.SendAsync(request, ct);
+            }
+            finally { Interlocked.Decrement(ref _active); }
+        }
+    }
+
+    [Fact]
     public async Task MatchesOrchestraScopeUnionRetainsHintsAndSeparatesAuthorHealth()
     {
         var query = new DiscoveryQuery("org", "proj", Mode: "reviewer", Refresh: "deep", HintPrs: [1, 5, 8]);

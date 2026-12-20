@@ -20,18 +20,8 @@ function M.check()
   end
 
   -- 2. CLI tool reachability
-  local config = require("power-review.config")
-  local cli_cfg = config.get().cli or {}
-  local executable = cli_cfg.executable
-  local cli_cmd
-  if type(executable) == "table" then
-    cli_cmd = table.concat(executable, " ")
-  else
-    cli_cmd = executable or "powerreview"
-  end
-
-  -- Try to run the CLI with --version or just invoke it
-  local cli_test_args = type(executable) == "table" and vim.deepcopy(executable) or { executable or "powerreview" }
+  local cli_test_args = require("power-review.cli").command_prefix()
+  local cli_cmd = table.concat(cli_test_args, " ")
   table.insert(cli_test_args, "--version")
 
   local cli_result = run(cli_test_args)

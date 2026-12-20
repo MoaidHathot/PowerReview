@@ -13,6 +13,18 @@ public sealed class DiscoveryConfig
     public int MentionSweepPageSize { get; set; } = 40;
     [JsonPropertyName("concurrency")]
     public int Concurrency { get; set; } = 6;
+    [JsonPropertyName("adaptive_refresh")]
+    public bool AdaptiveRefresh { get; set; }
+    [JsonPropertyName("activity_budget")]
+    public int ActivityBudget { get; set; } = 40;
+    [JsonPropertyName("active_minutes")]
+    public int ActiveMinutes { get; set; } = 5;
+    [JsonPropertyName("reviewed_minutes")]
+    public int ReviewedMinutes { get; set; } = 15;
+    [JsonPropertyName("subscription_minutes")]
+    public int SubscriptionMinutes { get; set; } = 30;
+    [JsonPropertyName("inactive_draft_minutes")]
+    public int InactiveDraftMinutes { get; set; } = 90;
     [JsonPropertyName("include_drafts")]
     public bool IncludeDrafts { get; set; } = true;
     [JsonPropertyName("stale_reviewer_hours")]
@@ -28,6 +40,8 @@ public sealed class DiscoveryConfig
             throw new ArgumentException("query_strategy must be auto, targeted or project.");
         if (MentionSweepPageSize is < 0 or > 100 || Concurrency is < 1 or > 16 || StaleReviewerHours < 1 || StaleDraftHours < 1)
             throw new ArgumentException("Discovery requires a sweep size of 0..100, concurrency 1..16 and positive stale thresholds.");
+        if (ActivityBudget < 1 || new[] { ActiveMinutes, ReviewedMinutes, SubscriptionMinutes, InactiveDraftMinutes }.Any(m => m is < 1 or > 1440))
+            throw new ArgumentException("Set a positive activity_budget and adaptive refresh intervals in 1..1440 minutes.");
         var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var rule in Repositories)
         {

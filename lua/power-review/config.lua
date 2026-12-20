@@ -14,12 +14,10 @@ local function defaults()
   return {
     -- CLI tool configuration
     cli = {
-      persistent = false, -- Use the optional JSON-RPC service for asynchronous requests.
-      executable = { "dnx", "--yes", "--add-source", "https://api.nuget.org/v3/index.json", "PowerReview", "--" },
-      -- CLI executable command; uses .NET 10 dnx runner by default.
-      -- --yes: skip interactive confirmation prompts.
-      -- --add-source: ensure nuget.org is always available (repos with custom nuget.config may hide it).
-      -- Can be a string (e.g., "powerreview") or a table for multi-arg commands.
+      persistent = true, -- Reuse the CLI for asynchronous requests.
+      idle_ms = 120000, -- Close an unused service; zero disables idle shutdown.
+      structured = true, -- Set false for explicit pre-0.22 CLI overrides.
+      executable = "auto", -- Compatible PATH tool or pinned dnx. Strings/argv override detection.
 
       -- Timeout values for CLI operations (milliseconds).
       timeouts = {
@@ -140,7 +138,7 @@ local function defaults()
       debounce_ms = 200, -- Debounce delay before reloading session on file change
       sync_seconds = 0, -- Opt-in remote refresh
     },
-    inbox = { refresh_seconds = 0 },
+    inbox = { cache_first = true, refresh_seconds = 0 },
     diagnostics = false,
     remember_layout = true,
 

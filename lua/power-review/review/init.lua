@@ -421,16 +421,11 @@ end
 ---@param file_path string
 ---@return table threads
 function M.get_threads_for_file(session, file_path)
-  local all = M.get_all_threads(session)
-  local filtered = {}
-  local norm_path = file_path:gsub("\\", "/")
-  for _, thread in ipairs(all) do
-    local tp = (thread.file_path or ""):gsub("\\", "/")
-    if tp == norm_path then
-      table.insert(filtered, thread)
-    end
-  end
-  return filtered
+  local helpers = require("power-review.session_helpers")
+  return M.get_all_threads({
+    threads = helpers.get_threads_for_file(session, file_path),
+    drafts = helpers.get_drafts_for_file(session, file_path),
+  })
 end
 
 --- Get structured file diff data from the CLI.
@@ -612,15 +607,7 @@ function M._navigate_to_review(session)
 end
 
 function M.reload_async(pr_url, callback)
-  cli.get_session(pr_url, function(err, updated)
-    if updated then
-      require("power-review")._set_current_session(updated)
-      watcher.render(require("power-review.tabs").current())
-    end
-    if callback then
-      callback(err)
-    end
-  end)
+  watcher.reload(pr_url, callback)
 end
 
 --- Reload the current session from CLI after a mutation.

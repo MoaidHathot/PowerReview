@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.Text.Json;
+using System.Threading.Channels;
 using PowerReview.Cli.Commands;
 
 namespace PowerReview.Cli;
@@ -47,63 +48,131 @@ internal sealed class ClientHost(RootCommand root, ServiceFactory services)
         {
             var parsed = root.Parse(Normalize(args));
             if (parsed.Errors.Count > 0) return CliOutput.WriteUsageError(string.Join("; ", parsed.Errors.Select(e => e.Message)));
-            return await parsed.InvokeAsync(new InvocationConfiguration { EnableDefaultExceptionHandler = false }, ct);
+            return await parsed.InvokeAsync(new InvocationConfiguration
+            {
+                EnableDefaultExceptionHandler = false,
+                Output = CliOutput.Output,
+                Error = CliOutput.Error,
+            }, ct);
         }
         catch (ArgumentException ex) { return CliOutput.WriteUsageError(ex.Message); }
         catch (Exception ex) { return CliOutput.WriteError(ex.Message); }
         finally { CliOutput.Format = "json"; }
     }
 
-    internal async Task ServeAsync(TextReader input, TextWriter output)
+    private sealed record Work(JsonElement? Id, string[] Args, string? Stdin, bool Structured, CancellationTokenSource Deadline);
+
+    // Legacy execute stays FIFO. Structured requests opt into independent local
+    // and slow lanes. Session locks and revision checks span both lanes/clients.
+    private static bool Slow(string[] args) => args[0] switch
     {
-        // One request at a time, one compact JSON-RPC response per line. Never
-        // spawn another CLI or allow a body-stdin option to consume the transport.
-        var options = new JsonSerializerOptions(CliOutput.JsonOptions)
+        "inbox" or "mentions" or "discover" => !args.Contains("--cached") && !args.Contains("cached"),
+        "comment" => args.ElementAtOrDefault(1) is "update-remote" or "delete-remote",
+        "open" or "sync" or "refresh" or "check-iteration" or "vote" or "submit" or "close" or "checks"
+            or "repos" or "pr" or "proposal" or "fix-worktree" or "doctor" or "thread-status"
+            or "update-description" or "read-file" or "file-content" or "diff" or "context" or "hunks" => true,
+        _ => false,
+    };
+
+    internal async Task ServeAsync(TextReader input, Stream output)
+    {
+        var options = new JsonSerializerOptions(CliOutput.JsonOptions) { WriteIndented = false };
+        var legacy = new JsonSerializerOptions(options)
         {
-            WriteIndented = false,
             DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.Never
         };
-        while (await input.ReadLineAsync() is { } line)
+        using var gate = new SemaphoreSlim(1);
+        async Task Send(object message, bool structured = false)
         {
-            JsonElement? id = null;
-            object response;
+            var payload = JsonSerializer.SerializeToUtf8Bytes(message, structured ? options : legacy);
+            await gate.WaitAsync();
             try
             {
-                var request = JsonSerializer.Deserialize<JsonElement>(line);
-                if (request.TryGetProperty("id", out var requestId)) id = requestId;
-                if (request.GetProperty("jsonrpc").GetString() != "2.0") throw new ArgumentException("Expected JSON-RPC 2.0");
-                var method = request.GetProperty("method").GetString();
-                if (method == "contract") response = new { jsonrpc = "2.0", id, result = CommandBuilder.Describe(root) };
-                else if (method == "execute")
+                await output.WriteAsync(payload);
+                output.WriteByte((byte)'\n');
+                await output.FlushAsync();
+            }
+            finally { gate.Release(); }
+        }
+
+        async Task Drain(ChannelReader<Work> reader, ClientHost host)
+        {
+            await foreach (var work in reader.ReadAllAsync())
+            {
+                using var deadline = work.Deadline;
+                using var io = new CliOutput.Request(work.Structured, work.Stdin);
+                CliOutput.Current.Value = io;
+                var code = deadline.IsCancellationRequested ? CliOutput.WriteError("Request expired in queue.")
+                    : await host.RunAsync(work.Args, deadline.Token);
+                if (work.Id == null) continue;
+                var result = new { code, io.Data, stdout = io.Output.ToString(), stderr = io.Error.ToString() };
+                try
                 {
+                    if (work.Structured)
+                        await Send(new { jsonrpc = "2.0", work.Id, result }, true);
+                    else
+                        await Send(new { jsonrpc = "2.0", work.Id, result = new { code, result.stdout, result.stderr } });
+                }
+                catch (Exception ex) when (ex is not IOException)
+                {
+                    // Lazy results can fail while serializing. Do not strand the
+                    // rest of the lane, or automatically repeat the operation.
+                    await Send(new { jsonrpc = "2.0", work.Id, error = new { code = -32603, message = ex.Message } });
+                }
+            }
+        }
+
+        var local = Channel.CreateBounded<Work>(64);
+        var remote = Channel.CreateBounded<Work>(16);
+        using var other = new ServiceFactory();
+        var fastTasks = Drain(local.Reader, this);
+        var slowTasks = Drain(remote.Reader, new ClientHost(CommandBuilder.Build(other), other));
+        try
+        {
+            while (await input.ReadLineAsync() is { } line)
+            {
+                JsonElement? id = null;
+                try
+                {
+                    var request = JsonSerializer.Deserialize<JsonElement>(line);
+                    if (request.TryGetProperty("id", out var requestId)) id = requestId;
+                    if (request.GetProperty("jsonrpc").GetString() != "2.0") throw new ArgumentException("Expected JSON-RPC 2.0");
+                    var method = request.GetProperty("method").GetString();
+                    if (method == "contract")
+                    {
+                        if (id != null) await Send(new { jsonrpc = "2.0", id, result = CommandBuilder.Describe(root) });
+                        continue;
+                    }
+                    if (method is not ("execute" or "execute_json"))
+                    {
+                        if (id != null) await Send(new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Unknown method" } });
+                        continue;
+                    }
                     var parameters = request.GetProperty("params");
                     var args = parameters.GetProperty("args").Deserialize<string[]>() ?? [];
-                    if (args.Length == 0 || args[0] is "mcp" or "serve" or "watch") throw new ArgumentException("Expected a one-shot command.");
+                    if (args.Length == 0 || args.Any(a => a == null) || args[0] is "mcp" or "serve" or "watch") throw new ArgumentException("Expected a one-shot command.");
                     var stdin = parameters.TryGetProperty("stdin", out var body) ? body.GetString() : null;
                     var timeout = parameters.TryGetProperty("timeout_ms", out var ms) ? ms.GetInt32() : 600_000;
-                    using var cancel = new CancellationTokenSource(timeout);
-                    using var data = new StringReader(stdin ?? "");
-                    using var stdout = new StringWriter();
-                    using var stderr = new StringWriter();
-                    var original = (Console.In, Console.Out, Console.Error);
-                    int code;
-                    try
+                    var structured = method == "execute_json";
+                    var lane = structured && Slow(args) ? remote : local;
+                    var work = new Work(id, args, stdin, structured, new CancellationTokenSource(timeout));
+                    if (!lane.Writer.TryWrite(work))
                     {
-                        Console.SetIn(data); Console.SetOut(stdout); Console.SetError(stderr);
-                        code = await RunAsync(args, cancel.Token);
+                        work.Deadline.Dispose();
+                        if (id != null) await Send(new { jsonrpc = "2.0", id, error = new { code = -32000, message = "Queue full; command not started." } });
                     }
-                    finally { Console.SetIn(original.In); Console.SetOut(original.Out); Console.SetError(original.Error); }
-                    response = new { jsonrpc = "2.0", id, result = new { code, stdout = stdout.ToString(), stderr = stderr.ToString() } };
                 }
-                else response = new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Unknown method" } };
-                if (id == null) continue;
+                catch (Exception ex) when (ex is not IOException)
+                {
+                    await Send(new { jsonrpc = "2.0", id, error = new { code = ex is JsonException ? -32700 : -32602, message = ex.Message } });
+                }
             }
-            catch (Exception ex)
-            {
-                response = new { jsonrpc = "2.0", id, error = new { code = ex is JsonException ? -32700 : -32602, message = ex.Message } };
-            }
-            await output.WriteLineAsync(JsonSerializer.Serialize(response, options));
-            await output.FlushAsync();
+        }
+        finally
+        {
+            local.Writer.Complete();
+            remote.Writer.Complete();
+            await Task.WhenAll(fastTasks, slowTasks);
         }
     }
 }

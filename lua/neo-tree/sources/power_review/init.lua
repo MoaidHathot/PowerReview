@@ -208,13 +208,27 @@ end
 
 --- Utility: called by PowerReview when session data changes (files refresh, drafts change, etc.)
 --- External code can call this to trigger a neo-tree refresh.
-M.refresh_if_visible = function()
+M.refresh_if_visible = function(paths)
   local ok, mgr = pcall(require, "neo-tree.sources.manager")
   if not ok then
     return
   end
   local state = mgr.get_state(M.name)
   if state and state.winid and vim.api.nvim_win_is_valid(state.winid) then
+    local root = paths and state.tree and state.tree:get_node("pr_root")
+    if root and root.extra and renderer.redraw then
+      local session = require("power-review").get_current_session()
+      local helpers = require("power-review.session_helpers")
+      root.extra.draft_counts = helpers.get_draft_counts(session)
+      for path in pairs(paths) do
+        local node = state.tree:get_node("file:" .. path)
+        if node and node.extra then
+          node.extra.draft_count = #helpers.get_drafts_for_file(session, path)
+        end
+      end
+      renderer.redraw(state)
+      return
+    end
     mgr.refresh(M.name)
   else
     -- Mark dirty so it refreshes when next shown

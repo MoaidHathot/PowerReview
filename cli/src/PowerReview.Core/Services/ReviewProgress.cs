@@ -95,11 +95,12 @@ public sealed partial class ReviewService
     public ReviewState MarkAgentReviewed(string url, string agent, IEnumerable<string> files, string expectedCommit)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agent);
-        using var lck = _store.AcquireLock(ResolveSession(url).Id);
+        using var lck = _store.AcquireLock(SessionIdFor(url));
         var session = ResolveSession(url);
         if (session.Iteration.SourceCommit != expectedCommit) throw new ReviewServiceException("Review has advanced; request the new diff.");
+        var start = session.History.Count;
         foreach (var file in files.Distinct()) Stamp(session, RequireFile(session, file), agent);
-        _store.Save(session);
+        _store.SaveProgress(session, start);
         return session.Review;
     }
 

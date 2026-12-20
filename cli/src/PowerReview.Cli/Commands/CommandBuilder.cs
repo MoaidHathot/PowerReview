@@ -139,10 +139,14 @@ internal static partial class CommandBuilder
         {
             Description = "Only output the session file path",
         };
+        var sinceRevision = new Option<long?>("--since-revision")
+        {
+            Description = "Request unchanged, a one-revision patch, or a full session if the baseline is unavailable",
+        };
 
         var cmd = new Command("session", "Get session info for a PR. No auth required.")
         {
-            prUrl, ifModifiedSince, pathOnly
+            prUrl, ifModifiedSince, pathOnly, sinceRevision
         };
 
         cmd.SetAction(parseResult =>
@@ -153,21 +157,25 @@ internal static partial class CommandBuilder
 
             try
             {
-                var result = services.ReviewService.GetSession(url, since);
-                if (result == null)
+                var service = services.ReviewService;
+                if (parseResult.GetValue(sinceRevision) is long revision)
                 {
-                    // Not found or not modified — empty output, exit 0
-                    CliOutput.WriteJson(new { found = false });
-                    return 0;
+                    if (onlyPath) return CliOutput.WriteUsageError("Choose --path-only or --since-revision.");
+                    var update = service.SessionSince(url, revision, since);
+                    if (update != null) CliOutput.WriteJson(update);
+                    else CliOutput.WriteJson(new { found = false });
                 }
-
-                if (onlyPath)
+                else if (onlyPath)
                 {
-                    CliOutput.WriteJson(new { path = result.Path });
+                    var path = service.SessionPath(url, since);
+                    if (path != null) CliOutput.WriteJson(new { path });
+                    else CliOutput.WriteJson(new { found = false });
                 }
                 else
                 {
-                    CliOutput.WriteJson(result.Session);
+                    var result = service.GetSession(url, since);
+                    if (result != null) CliOutput.WriteJson(result.Session);
+                    else CliOutput.WriteJson(new { found = false });
                 }
             }
             catch (ReviewServiceException ex)
@@ -253,7 +261,7 @@ internal static partial class CommandBuilder
                 else if (parseResult.GetValue(since))
                 {
                     var diff = await services.ReviewService.GetIterationDiffAsync(url, filePath, ct);
-                    if (outputFormat == "raw") Console.Write(diff); else CliOutput.WriteJson(new { file = filePath, diff });
+                    if (outputFormat == "raw") CliOutput.Output.Write(diff); else CliOutput.WriteJson(new { file = filePath, diff });
                 }
                 else if (outputFormat == "metadata")
                 {
@@ -265,7 +273,7 @@ internal static partial class CommandBuilder
                 else
                 {
                     var result = await services.ReviewService.GetFileDiffWithPatchAsync(url, filePath, ct);
-                    if (outputFormat == "raw") Console.Write(result.Diff); else CliOutput.WriteJson(result);
+                    if (outputFormat == "raw") CliOutput.Output.Write(result.Diff); else CliOutput.WriteJson(result);
                 }
             }
             catch (ReviewServiceException ex)
@@ -425,7 +433,7 @@ internal static partial class CommandBuilder
             var commentBody = parseResult.GetValue(body);
             if (useStdin)
             {
-                commentBody = Console.In.ReadToEnd().TrimEnd();
+                commentBody = CliOutput.Input.ReadToEnd().TrimEnd();
             }
 
             var authorStr = parseResult.GetValue(author);
@@ -497,7 +505,7 @@ internal static partial class CommandBuilder
             var newBody = parseResult.GetValue(body);
             if (useStdin)
             {
-                newBody = Console.In.ReadToEnd().TrimEnd();
+                newBody = CliOutput.Input.ReadToEnd().TrimEnd();
             }
 
             if (newBody == null)
@@ -709,7 +717,7 @@ internal static partial class CommandBuilder
             var newBody = parseResult.GetValue(body);
             if (useStdin)
             {
-                newBody = Console.In.ReadToEnd().TrimEnd();
+                newBody = CliOutput.Input.ReadToEnd().TrimEnd();
             }
 
             if (newBody == null)
@@ -795,7 +803,7 @@ internal static partial class CommandBuilder
             var replyBody = parseResult.GetValue(body);
             if (useStdin)
             {
-                replyBody = Console.In.ReadToEnd().TrimEnd();
+                replyBody = CliOutput.Input.ReadToEnd().TrimEnd();
             }
 
             var authorStr = parseResult.GetValue(author);
@@ -1461,7 +1469,7 @@ internal static partial class CommandBuilder
             var newBody = parseResult.GetValue(body);
             if (useStdin)
             {
-                newBody = Console.In.ReadToEnd().TrimEnd();
+                newBody = CliOutput.Input.ReadToEnd().TrimEnd();
             }
 
             if (newBody == null)
@@ -1991,7 +1999,7 @@ internal static partial class CommandBuilder
             var desc = parseResult.GetValue(descriptionOpt);
             if (useStdin)
             {
-                desc = Console.In.ReadToEnd().TrimEnd();
+                desc = CliOutput.Input.ReadToEnd().TrimEnd();
             }
 
             if (string.IsNullOrWhiteSpace(desc))

@@ -59,17 +59,17 @@ end
 
 --- Refresh the neo-tree source if it's visible.
 --- Also refreshes builtin panel, comments panel, and comment signs in diff buffers.
-function M.refresh_neotree()
+function M.refresh_neotree(paths)
   local ok, source = pcall(require, "neo-tree.sources.power_review")
   if ok and source.refresh_if_visible then
-    source.refresh_if_visible()
+    source.refresh_if_visible(paths)
   end
   -- Also refresh builtin panel if visible
-  M.refresh_builtin_files()
+  M.refresh_builtin_files(paths)
   -- Refresh comments panel if visible
   M.refresh_comments_panel()
   -- Refresh comment signs in diff buffers
-  require("power-review.ui.signs").refresh()
+  require("power-review.ui.signs").refresh(paths)
 end
 
 --- Builtin file list fallback (for users without neo-tree).
@@ -81,13 +81,13 @@ function M._toggle_builtin_files(session)
 end
 
 --- Refresh the builtin file panel if visible.
-function M.refresh_builtin_files()
+function M.refresh_builtin_files(paths)
   local files_panel = require("power-review.ui.files_panel")
   if files_panel.is_visible() then
     local pr = require("power-review")
     local session = pr.get_current_session()
     if session then
-      files_panel.refresh(session)
+      files_panel.refresh(session, paths)
     end
   end
 end

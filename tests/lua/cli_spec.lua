@@ -557,10 +557,13 @@ describe("CLI executable normalization", function()
     cli._executable = original_executable
   end)
 
-  it("routes bare PowerReview through dnx on Windows", function()
+  it("falls back to pinned dnx with ambient sources on a machine without the tool", function()
     local captured_cmd
 
     vim.fn = {
+      exepath = function()
+        return ""
+      end,
       has = function(feature)
         if feature == "win32" then
           return 1
@@ -578,16 +581,45 @@ describe("CLI executable normalization", function()
       }
     end
 
-    cli.configure({ executable = "PowerReview" })
+    cli.configure({ executable = "auto" })
 
     local result, err = cli.list_sessions()
 
     assert.is_nil(err)
     assert.same({}, result)
-    assert.same(
-      { "dnx", "--yes", "--add-source", "https://api.nuget.org/v3/index.json", "PowerReview", "--", "sessions", "list" },
-      captured_cmd
-    )
+    assert.same({ "dnx", "--yes", "PowerReview@0.22.0", "--", "sessions", "list" }, captured_cmd)
+  end)
+
+  it("probes the installed version once, respects argv boundaries and rejects stale tools", function()
+    for _, win in ipairs({ 0, 1 }) do
+      local path = win == 1 and "C:/Program Files/tool/powerreview.exe" or "/home/some user/.dotnet/tools/powerreview"
+      vim.fn = {
+        has = function()
+          return win
+        end,
+        exepath = function(name)
+          assert.equal(win == 1 and "powerreview.exe" or "powerreview", name)
+          return path
+        end,
+      }
+      local calls, version = 0, "0.22.0+build"
+      vim.system = function(cmd)
+        assert.same({ path, "--version" }, cmd)
+        calls = calls + 1
+        return {
+          wait = function()
+            return { code = 0, stdout = version }
+          end,
+        }
+      end
+      cli.configure({ executable = "auto" })
+      assert.same({ path }, cli.command_prefix())
+      assert.same({ path }, cli.command_prefix())
+      assert.equal(1, calls)
+      version = "0.21.0+build"
+      cli.configure({ executable = "auto" })
+      assert.equal("dnx", cli.command_prefix()[1])
+    end
   end)
 end)
 

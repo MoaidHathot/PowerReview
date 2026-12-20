@@ -40,6 +40,8 @@ Writes are atomic: data is written to a `.tmp` file first, then renamed to the f
 
 ## Top-Level Object: `ReviewSession`
 
+Session JSON is authoritative. `sessions/.index/summaries.db` is a disposable SQLite projection for listing and repository/worktree selection. Each entry is validated against the open file and rebuilt after replacement. The optional `last_change` field records one local draft or progress mutation for [incremental clients](workspace.md#implementing-a-client). Legacy sessions and general mutations require a full snapshot. This additive field does not change schema version 9.
+
 The session uses a nested structure with logical groupings.
 
 | Field          | Type                             | Required | Description                                           |

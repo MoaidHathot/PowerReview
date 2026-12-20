@@ -61,16 +61,25 @@ Merge these sections into the file located by `powerreview config --path-only`. 
 * The `reasons` list remains compatible with short labels. `evidence` records identity matches, paths, topics, sides, line numbers and discussion IDs. A deep scan checks explicitly named repositories and a rotating page of other active PRs (0–100 per scan). Verified outside mentions stay tracked. This is eventual discovery; one scan is not exhaustive. Mail integrations can supply **IDs only** via `--hint-pr`; the engine checks project membership and verifies Azure identity markup. Display names, deleted comments, system messages and self mentions do not qualify.
 * `--checks` fetches current policy/build summaries for matching PRs. Otherwise these are cached. Authored states include `draft`, `draft-stale`, `needs-response`, `blocked`, `waiting-reviewers`, `merge-conflict`, `merge-failed`, `policy-blocked`, `failing-build`, `approvals-complete`, `ready`, `in-progress`. Only required reviewers satisfy required approvals. `ready` requires verified checks for the revision. `last_changed_at` tracks observed activity rather than relying only on creation time. Check `warnings`, `pending`, `stale`, `activity_checked_at` and `checks_at` for partial or older information.
 
+## Adaptive refresh
+
+`--refresh adaptive` performs deep listing and verifies new PRs, changed metadata, hints, retries and the rotating sweep page immediately. Independent list queries overlap up to `discovery.concurrency`; each individual pagination chain stays ordered. Previously checked discussions, including negative mention checks, are revisited by deadline. Changes to comments require no new commit. Full description and content subscription matching remains independent of discussion refresh.
+
+Set `discovery.adaptive_refresh: true` to use this policy by default for `watch` and `discover`. Override with `--refresh deep` to check all current candidates. The `discovery` settings `active_minutes` (5), `reviewed_minutes` (15), `subscription_minutes` (30), and `inactive_draft_minutes` (90) specify minimum intervals. `activity_budget` (40 per project per pass) limits only periodic checks, oldest due first. Actual detection time also depends on scan frequency and queue depth. `reused_activity` counts reused observations and `budget_deferred` counts overdue checks. Check `activity_checked_at` for each result. Transport failures are separate `pending_ids` and are retried on the next deep or adaptive scan.
+
+An interactive client can read `inbox --cached` immediately and update the same view when a refresh completes. Neovim does this by default (`inbox.cache_first`); `:PowerReview inbox cached` stays offline.
+
 ## Incremental clients
 
 ```sh
 powerreview discover --since 0
+powerreview discover --refresh adaptive
 powerreview watch --interval 900 --since 123
 powerreview events --unacknowledged --since 123
 powerreview events --ack 124
 ```
 
-`events` uses exclusive increasing IDs. Advance to the returned `cursor` only after handling the batch. `watch` emits one JSON object per line; `--once` stops after one scan. Use repeated `discover` calls from `serve`. `--cursor-stdin` accepts `{"cursor":123,"hints":[1842]}`. Hints need a deep scan with explicit `--org` and `--project`. Trusted clients may also pass a request-local `discovery` configuration with a separate `--channel` and explicit project. Modes other than `all` have separate streams, e.g. `--channel orchestra:reviewer` when reading `events`. Keep the same channel and project filters when resuming. Scope/search/state filter items; events describe the project stream.
+`events` uses exclusive increasing IDs. Advance to the returned `cursor` only after handling the batch. `watch` emits one JSON object per line; `--once` stops after one scan. Use repeated `discover` calls from `serve`. `--cursor-stdin` accepts `{"cursor":123,"hints":[1842]}`. Hints need a deep or adaptive scan with explicit `--org` and `--project`. Trusted clients may also pass a request-local `discovery` configuration with a separate `--channel` and explicit project. Modes other than `all` have separate streams, e.g. `--channel orchestra:reviewer` when reading `events`. Keep the same channel and project filters when resuming. Scope/search/state filter items; events describe the project stream.
 
 Tokens separate code revisions, conversations, assignments, health and local availability. `event_token` stays stable across vote-only and checkout-only changes. `change_token` also responds to checkout availability. The same mention will not be reannounced on unchanged polls. Acknowledge a mention's `event_id` via `events --ack`; session `ack` continues to operate independently on discussion replies. No mailbox content is stored.
 

@@ -66,8 +66,8 @@ function M.detach_all()
   attach_mod.detach_all(extmarks.ns)
 end
 
-function M.refresh()
-  attach_mod.refresh(indicators_mod.build, extmarks.set_indicators)
+function M.refresh(paths)
+  attach_mod.refresh(indicators_mod.build, extmarks.set_indicators, paths)
 end
 
 function M.refresh_file(file_path)

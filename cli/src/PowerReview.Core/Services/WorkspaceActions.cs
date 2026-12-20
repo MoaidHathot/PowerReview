@@ -9,25 +9,30 @@ public sealed partial class ReviewService
 
     public string SelectSession(string? selector, string directory)
     {
-        var sessions = _store.List();
         if (selector != null)
         {
-            var matches = sessions.Where(x => x.Id == selector || x.PrId.ToString() == selector).ToList();
-            if (matches.Count == 1) return matches[0].PrUrl;
+            if (!int.TryParse(selector, out _))
+            {
+                if (_store.Project(selector)?.Summary is { } result) return result.PrUrl;
+            }
+            else
+            {
+                var matches = _store.Projections().Select(r => r.Summary).Where(x => x.Id == selector || x.PrId.ToString() == selector).Take(2).ToList();
+                if (matches.Count == 1) return matches[0].PrUrl;
+            }
             throw new ReviewServiceException("No unique session. Use --session with a full session ID.");
         }
         var cwd = Path.GetFullPath(directory);
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var candidates = new List<(string Url, int Length)>();
-        foreach (var summary in sessions)
+        foreach (var row in _store.Projections())
         {
-            var s = _store.Load(summary.Id);
-            if (s == null) continue;
-            foreach (var path in new[] { s.Git.WorktreePath, s.Git.RepoPath, s.FixWorktree?.Path }.OfType<string>())
+            foreach (var path in new[] { row.Worktree, row.Repo, row.Fix })
             {
+                if (string.IsNullOrEmpty(path)) continue;
                 var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-                if (cwd.Equals(root, comparison) || cwd.StartsWith(root + Path.DirectorySeparatorChar, comparison))
-                    candidates.Add((summary.PrUrl, root.Length));
+                if (cwd.Equals(root, comparison) || cwd.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar, comparison))
+                    candidates.Add((row.Summary.PrUrl, root.Length));
             }
         }
         if (candidates.Count > 0)
@@ -59,7 +64,7 @@ public sealed partial class ReviewService
 
     public DraftOperation Reconcile(string url, string id, bool published)
     {
-        var sessionId = ResolveSession(url).Id;
+        var sessionId = SessionIdFor(url);
         using var submit = _store.AcquireLock(sessionId + ".submit");
         using var lck = _store.AcquireLock(sessionId);
         var s = ResolveSession(url);
@@ -77,13 +82,13 @@ public sealed partial class ReviewService
     {
         if (outcome is not ("addressed" or "partial" or "open" or "obsolete" or "needs_human"))
             throw new ReviewServiceException("Choose addressed, partial, open, obsolete or needs_human.");
-        using var lck = _store.AcquireLock(ResolveSession(url).Id);
+        using var lck = _store.AcquireLock(SessionIdFor(url));
         var s = ResolveSession(url);
         if (!s.DraftOperations.TryGetValue(id, out var op) || !op.IsComment || agent && !op.IsAiAuthored)
             throw new ReviewServiceException("Finding not found for this author.");
         op.Finding = (op.Finding ?? new Finding("info", "general")) with { FollowUp = outcome };
         s.History.Add(new(Timestamp(), outcome, op.FilePath, s.Iteration.SourceCommit, agent ? "ai" : "human", id));
-        _store.Save(s);
+        _store.SaveDrafts(s, [id], 1);
         return op;
     }
 
@@ -124,33 +129,34 @@ public sealed partial class ReviewService
     public async Task<object[]> WorktreesAsync(bool prune, bool dryRun, CancellationToken ct)
     {
         var entries = new List<object>();
-        foreach (var info in _store.List())
+        foreach (var row in _store.Projections())
         {
-            var s = _store.Load(info.Id);
-            if (s == null) continue;
-            foreach (var (kind, path) in new[] { ("review", s.Git.WorktreePath), ("fix", s.FixWorktree?.Path) })
+            var info = row.Summary;
+            var revision = row.Revision;
+            foreach (var (kind, path) in new[] { ("review", row.Worktree), ("fix", row.Fix) })
             {
                 if (path == null) continue;
                 var missing = !Directory.Exists(path);
                 var dirty = !missing && await WorktreeManager.IsDirtyAsync(path, ct);
                 var removed = false;
                 // Prune stale pointers only. A clean checkout may still be in use by another client.
-                if (missing && prune && !dryRun && Directory.Exists(s.Git.RepoPath))
+                if (missing && prune && !dryRun && Directory.Exists(row.Repo))
                 {
                     using var lck = _store.AcquireLock(info.Id);
                     var current = _store.Load(info.Id);
-                    if (current == null || current.Revision != s.Revision || Directory.Exists(path)) continue;
+                    if (current == null || current.Revision != revision || Directory.Exists(path) || current.Git.RepoPath != row.Repo ||
+                        path != (kind == "fix" ? current.FixWorktree?.Path : current.Git.WorktreePath)) continue;
                     if (kind == "fix" && (current.FixWorktree?.OwnedBranches.Count > 0 || current.FixWorktree?.IntegrationCommit != null)) continue;
-                    var manager = new WorktreeManager(s.Git.RepoPath);
+                    var manager = new WorktreeManager(row.Repo);
                     if ((await manager.ListAsync(ct)).Any(w => w.Path.Replace('\\', '/') == path.Replace('\\', '/')))
-                        await GitOperations.RunAsync(["worktree", "remove", path], s.Git.RepoPath, ct: ct);
+                        await GitOperations.RunAsync(["worktree", "remove", path], row.Repo, ct: ct);
                     if (kind == "review") current.Git.WorktreePath = null;
                     else current.FixWorktree = null;
                     _store.Save(current);
-                    s = current;
+                    revision = current.Revision;
                     removed = true;
                 }
-                entries.Add(new { s.Id, kind, path, missing, dirty, removed });
+                entries.Add(new { info.Id, kind, path, missing, dirty, removed });
             }
         }
         return entries.ToArray();
@@ -160,8 +166,10 @@ public sealed partial class ReviewService
     {
         if (days < 1) throw new ArgumentException("Set --older-than to a positive number of days.");
         var expired = new List<string>();
-        foreach (var summary in _store.List())
+        foreach (var row in _store.Projections())
         {
+            var summary = row.Summary;
+            if (row.Worktree != null || row.Fix != null || summary.DraftCount > 0 || !DateTimeOffset.TryParse(summary.UpdatedAt, out var updated) || updated >= DateTimeOffset.UtcNow.AddDays(-days)) continue;
             using var lck = _store.AcquireLock(summary.Id);
             var s = _store.Load(summary.Id);
             if (s == null || !DateTimeOffset.TryParse(s.UpdatedAt, out var date) || date >= DateTimeOffset.UtcNow.AddDays(-days) ||

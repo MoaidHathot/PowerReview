@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 using PowerReview.Core.Auth;
 using PowerReview.Core.Configuration;
+using PowerReview.Core.Git;
 using PowerReview.Core.Services;
 using PowerReview.Core.Store;
 
@@ -30,6 +31,7 @@ internal static class McpServer
         var config = ConfigLoader.Load();
         builder.Services.AddSingleton(config);
         builder.Services.AddSingleton<SessionStore>();
+        builder.Services.AddSingleton<GitObjectReader>();
         builder.Services.AddSingleton<SessionService>();
         builder.Services.AddSingleton(new AuthResolver(config.Auth));
         builder.Services.AddSingleton<AzureConnections>();

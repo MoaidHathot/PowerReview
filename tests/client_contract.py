@@ -53,6 +53,7 @@ def main():
         path.write_text("different working copy\n", encoding="utf-8")
         contract = cli("contract")
         assert contract["protocol_version"] == 1 and "session" in contract["schemas"]
+        assert "session_update" in contract["schemas"] and "execute_json" in contract["rpc_methods"]
         assert {"inbox", "discovery_event", "review_claim", "review_evidence"} <= contract["schemas"].keys()
         assert cli("watch", "--once", "--cached")["items"] == []
         s = cli("open", "--base", "main", "--head", "feature")["session"]
@@ -84,6 +85,7 @@ def main():
                     return payload
 
                 assert call("get_review_brief")["id"] == s["id"]
+                assert call("get_session_update", revision=s["revision"], updatedAt=s["updated_at"])["unchanged"]
                 assert call("get_review_evidence", commit=revision) == {}
                 assert call("get_code_context", filePath=path.name, line=1)["lines"][0] == "  reviewed"
                 call("mark_agent_reviewed", agent="tests", files=[path.name], commit=s["iteration"]["source_commit"])
@@ -106,7 +108,20 @@ def main():
                 assert op["author"] == "Ai" and op["status"] == "Draft" and op["file_path"] == path.name
                 assert execute("findings", "--blocking")[0]["id"] == ids[0]
                 before = execute("status")["revision"]
-                execute("comment", "create", "--file", path.name, "--body-stdin", stdin="two\nlines")
+                created = execute("comment", "create", "--file", path.name, "--body-stdin", stdin="two\nlines")
+                def structured(*args):
+                    reply = rpc(client, 5, "execute_json", args=list(args))
+                    assert reply["code"] == 0 and not reply["stdout"], reply
+                    return reply["data"]
+
+                current = structured("session")
+                assert execute("session") == current
+                assert structured("session", "--if-modified-since", current["updated_at"]) == {"found": False}
+                patch = structured("session", "--since-revision", str(before))
+                assert "session" not in patch and patch["changes"]["upsert"][created["id"]]["body"] == "two\nlines"
+                assert patch["changes"]["metadata"] == current["metadata"]
+                assert structured("session", "--since-revision", str(before - 1))["session"] == current
+                assert structured("session", "--since-revision", str(before), "--if-modified-since", "stale")["session"] == current
                 assert "error" in execute("approve-all", "--revision", str(before), expected=1)
                 assert execute("approve-all")["approved"] == 2
                 assert len(execute("submit", "--dry-run")["operations"]) == 2
@@ -116,7 +131,22 @@ def main():
                 assert execute("comment", "approve-all", "--file", "other")['approved'] == 0
                 assert "error" in execute("comment", "delete-all", "--author", "invalid", expected=2)
                 assert execute("comment", "delete-all", "--author", "ai")["deleted"] == 1
+                prior = structured("status")["revision"]
+                assert structured("session", "--since-revision", str(prior - 1))["changes"]["removed"] == ids
                 assert execute("undo")["status"] == "Draft"
+                assert ids[0] in structured("session", "--since-revision", str(prior))["changes"]["upsert"]
+                # Pipeline commands with different formats across the two lanes.
+                requests = [["doctor"], ["status", "--format", "markdown"], ["status"], ["--version"]]
+                for i, command in enumerate(requests):
+                    client.stdin.write(json.dumps(dict(jsonrpc="2.0", id=i, method="execute_json", params=dict(args=command))) + "\n")
+                client.stdin.flush()
+                results = [json.loads(client.stdout.readline()) for _ in requests]
+                replies = {r["id"]: r["result"] for r in results}
+                assert replies[0]["data"]["protocol_version"] == 1 and "**" in replies[1]["stdout"]
+                assert replies[2]["data"]["id"] == s["id"] and replies[3]["stdout"].strip()
+                for method in ("execute", "execute_json"):
+                    raw = rpc(client, 6, method, args=["diff", path.name, "--format", "raw"])
+                    assert "+  reviewed" in raw["stdout"] and not raw["stderr"]
                 receipt = dict(outputs=[dict(name="reviewer", status="completed", summary="Read the pinned changes.")],
                                files_reviewed=1, files_total=1)
                 assert execute("review", "complete", *args, stdin=json.dumps(receipt))["commit"] == revision

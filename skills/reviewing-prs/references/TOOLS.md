@@ -13,6 +13,7 @@ Use `tools/list` for wire names (for example `get_review_brief`) and argument sc
 | Tool | Inputs in addition to `prUrl` | Result |
 |---|---|---|
 | GetReviewBrief | — | Compact metadata, capabilities and readiness |
+| GetSessionUpdate | revision, updatedAt? | Unchanged, one-step patch, or a full snapshot for older baselines |
 | GetReviewDelta | agent?, offset?, limit? | Outstanding work, unread count and stale finding IDs |
 | GetReviewInstructions | — | Repository guidance and review filters |
 | ListUnreviewedFiles | agent?, offset?, limit?, includeIgnored? | Files remaining for the selected reviewer |
@@ -21,7 +22,7 @@ Use `tools/list` for wire names (for example `get_review_brief`) and argument sc
 | GetCodeContext | filePath, line, radius?, side? | Lines from pinned left or right revision |
 | ListUnresolvedThreads | offset?, limit? | Active and pending discussions |
 | FindRelatedComments | query?, filePath?, offset?, limit? | Matching published comments and drafts |
-| CreateDraftBatch | comments[], commit? | Atomic batch of at most 100 AI draft comments |
+| CreateDraftBatch | comments[], commit? | Atomic batch of at most 100 AI draft comments; use `authorName` per comment and the exact reviewed source commit. Returns ordered `ids`. |
 | RecordFollowUp | draftId, outcome | Local finding annotation: addressed, partial, open, obsolete, needs_human |
 | GetPullRequestInbox | organization?, project?, scope?, search?, offset?, limit?, refresh?, state?, mode?, sort?, hintPrs?, checks? (no prUrl) | Discover active PRs by identity, subscriptions and evidence. Use `cached` when paging a previous scan. |
 | GetPullRequestMentions | organization?, project?, unreadOnly?, cached?, offset?, limit? (no prUrl) | Identity-verified mention locations and links |

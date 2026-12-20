@@ -11,7 +11,7 @@ public sealed partial class InboxService
         InboxItem? Previous, RepositoryPolicy? Rule, RepositoryMatch? Repo);
 
     private async Task<(InboxItem? Item, PolicyCache? Cache)> EvaluateAsync(Candidate c, string org, string project,
-        AzDoProvider azure, PolicyCache? cached, bool probe, DiscoveryQuery query, DateTimeOffset now, Action<string> deferred, CancellationToken ct)
+        AzDoProvider azure, PolicyCache? cached, bool probe, bool deep, DiscoveryQuery query, DateTimeOffset now, Action<string> deferred, CancellationToken ct)
     {
         var pr = c.Pr;
         var previous = c.Previous;
@@ -74,7 +74,8 @@ public sealed partial class InboxService
         PolicyCache? match = null;
         if (!mine && rule?.Scope is "paths" or "topics" or "paths_or_topics")
         {
-            if (probe)
+            // Keep description-only topic changes independent of the thread budget.
+            if (deep)
             {
                 try { match = await new SubscriptionMatcher(rule).EvaluateAsync(azure, pr, cached, config.MaxDiffChars, ct); }
                 catch (Exception ex) when (Unavailable(ex, ct))

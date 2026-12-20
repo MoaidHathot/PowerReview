@@ -48,6 +48,32 @@ public class SessionStoreTests : IDisposable
     }
 
     [Fact]
+    public void IndexReconcilesSameSizeReplacementsMissingRowsAndDamagedCache()
+    {
+        var s = CreateTestSession();
+        _store.Save(s);
+        var path = _store.GetSessionPath(s.Id);
+        var cache = Path.Combine(_tempDir, ".index", "summaries.db");
+        Assert.Equal("Test PR", Assert.Single(_store.List()).PrTitle);
+        Assert.True(File.Exists(cache));
+        var copy = Assert.Single(_store.List());
+        copy.PrTitle = "mutated view";
+        Assert.Equal("Test PR", Assert.Single(_store.List()).PrTitle);
+        var date = File.GetLastWriteTimeUtc(path);
+        File.WriteAllText(path + ".next", File.ReadAllText(path).Replace("Test PR", "Next PR"));
+        File.SetLastWriteTimeUtc(path + ".next", date);
+        File.Replace(path + ".next", path, null);
+        Assert.Equal("Next PR", Assert.Single(new SessionStore(_tempDir).List()).PrTitle);
+        Assert.Equal("Next PR", Assert.Single(_store.List()).PrTitle);
+        File.WriteAllText(cache, "corrupted");
+        Assert.Equal("Next PR", Assert.Single(new SessionStore(_tempDir).List()).PrTitle);
+        Assert.True(new FileInfo(cache).Length > 100);
+        File.Delete(path);
+        Assert.Empty(_store.List());
+        Assert.Empty(new SessionStore(_tempDir).List());
+    }
+
+    [Fact]
     public void Save_CreatesFile()
     {
         var session = CreateTestSession();

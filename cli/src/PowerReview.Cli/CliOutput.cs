@@ -9,7 +9,30 @@ namespace PowerReview.Cli;
 /// </summary>
 internal static class CliOutput
 {
-    internal static string Format { get; set; } = "json";
+    // AsyncLocal flows across awaits in a command without redirecting process-wide
+    // Console streams (especially stdin, which carries the next RPC request).
+    internal sealed class Request(bool structured, string? stdin) : IDisposable
+    {
+        internal readonly StringReader Input = new(stdin ?? "");
+        internal readonly StringWriter Output = new();
+        internal readonly StringWriter Error = new();
+        internal bool Structured => structured;
+        internal object? Data { get; set; }
+        public void Dispose()
+        {
+            Current.Value = null;
+            Input.Dispose();
+            Output.Dispose();
+            Error.Dispose();
+        }
+    }
+
+    internal static readonly AsyncLocal<Request?> Current = new();
+    private static readonly AsyncLocal<string?> OutputFormat = new();
+    internal static string Format { get => OutputFormat.Value ?? "json"; set => OutputFormat.Value = value; }
+    internal static TextReader Input => Current.Value?.Input ?? Console.In;
+    internal static TextWriter Output => Current.Value?.Output ?? Console.Out;
+    internal static TextWriter Error => Current.Value?.Error ?? Console.Error;
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -28,8 +51,12 @@ internal static class CliOutput
             Render(data, "", 0);
             return;
         }
-        var json = JsonSerializer.Serialize(value, JsonOptions);
-        Console.WriteLine(json);
+        if (Current.Value is { Structured: true } request)
+        {
+            request.Data = value;
+            return;
+        }
+        Output.WriteLine(JsonSerializer.Serialize(value, JsonOptions));
     }
 
     private static void Render(JsonElement value, string name, int depth)
@@ -39,8 +66,8 @@ internal static class CliOutput
         if (name != "")
         {
             var label = name.Replace('_', ' ');
-            if (Format == "markdown") Console.WriteLine($"{indent}- **{label}**: {(container ? "" : value.ToString())}");
-            else Console.WriteLine($"{indent}{label,-24} {(container ? "" : value.ToString())}");
+            if (Format == "markdown") Output.WriteLine($"{indent}- **{label}**: {(container ? "" : value.ToString())}");
+            else Output.WriteLine($"{indent}{label,-24} {(container ? "" : value.ToString())}");
         }
         if (value.ValueKind == JsonValueKind.Object)
             foreach (var field in value.EnumerateObject()) Render(field.Value, field.Name, depth + 1);
@@ -49,7 +76,7 @@ internal static class CliOutput
             var i = 0;
             foreach (var item in value.EnumerateArray()) Render(item, (++i).ToString(), depth + 1);
         }
-        else if (name == "") Console.WriteLine(value);
+        else if (name == "") Output.WriteLine(value);
     }
 
     /// <summary>
@@ -59,7 +86,7 @@ internal static class CliOutput
     {
         var error = new { error = message };
         var json = JsonSerializer.Serialize(error, JsonOptions);
-        Console.Error.WriteLine(json);
+        Error.WriteLine(json);
         return 1;
     }
 
@@ -70,7 +97,7 @@ internal static class CliOutput
     {
         var error = new { error = message };
         var json = JsonSerializer.Serialize(error, JsonOptions);
-        Console.Error.WriteLine(json);
+        Error.WriteLine(json);
         return 2;
     }
 }
