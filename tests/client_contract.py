@@ -3,9 +3,28 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
+
+
+def check_skill_reference(specs):
+    """A wrong required argument in either direction breaks the agent handoff."""
+    reference = Path(__file__).resolve().parents[1] / "skills/reviewing-prs/references/TOOLS.md"
+    signatures = re.findall(r"^\| `([a-z0-9_]+)\(([^)]*)\)` \|", reference.read_text(encoding="utf-8"), re.M)
+    documented = {}
+    for name, args in signatures:
+        assert name not in documented, f"Two signatures for {name}"
+        documented[name] = sorted(args.split(", ")) if args else []
+    expected = {}
+    for tool in specs:
+        schema = tool["inputSchema"]
+        required = schema.get("required", [])
+        expected[tool["name"]] = sorted(key if key in required else key + "?" for key in schema.get("properties", {}))
+    differences = {k: (expected.get(k), documented.get(k)) for k in expected.keys() | documented.keys()
+                   if expected.get(k) != documented.get(k)}
+    assert not differences, f"Update {reference.name} (tools/list vs documented): {differences}"
 
 
 def main():
@@ -109,7 +128,9 @@ def main():
                 rpc(agent, 1, "initialize", protocolVersion="2025-06-18", capabilities={},
                     clientInfo={"name": "contract-test", "version": "1"})
                 rpc(agent, None, "notifications/initialized")
-                tools = {t["name"] for t in rpc(agent, 2, "tools/list")["tools"]}
+                specs = rpc(agent, 2, "tools/list")["tools"]
+                check_skill_reference(specs)
+                tools = {t["name"] for t in specs}
                 assert {"get_review_brief", "get_diff_hunks", "get_review_delta"} <= tools
                 assert {"get_discovery_events", "get_pull_request_mentions", "explain_inbox_item", "get_review_evidence"} <= tools
                 assert not {"claim_review", "complete_review"} & tools
