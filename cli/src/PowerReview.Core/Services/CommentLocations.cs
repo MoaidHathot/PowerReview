@@ -30,6 +30,7 @@ public sealed partial class ReviewService
     private static IEnumerable<LocationMember> Members(ReviewSession s, LocationQuery query)
     {
         var threads = s.Threads.Items.Where(t => !t.IsDeleted).ToDictionary(t => t.Id);
+        var comparison = ComparisonId(s);
         var replies = new Dictionary<int, List<LocationMember>>();
         var links = new Dictionary<int, List<string>>();
         if (query.IncludeDrafts)
@@ -47,13 +48,15 @@ public sealed partial class ReviewService
                     continue;
                 }
                 var isReply = op.OperationType == DraftOperationType.Reply;
-                var historical = op.Outdated || op.ReviewedCommit != null && op.ReviewedCommit != s.Iteration.SourceCommit;
+                if (isReply && !query.IncludeDraftReplies) continue;
+                var historical = op.Outdated || op.ReviewedCommit != null && op.ReviewedCommit != s.Iteration.SourceCommit ||
+                    op.Anchor?.Comparison != null && op.Anchor.Comparison != comparison;
                 var original = op.Anchor ?? SessionService.AnchorFor(s, op);
                 var anchor = original with { File = LocationPath(original.File), Basis = historical ? "historical" : original.Basis };
                 var member = new LocationMember($"{s.Workspace}:draft:{id}", isReply ? "reply" : "draft", s.Workspace,
                     op.Status.ToString(), anchor, op.AuthorName ?? op.Author.ToString(), query.Details ? op.Body : null,
                     tid, id, [], [], Operation: query.Details ? op : null);
-                if (isReply && thread != null && query.IncludePublished)
+                if (isReply && thread != null)
                 {
                     if (!replies.TryGetValue(thread.Id, out var group)) replies[thread.Id] = group = [];
                     group.Add(member);
@@ -61,9 +64,9 @@ public sealed partial class ReviewService
                 else yield return member;
             }
         }
-        if (!query.IncludePublished) yield break;
         foreach (var t in threads.Values)
         {
+            if (!query.IncludePublished && !replies.ContainsKey(t.Id)) continue;
             if (!query.IncludeResolved && t.Status is not (ThreadStatus.Active or ThreadStatus.Pending)) continue;
             var first = t.Comments.FirstOrDefault(c => !c.IsDeleted);
             LocationMember Row(bool left)
@@ -82,9 +85,9 @@ public sealed partial class ReviewService
                 var anchor = new ReviewAnchor(path, left ? "left" : "right", start, end,
                     left ? t.LeftColStart : t.ColStart, left ? t.LeftColEnd : t.ColEnd, commit,
                     iteration, basis, historical ? "historical" : "reported");
-                return new($"{s.Workspace}:thread:{t.Id}", "thread", s.Workspace, t.Status.ToString(), anchor,
-                    first?.Author.Name, query.Details ? first?.Body : null, t.Id, null,
-                    links.GetValueOrDefault(t.Id)?.ToArray() ?? [], replies.GetValueOrDefault(t.Id)?.ToArray() ?? [], query.Details ? t : null);
+                return new($"{s.Workspace}:thread:{t.Id}", query.IncludePublished ? "thread" : "thread-reference", s.Workspace, t.Status.ToString(), anchor,
+                    query.IncludePublished ? first?.Author.Name : null, query.IncludePublished && query.Details ? first?.Body : null, t.Id, null,
+                    links.GetValueOrDefault(t.Id)?.ToArray() ?? [], replies.GetValueOrDefault(t.Id)?.ToArray() ?? [], query.IncludePublished && query.Details ? t : null);
             }
             if (t.LeftLineStart != null) yield return Row(true);
             if (t.LineStart != null || t.LeftLineStart == null) yield return Row(false);
@@ -129,18 +132,19 @@ public sealed partial class ReviewService
             var session = comparison.FirstOrDefault(s => Directory.Exists(s.Git.RepoPath)) ?? comparison.First();
             var members = comparison.SelectMany(s => Members(s, query)).Where(m => selectedFile == null || m.Anchor.File == selectedFile);
             foreach (var bucket in members.GroupBy(m => (m.Anchor.File, m.Anchor.Side, m.Anchor.Commit, m.Anchor.BaseIteration,
+                Comparison: m.Anchor.Comparison ?? comparison.Key,
                 Basis: m.Anchor.Basis is "reported" or "current" ? "current" : m.Anchor.Basis)))
             {
                 ct.ThrowIfCancellationRequested();
-                var (file, side, commit, basis, confidence) = bucket.Key;
+                var (file, side, commit, basis, anchorComparison, confidence) = bucket.Key;
                 var ordered = bucket.OrderBy(i => i.Anchor.Start).ThenBy(i => i.Anchor.End).ThenBy(i => i.Id, StringComparer.Ordinal).ToArray();
                 void Emit(string kind, LocationMember[] items, int? start = null, int? end = null)
                 {
                     if (items.Length == 0) return;
                     start ??= items.Min(m => m.Anchor.Start);
                     end ??= items.Max(m => m.Anchor.End);
-                    var key = DiscoveryState.Hash(new { comparison.Key, file, side, commit, basis, kind, start, end, members = items.Select(m => m.Id) });
-                    groups.Add(new(key, kind, comparison.Key, file, side, start, end, items));
+                    var key = DiscoveryState.Hash(new { anchorComparison, file, side, commit, basis, kind, start, end, members = items.Select(m => m.Id) });
+                    groups.Add(new(key, kind, anchorComparison, file, side, start, end, items));
                 }
                 if (query.GroupBy is "none" or "thread")
                 {
@@ -222,7 +226,8 @@ public sealed partial class ReviewService
                 { warnings.Add($"{path}: context unavailable."); }
             }
         }
-        return new(results.Length, query.Offset, results.SelectMany(g => g.Members).DistinctBy(m => m.Id).Count(),
+        var distinct = results.SelectMany(g => g.Members).SelectMany(m => m.Kind == "thread-reference" ? m.DraftReplies.AsEnumerable() : m.DraftReplies.Prepend(m));
+        return new(results.Length, query.Offset, distinct.DistinctBy(m => m.Id).Count(),
             sessions.ToDictionary(s => s.Workspace, s => s.Revision), page, warnings.ToArray());
     }
 }

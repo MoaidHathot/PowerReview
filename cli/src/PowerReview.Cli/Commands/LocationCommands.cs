@@ -15,6 +15,7 @@ internal static partial class CommandBuilder
         var selected = new Option<string?>("--workspaces") { Description = "Comma-separated read-only selection" };
         var id = new Option<string?>("--location-id");
         var drafts = new Option<bool>("--drafts-only");
+        var roots = new Option<bool>("--no-draft-replies");
         var threads = new Option<bool>("--published-only");
         var unresolved = new Option<bool>("--unresolved");
         var details = new Option<bool>("--details");
@@ -22,14 +23,14 @@ internal static partial class CommandBuilder
         var offset = new Option<int?>("--offset");
         var limit = new Option<int?>("--limit");
         var locations = new Command("locations", "Group anchors deterministically, retaining individual identities and actions.")
-            { url, group, distance, file, selected, id, drafts, threads, unresolved, details, context, offset, limit };
+            { url, group, distance, file, selected, id, drafts, roots, threads, unresolved, details, context, offset, limit };
         locations.SetAction(async (p, ct) =>
         {
             if (p.GetValue(threads) && p.GetValue(drafts)) throw new ArgumentException("Select one filter.");
             var query = new LocationQuery(p.GetValue(group) ?? "hunk", p.GetValue(distance) ?? 3, p.GetValue(file),
                 !p.GetValue(threads), !p.GetValue(drafts), !p.GetValue(unresolved), p.GetValue(details),
                 p.GetValue(selected)?.Split(',', StringSplitOptions.TrimEntries), p.GetValue(id),
-                p.GetValue(offset) ?? 0, p.GetValue(limit) ?? 100, p.GetValue(context));
+                p.GetValue(offset) ?? 0, p.GetValue(limit) ?? 100, p.GetValue(context), !p.GetValue(roots));
             CliOutput.WriteJson(await sv.ReviewService.GetCommentLocationsAsync(p.GetValue(url)!, query, ct));
         });
         comments.Add(locations);

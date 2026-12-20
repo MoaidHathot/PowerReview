@@ -55,6 +55,13 @@ public class LocationTests : IDisposable
         Assert.Equal("reply", Assert.Single(discussion.DraftReplies).DraftId);
         Assert.Equal("sent", Assert.Single(discussion.LinkedDraftIds));
         Assert.Contains(result.Items, g => g.Kind == "unverified");
-        Assert.Equal(5, result.DistinctItems);
+        Assert.Equal(6, result.DistinctItems);
+        var store = new SessionStore(_cfg);
+        var service = new ReviewService(store, new(store), _cfg, new AuthResolver(_cfg.Auth));
+        var drafts = await service.GetCommentLocationsAsync(Url, new("overlap", IncludePublished: false, Details: true));
+        Assert.Equal(5, drafts.DistinctItems);
+        var parent = Assert.Single(drafts.Items.SelectMany(g => g.Members), m => m.Kind == "thread-reference");
+        Assert.Single(parent.DraftReplies);
+        Assert.Null(parent.Discussion);
     }
 }

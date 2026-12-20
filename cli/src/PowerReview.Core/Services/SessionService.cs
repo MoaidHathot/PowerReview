@@ -81,7 +81,8 @@ public sealed class SessionService
         var commit = op.Side == "right" ? op.ReviewedCommit : op.BaseIteration.HasValue
             ? session.Review.Iterations.LastOrDefault(i => i.Id == op.BaseIteration)?.SourceCommit : iteration?.CommonCommit;
         return new(file, op.Side, op.LineStart, op.LineEnd ?? op.LineStart, op.ColStart, op.ColEnd, commit,
-            iteration?.Id, op.BaseIteration, op.ReviewedCommit == null || commit == null ? "unverified" : "current");
+            iteration?.Id, op.BaseIteration, op.ReviewedCommit == null || commit == null ? "unverified" : "current",
+            historical || op.ReviewedCommit == null ? null : ReviewService.ComparisonId(session));
     }
 
     public string[] CreateDraftBatch(string sessionId, IEnumerable<CreateDraftOperationRequest> requests,
