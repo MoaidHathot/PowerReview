@@ -22,6 +22,8 @@ public sealed partial class ReviewService
     private readonly FixWorktreeService? _fixWorktreeService;
     private readonly Func<ParsedUrl, string, IProvider> _providerFactory;
     private readonly GitObjectReader? _objects;
+    private readonly ReviewReadCache _reads;
+    private bool CacheGit => _config.Cache.Enabled && _config.Cache.CacheGitBlobs;
 
     public ReviewService(
         SessionStore store,
@@ -40,6 +42,7 @@ public sealed partial class ReviewService
         _fixWorktreeService = fixWorktreeService;
         _providerFactory = providerFactory ?? CreateProvider;
         _objects = objects;
+        _reads = new(config);
     }
 
     /// <summary>
@@ -417,8 +420,17 @@ public sealed partial class ReviewService
     /// Sync threads from the remote provider, updating the session.
     /// Also checks for new iterations and applies smart reset if detected.
     /// </summary>
-    public async Task<SyncResult> SyncAsync(string prUrl, CancellationToken ct = default)
+    public async Task<SyncResult> SyncAsync(string prUrl, CancellationToken ct = default, ReadOptions? options = null)
     {
+        options ??= new();
+        if (options.MaxAgeSeconds < 0) throw new ArgumentException("Maximum age must be nonnegative.");
+        if (options.Freshness is ReadFreshness.CachedOnly or ReadFreshness.PreferCached)
+        {
+            var saved = ResolveSession(prUrl);
+            if (options.Freshness == ReadFreshness.CachedOnly || (DateTimeOffset.TryParse(saved.Threads.SyncedAt, out var stamp) &&
+                stamp <= DateTimeOffset.UtcNow && DateTimeOffset.UtcNow - stamp <= TimeSpan.FromSeconds(options.MaxAgeSeconds)))
+                return CachedSync(saved);
+        }
         if (UrlParser.Parse(prUrl)?.ProviderType == ProviderType.Local)
             return new SyncResult { IterationCheck = await CheckIterationAsync(prUrl, ct) };
         var (session, provider) = await ResolveSessionAndProviderAsync(prUrl, ct);
@@ -426,7 +438,7 @@ public sealed partial class ReviewService
         // Lazy-populate the local identity so reply-classification has a
         // chance of working on the very first sync after upgrading from a
         // pre-v8 session.
-        if (session.LocalIdentity == null)
+        if (session.LocalIdentity == null && !(_config.Cache.Enabled && _config.Cache.CacheRemoteContent))
         {
             try
             {
@@ -438,15 +450,41 @@ public sealed partial class ReviewService
             }
         }
 
-        var threads = await provider.GetThreadsAsync(session.PullRequest.Id, ct);
-
+        var shared = _config.Cache.Enabled && _config.Cache.CacheRemoteContent;
+        if (shared)
+        {
+            var me = await provider.GetCurrentUserIdentityAsync(ct);
+            if (string.IsNullOrWhiteSpace(me.Id) || session.LocalIdentity?.Id is string owner && !string.Equals(owner, me.Id, StringComparison.OrdinalIgnoreCase))
+                throw new ReviewServiceException("Authenticated identity does not match the workspace. Open in a separate workspace.");
+            session.LocalIdentity = me;
+        }
         var identity = session.LocalIdentity;
+        var fetched = false;
+        async Task<ThreadObservation> Observe(CancellationToken token)
+        {
+            fetched = true;
+            var observedAt = Timestamp();
+            var items = await provider.GetThreadsAsync(session.PullRequest.Id, token);
+            try
+            {
+                var (changes, iteration) = await provider.GetChangedFilesAsync(session.PullRequest.Id, token);
+                return new(observedAt, items, changes, iteration, null);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                return new(observedAt, items, null, null, $"Iteration check failed: {ex.Message}");
+            }
+        }
+        var observation = shared ? await _reads.ReadAsync(new { kind = "azure-threads", session.Provider,
+            session.PullRequest.Url, account = identity!.Id, collection = _connections.Resolve(session.Provider.Organization).Collection },
+            Observe, ct, options, o => o.Warning == null) : await Observe(ct);
+        var threads = observation.Items;
         IterationCheckResult? iterationCheck = null;
-        string? warning = null;
+        var warning = observation.Warning;
         try
         {
-            var (files, latestIteration) = await provider.GetChangedFilesAsync(session.PullRequest.Id, ct);
-            iterationCheck = await UpdateIterationAsync(session, files, latestIteration, provider, ct);
+            if (observation.Iteration != null)
+                iterationCheck = await UpdateIterationAsync(session, observation.Files!, observation.Iteration, provider, ct, observedAt: observation.At);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -459,18 +497,30 @@ public sealed partial class ReviewService
         session = _store.Load(session.Id)
             ?? throw new ReviewServiceException($"Session disappeared during sync: {session.Id}");
 
+        if (string.CompareOrdinal(session.Threads.SyncedAt, observation.At) >= 0 || observation.Iteration?.Id < session.Iteration.Id)
+            return CachedSync(session);
         session.LocalIdentity ??= identity;
-        ApplyClassifiedSync(session, threads);
+        ApplyClassifiedSync(session, threads, observation.At);
         _store.Save(session);
 
         return new SyncResult
         {
             ThreadCount = threads.Count,
+            Cached = !fetched,
+            ObservedAt = observation.At,
             Warning = warning,
             IterationCheck = iterationCheck,
             Deltas = session.Threads.LastDeltas,
         };
     }
+
+    private sealed record ThreadObservation(string At, List<CommentThread> Items, List<ChangedFile>? Files, IterationMeta? Iteration, string? Warning);
+
+    private static SyncResult CachedSync(ReviewSession s) => new()
+    {
+        Cached = true, ObservedAt = s.Threads.SyncedAt, ThreadCount = s.Threads.Items.Count,
+        Warning = s.Threads.SyncedAt == null && s.LocalReview == null ? "Discussions have not been synced." : null,
+    };
 
     /// <summary>
     /// Replace <c>session.Threads.Items</c> with the freshly-fetched threads,
@@ -481,7 +531,7 @@ public sealed partial class ReviewService
     /// Preserves the existing <c>thread_acks</c> map across the sync so explicit
     /// acks are sticky.
     /// </summary>
-    private static void ApplyClassifiedSync(ReviewSession session, List<CommentThread> freshThreads)
+    private static void ApplyClassifiedSync(ReviewSession session, List<CommentThread> freshThreads, string? observedAt = null)
     {
         var prevSnapshot = session.Threads?.PreviousSyncSnapshot ?? [];
         var existingAcks = session.Threads?.ThreadAcks ?? new Dictionary<string, ThreadAckEntry>();
@@ -495,7 +545,7 @@ public sealed partial class ReviewService
 
         session.Threads = new ThreadsInfo
         {
-            SyncedAt = Timestamp(),
+            SyncedAt = observedAt ?? Timestamp(),
             Items = freshThreads,
             PreviousSyncSnapshot = nextSnapshot,
             SnapshotInitialized = true,
@@ -961,13 +1011,14 @@ public sealed partial class ReviewService
             var spec = session.Iteration.CommonCommit == null
                 ? $"{session.Iteration.TargetCommit}...{session.Iteration.SourceCommit}"
                 : $"{session.Iteration.CommonCommit}..{session.Iteration.SourceCommit}";
-            var paths = new List<string> { "--literal-pathspecs", "diff", "--no-ext-diff", "--no-color", "-M", spec, "--", normalizedPath };
+            var paths = new List<string> { "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--diff-algorithm=myers", "--inter-hunk-context=0", "-U3", "-M", spec, "--", normalizedPath };
             if (changedFile.OriginalPath != null) paths.Add(changedFile.OriginalPath);
+            Task<string> Read(CancellationToken token) => GitOperations.RunAsync(paths, repoPath, ct: token, raw: true, maxChars: _config.MaxDiffChars);
+            var pinned = IsObjectId(session.Iteration.CommonCommit ?? session.Iteration.TargetCommit) && IsObjectId(session.Iteration.SourceCommit);
             return new FileDiffResult
             {
                 File = changedFile,
-                Diff = await GitOperations.RunAsync(paths, repoPath,
-                ct: ct, raw: true, maxChars: _config.MaxDiffChars)
+                Diff = _config.Cache.CacheDiffs && pinned ? await _reads.ReadAsync(new { kind = "patch", repo = Path.GetFullPath(repoPath), paths, _config.MaxDiffChars }, Read, ct) : await Read(ct)
             };
         }
         var targetBranch = NormalizeBranch(session.PullRequest.TargetBranch);
@@ -1246,6 +1297,8 @@ public sealed partial class ReviewService
             .FirstOrDefault(f => f.Path.Replace('\\', '/').Equals(normalized, StringComparison.OrdinalIgnoreCase));
     }
 
+    internal static bool IsObjectId(string? value) => value?.Length is 40 or 64 && value.All(char.IsAsciiHexDigit);
+
     private static string NormalizeBranch(string branch)
     {
         return branch.StartsWith("refs/heads/", StringComparison.OrdinalIgnoreCase)
@@ -1392,6 +1445,8 @@ public sealed class IterationCheckResult
 /// </summary>
 public sealed class SyncResult
 {
+    public bool Cached { get; init; }
+    public string? ObservedAt { get; init; }
     public string? Warning { get; set; }
     /// <summary>Number of threads synced from the remote.</summary>
     public int ThreadCount { get; set; }

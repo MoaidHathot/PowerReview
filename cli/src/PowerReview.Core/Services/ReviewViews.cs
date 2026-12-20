@@ -182,7 +182,7 @@ public sealed partial class ReviewService
     private async Task<TextWindow?> ReadWindowAsync(GitObjectReader objects, ReviewSession session, string? root, string revision,
         string path, LineRange range, CancellationToken ct)
     {
-        if (root != null) return (await objects.ReadAsync(root, revision, path, _config.MaxDiffChars, ct, range))?.Window;
+        if (root != null) return (await objects.ReadAsync(root, revision, path, _config.MaxDiffChars, ct, range, _reads, CacheGit))?.Window;
         try
         {
             var text = await (await RemoteAsync(session.PullRequest.Url, ct, session)).Azure.GetBlobAsync(path, revision, _config.MaxDiffChars, ct);
@@ -295,7 +295,7 @@ public sealed partial class ReviewService
             string text;
             if (dir != null)
             {
-                var blob = await objects.ReadAsync(dir, revision, name, _config.MaxDiffChars, ct);
+                var blob = await objects.ReadAsync(dir, revision, name, _config.MaxDiffChars, ct, shared: _reads, cache: CacheGit);
                 if (blob == null) return new(name, revision, null, true, false);
                 text = blob.Text!;
             }

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using PowerReview.Core.Store;
 
 namespace PowerReview.Core.Git;
 
@@ -143,7 +144,7 @@ public sealed class GitObjectReader : IDisposable
     internal sealed record Blob(string? Text, TextWindow? Window);
 
     internal Task<Blob?> ReadAsync(string root, string revision, string name, int maxChars, CancellationToken ct,
-        LineRange? range = null)
+        LineRange? range = null, ReviewReadCache? shared = null, bool cache = true)
     {
         async Task<Blob?> Single()
         {
@@ -158,10 +159,11 @@ public sealed class GitObjectReader : IDisposable
         }
         // Line-oriented batch input cannot represent an embedded newline.
         if (name.AsSpan().ContainsAny('\r', '\n')) return Single();
-        return RunAsync(root, token => ReadBatchAsync(revision, name, maxChars, range, token), Single, ct);
+        return RunAsync(root, token => ReadBatchAsync(revision, name, maxChars, range, token, shared, cache), Single, ct);
     }
 
-    private async Task<Blob?> ReadBatchAsync(string revision, string name, int maxChars, LineRange? range, CancellationToken token)
+    private async Task<Blob?> ReadBatchAsync(string revision, string name, int maxChars, LineRange? range, CancellationToken token,
+        ReviewReadCache? shared, bool cache)
     {
         // Resolve the name on every request; never cache a ref, path or missing
         // object. Lookup by returned object ID also shares content across renames.
@@ -173,11 +175,19 @@ public sealed class GitObjectReader : IDisposable
         }
         if (header.Kind != "blob") throw new GitException($"Expected a blob: {name}");
         if (header.Size > 4L * maxChars + 4) throw TooLarge(maxChars);
-        if (_cache.TryGetValue(header.Id, out var cached))
+        if (cache && shared != null)
+            return await shared.ReadAsync(new { kind = "git-blob", root = Path.GetFullPath(_root!), header.Id, maxChars, range },
+                t => ContentsAsync(header, maxChars, range, false, t), token);
+        if (cache && _cache.TryGetValue(header.Id, out var cached))
         {
             if (cached.Length > maxChars) throw TooLarge(maxChars);
             return range == null ? new(cached, null) : new(null, await TextWindow.ReadAsync(new StringReader(cached), range, maxChars, token));
         }
+        return await ContentsAsync(header, maxChars, range, cache, token);
+    }
+
+    private async Task<Blob> ContentsAsync(Header header, int maxChars, LineRange? range, bool cache, CancellationToken token)
+    {
         if (await CommandAsync("contents", header.Id, token) != header) throw new GitException("Git object changed during read.");
         ContentReads++;
         using var reader = new StreamReader(new Frame(_output!, header.Size), Encoding.UTF8, true, 16384);
@@ -185,7 +195,7 @@ public sealed class GitObjectReader : IDisposable
         if (range == null)
         {
             var text = await GitOperations.ReadAsync(reader, maxChars, token);
-            if (text.Length <= MaxCachedChars / 2)
+            if (cache && text.Length <= MaxCachedChars / 2)
             {
                 while (_fifo.Count >= 128 || _cachedChars + text.Length > MaxCachedChars)
                     if (_cache.Remove(_fifo.Dequeue(), out var old)) _cachedChars -= old.Length;

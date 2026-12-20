@@ -9,6 +9,9 @@ namespace PowerReview.Core.Configuration;
 /// </summary>
 public sealed class PowerReviewConfig
 {
+    [JsonPropertyName("cache")]
+    public ReviewCacheConfig Cache { get; set; } = new();
+
     [JsonPropertyName("discovery")]
     public DiscoveryConfig Discovery { get; set; } = new();
 
@@ -32,6 +35,19 @@ public sealed class PowerReviewConfig
 
     [JsonPropertyName("providers")]
     public ProvidersConfig Providers { get; set; } = new();
+}
+
+public sealed class ReviewCacheConfig
+{
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
+    [JsonPropertyName("memory_limit_mb")] public int MemoryLimitMb { get; set; } = 32;
+    [JsonPropertyName("disk_limit_mb")] public int DiskLimitMb { get; set; } = 256;
+    [JsonPropertyName("retention_days")] public int RetentionDays { get; set; } = 14;
+    [JsonPropertyName("shared_across_processes")] public bool SharedAcrossProcesses { get; set; } = true;
+    [JsonPropertyName("cache_git_blobs")] public bool CacheGitBlobs { get; set; } = true;
+    [JsonPropertyName("cache_diffs")] public bool CacheDiffs { get; set; } = true;
+    [JsonPropertyName("cache_remote_content")] public bool CacheRemoteContent { get; set; }
+    [JsonPropertyName("scope")] public string Scope { get; set; } = "default";
 }
 
 public sealed class GitConfig

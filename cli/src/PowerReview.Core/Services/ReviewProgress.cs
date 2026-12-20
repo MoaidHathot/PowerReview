@@ -121,7 +121,7 @@ public sealed partial class ReviewService
     };
 
     private async Task<IterationCheckResult> UpdateIterationAsync(ReviewSession old, List<ChangedFile> files,
-        IterationMeta next, IProvider provider, CancellationToken ct, string? suggestedRoot = null, bool resume = false)
+        IterationMeta next, IProvider provider, CancellationToken ct, string? suggestedRoot = null, bool resume = false, string? observedAt = null)
     {
         var oldIteration = old.Iteration;
         var changed = oldIteration.Id != next.Id || oldIteration.SourceCommit != next.SourceCommit || oldIteration.CommonCommit != next.CommonCommit;
@@ -147,7 +147,8 @@ public sealed partial class ReviewService
 
         using var lck = _store.AcquireLock(old.Id);
         var s = _store.Load(old.Id) ?? throw new ReviewServiceException("Session closed during sync.");
-        if (s.Iteration.Id > next.Id || (s.Iteration.Id != oldIteration.Id && s.Iteration.Id != next.Id))
+        if (observedAt != null && string.CompareOrdinal(s.Threads.SyncedAt, observedAt) >= 0 ||
+            s.Iteration.Id > next.Id || (s.Iteration.Id != oldIteration.Id && s.Iteration.Id != next.Id))
             return IterationResult(oldIteration, s);
         if (s.Iteration.Id != next.Id || s.Iteration.SourceCommit != next.SourceCommit || s.Iteration.CommonCommit != next.CommonCommit)
             Advance(s, files, next, touched);

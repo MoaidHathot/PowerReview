@@ -287,13 +287,15 @@ public sealed class ReviewTools
     public static async Task<string> SyncThreads(
         ReviewService reviewService,
         [Description("The pull request URL")] string prUrl,
-        CancellationToken ct)
+        CancellationToken ct, string? freshness = null, int? maxAge = null)
     {
         return await McpError.GuardAsync(
-            () => reviewService.SyncAsync(prUrl, ct),
+            () => reviewService.SyncAsync(prUrl, ct, Core.Store.ReadOptions.Parse(freshness, maxAge)),
             result => ToolHelpers.ToJson(new
             {
                 synced = true,
+                result.Cached,
+                result.ObservedAt,
                 result.Warning,
                 thread_count = result.ThreadCount,
                 iteration_check = result.IterationCheck,

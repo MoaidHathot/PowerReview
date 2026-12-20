@@ -929,9 +929,11 @@ internal static partial class CommandBuilder
     private static Command BuildSync(ServiceFactory services)
     {
         var prUrl = PrUrlOption();
-        var cmd = new Command("sync", "Sync threads from the remote provider. Auth required.")
+        var freshness = new Option<string?>("--freshness") { Description = "cached, prefer-cached, refresh or force-refresh" };
+        var age = new Option<int?>("--max-age") { Description = "Maximum age in seconds when preferring cached discussions" };
+        var cmd = new Command("sync", "Sync threads from the remote provider. Auth required except for cached reads.")
         {
-            prUrl
+            prUrl, freshness, age
         };
 
         cmd.SetAction(async (parseResult, ct) =>
@@ -939,10 +941,12 @@ internal static partial class CommandBuilder
             var url = parseResult.GetValue(prUrl)!;
             try
             {
-                var result = await services.ReviewService.SyncAsync(url, ct);
+                var result = await services.ReviewService.SyncAsync(url, ct, Core.Store.ReadOptions.Parse(parseResult.GetValue(freshness), parseResult.GetValue(age)));
                 CliOutput.WriteJson(new
                 {
                     synced = true,
+                    result.Cached,
+                    result.ObservedAt,
                     result.Warning,
                     thread_count = result.ThreadCount,
                     iteration_check = result.IterationCheck,

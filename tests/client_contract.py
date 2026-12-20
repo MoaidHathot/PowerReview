@@ -62,6 +62,13 @@ def main():
         assert cli("read-file", "--file", path.name)["content"] == "  reviewed"
         assert not cli("status")["capabilities"]["remote"]
         assert "+  reviewed" in cli("diff", path.name)["diff"]
+        # A separate process can use the immutable patch even without a Git executable.
+        import shutil
+        isolated = dict(env, PATH=str(repo))
+        cached = subprocess.run([shutil.which("dotnet"), tool[1], "diff", path.name], cwd=repo, env=isolated,
+                                capture_output=True, encoding="utf-8", check=True, timeout=30)
+        assert "+  reviewed" in json.loads(cached.stdout)["diff"]
+        assert cli("sync", "--freshness", "cached")["cached"]
         revision = s["iteration"]["source_commit"]
         lease = cli("review", "claim", "--commit", revision, "--owner", "contract")
         args = ["--owner", "contract", "--lease-id", lease["lease_id"], "--commit", revision]
