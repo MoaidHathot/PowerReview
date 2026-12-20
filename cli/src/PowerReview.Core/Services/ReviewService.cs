@@ -966,20 +966,10 @@ public sealed partial class ReviewService
         if (header == null) return null;
         if (revision == header.Revision && (updatedAt == null || updatedAt == header.UpdatedAt))
             return new(id, revision, revision, header.UpdatedAt, Unchanged: true, Workspace: _store.Workspace);
+        if (header.Revision == revision + 1 && _store.ReadPatch(id, revision, updatedAt) is { } patch) return patch;
         var s = _store.Load(id);
         if (s == null) return null;
-        if (s.LastChange is not { } edit || edit.PreviousRevision != revision || s.Revision != revision + 1 ||
-            (updatedAt != null && updatedAt != edit.PreviousUpdatedAt) || edit.HistoryStart < 0 || edit.HistoryStart > s.History.Count)
-            return new(id, revision, s.Revision, s.UpdatedAt, Session: s, Workspace: _store.Workspace);
-
-        var upsert = new Dictionary<string, DraftOperation>();
-        var removed = new List<string>();
-        foreach (var key in edit.DraftIds)
-            if (s.DraftOperations.TryGetValue(key, out var draft)) upsert[key] = draft;
-            else removed.Add(key);
-        return new(id, revision, s.Revision, s.UpdatedAt, Changes: new(upsert, removed.ToArray(),
-            s.History.Skip(edit.HistoryStart).ToArray(), s.Metadata, edit, edit.ReviewChanged ? s.Review : null,
-            edit.ArchiveChanged ? s.DeletedDrafts : null, s.ClientOperations), Workspace: _store.Workspace);
+        return new(id, revision, s.Revision, s.UpdatedAt, Session: s, Workspace: _store.Workspace);
     }
 
     /// <summary>
