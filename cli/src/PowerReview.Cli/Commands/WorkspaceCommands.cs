@@ -142,6 +142,8 @@ internal static partial class CommandBuilder
                 session = options.GetJsonSchemaAsNode(typeof(ReviewSession)),
                 session_update = options.GetJsonSchemaAsNode(typeof(SessionUpdate)),
                 locations = options.GetJsonSchemaAsNode(typeof(LocationPage)),
+                snapshot = options.GetJsonSchemaAsNode(typeof(ReviewSnapshot)),
+                anchor_mapping = options.GetJsonSchemaAsNode(typeof(AnchorMapping)),
                 brief = options.GetJsonSchemaAsNode(typeof(ReviewBrief)),
                 inbox = options.GetJsonSchemaAsNode(typeof(InboxResult)),
                 discovery_event = options.GetJsonSchemaAsNode(typeof(DiscoveryEvent)),

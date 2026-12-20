@@ -55,6 +55,29 @@ public class DiscoveryProviderTests
     }
 
     [Fact]
+    public async Task TrackedThreadsRetainBothOriginalAndMappedCoordinates()
+    {
+        var client = new AzDoProvider("org", "p", "repo", "Bearer fixture", handler: new FakeHttp(request =>
+        {
+            var q = System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query);
+            Assert.Equal("3", q["$iteration"]);
+            Assert.Equal("2", q["$baseIteration"]);
+            return """
+                {"value":[{"id":5,"comments":[{"id":1,"content":"note"}],
+                 "threadContext":{"filePath":"/now.cs","rightFileStart":{"line":11,"offset":4}},
+                 "pullRequestThreadContext":{"changeTrackingId":44,"iterationContext":{"firstComparingIteration":1,"secondComparingIteration":1},
+                    "trackingCriteria":{"firstComparingIteration":2,"secondComparingIteration":3,"origFilePath":"/was.cs","origRightFileStart":{"line":7,"offset":4}}}}]}
+                """;
+        }));
+        var thread = Assert.Single(await client.GetTrackedThreadsAsync(42, 3, 2));
+        Assert.Equal("now.cs", thread.FilePath);
+        Assert.Equal(11, thread.LineStart);
+        Assert.Equal(44, thread.Tracking!.ChangeTrackingId);
+        Assert.Equal("was.cs", thread.Tracking.OriginalRight?.File);
+        Assert.Equal(7, thread.Tracking.OriginalRight?.Start);
+    }
+
+    [Fact]
     public async Task CommentTypesContentEditsAndIdentityBoundMentions()
     {
         var client = new AzDoProvider("org", "project", "repo", "Bearer fixture", handler: new FakeHttp(_ => """

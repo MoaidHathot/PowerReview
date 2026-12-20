@@ -43,6 +43,9 @@ public sealed class Comment
 /// </summary>
 public sealed class CommentThread
 {
+    [JsonPropertyName("tracking")]
+    public ThreadTracking? Tracking { get; set; }
+
     [JsonPropertyName("id")]
     public int Id { get; set; }
 
@@ -66,6 +69,12 @@ public sealed class CommentThread
 
     [JsonPropertyName("left_line_end")]
     public int? LeftLineEnd { get; set; }
+
+    [JsonPropertyName("left_col_start")]
+    public int? LeftColStart { get; set; }
+
+    [JsonPropertyName("left_col_end")]
+    public int? LeftColEnd { get; set; }
 
     [JsonPropertyName("status")]
     public ThreadStatus Status { get; set; } = ThreadStatus.Active;

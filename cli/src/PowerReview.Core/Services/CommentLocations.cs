@@ -48,13 +48,8 @@ public sealed partial class ReviewService
                 }
                 var isReply = op.OperationType == DraftOperationType.Reply;
                 var historical = op.Outdated || op.ReviewedCommit != null && op.ReviewedCommit != s.Iteration.SourceCommit;
-                var file = LocationPath(op.FilePath);
-                var left = op.Side == "left";
-                var commit = left ? (op.BaseIteration is int basis ? s.Review.Iterations.LastOrDefault(x => x.Id == basis)?.SourceCommit
-                    : historical ? null : s.Iteration.CommonCommit) : op.ReviewedCommit;
-                var anchor = new ReviewAnchor(file, op.Side, op.LineStart, op.LineEnd ?? op.LineStart, op.ColStart, op.ColEnd,
-                    commit, historical ? null : s.Iteration.Id, op.BaseIteration,
-                    historical ? "historical" : op.ReviewedCommit == null || commit == null ? "unverified" : "current");
+                var original = op.Anchor ?? SessionService.AnchorFor(s, op);
+                var anchor = original with { File = LocationPath(original.File), Basis = historical ? "historical" : original.Basis };
                 var member = new LocationMember($"{s.Workspace}:draft:{id}", isReply ? "reply" : "draft", s.Workspace,
                     op.Status.ToString(), anchor, op.AuthorName ?? op.Author.ToString(), query.Details ? op.Body : null,
                     tid, id, [], [], Operation: query.Details ? op : null);
@@ -75,9 +70,18 @@ public sealed partial class ReviewService
             {
                 var start = left ? t.LeftLineStart : t.LineStart;
                 var end = (left ? t.LeftLineEnd : t.LineEnd) ?? start;
-                var anchor = new ReviewAnchor(LocationPath(t.FilePath), left ? "left" : "right", start, end,
-                    left ? null : t.ColStart, left ? null : t.ColEnd, left ? s.Iteration.CommonCommit : s.Iteration.SourceCommit,
-                    s.Iteration.Id, null, "reported");
+                var track = t.Tracking;
+                var iteration = track?.TrackedIteration is > 0 ? track.TrackedIteration : track?.OriginalIteration ?? s.Iteration.Id;
+                var basis = track?.TrackedBase is > 0 ? track.TrackedBase : track?.OriginalBase;
+                if (basis == iteration || basis <= 0) basis = null;
+                var historical = iteration != s.Iteration.Id;
+                var rev = historical ? s.Review.Iterations.LastOrDefault(i => i.Id == iteration) : s.Iteration;
+                var commit = !left ? rev?.SourceCommit : basis.HasValue ? s.Review.Iterations.LastOrDefault(i => i.Id == basis)?.SourceCommit : rev?.CommonCommit;
+                var path = LocationPath(t.FilePath);
+                if (left && !historical) path = s.Files.FirstOrDefault(f => f.Path == path)?.OriginalPath ?? path;
+                var anchor = new ReviewAnchor(path, left ? "left" : "right", start, end,
+                    left ? t.LeftColStart : t.ColStart, left ? t.LeftColEnd : t.ColEnd, commit,
+                    iteration, basis, historical ? "historical" : "reported");
                 return new($"{s.Workspace}:thread:{t.Id}", "thread", s.Workspace, t.Status.ToString(), anchor,
                     first?.Author.Name, query.Details ? first?.Body : null, t.Id, null,
                     links.GetValueOrDefault(t.Id)?.ToArray() ?? [], replies.GetValueOrDefault(t.Id)?.ToArray() ?? [], query.Details ? t : null);

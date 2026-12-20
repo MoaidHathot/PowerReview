@@ -1,5 +1,10 @@
 namespace PowerReview.Core.Models;
 
+public sealed record ThreadTracking(int? ChangeTrackingId, int? OriginalBase, int? OriginalIteration,
+    int? TrackedBase, int? TrackedIteration, string? OriginalPath, ReviewAnchor? OriginalLeft, ReviewAnchor? OriginalRight);
+
+public sealed record AnchorMapping(string State, ReviewAnchor Original, ReviewAnchor? Current, string? Reason = null);
+
 public sealed record LocationQuery(string GroupBy = "hunk", int Distance = 3, string? File = null,
     bool IncludeDrafts = true, bool IncludePublished = true, bool IncludeResolved = true, bool Details = false,
     string[]? Workspaces = null, string? LocationId = null, int Offset = 0, int Limit = 100, int? Context = null);

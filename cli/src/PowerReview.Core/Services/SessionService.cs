@@ -66,8 +66,22 @@ public sealed class SessionService
         operation.ColStart = request.ColStart;
         operation.ColEnd = request.ColEnd;
         operation.Body = body;
+        operation.Anchor = AnchorFor(session, operation);
 
         return operation;
+    }
+
+    internal static ReviewAnchor AnchorFor(ReviewSession session, DraftOperation op)
+    {
+        var historical = op.ReviewedCommit != null && op.ReviewedCommit != session.Iteration.SourceCommit;
+        var iteration = historical ? session.Review.Iterations.LastOrDefault(i => i.SourceCommit == op.ReviewedCommit) : session.Iteration;
+        var file = NormalizePath(op.FilePath);
+        if (op.Side == "left" && !historical)
+            file = session.Files.FirstOrDefault(f => f.Path == file)?.OriginalPath ?? file;
+        var commit = op.Side == "right" ? op.ReviewedCommit : op.BaseIteration.HasValue
+            ? session.Review.Iterations.LastOrDefault(i => i.Id == op.BaseIteration)?.SourceCommit : iteration?.CommonCommit;
+        return new(file, op.Side, op.LineStart, op.LineEnd ?? op.LineStart, op.ColStart, op.ColEnd, commit,
+            iteration?.Id, op.BaseIteration, op.ReviewedCommit == null || commit == null ? "unverified" : "current");
     }
 
     public string[] CreateDraftBatch(string sessionId, IEnumerable<CreateDraftOperationRequest> requests,
@@ -356,6 +370,8 @@ public sealed class SessionService
         if (op.OperationType != DraftOperationType.Comment || op.Status == DraftStatus.Submitted || op.SubmissionInProgress)
             throw new SessionServiceException("Only unpublished comments can be re-anchored.");
         var updated = MakeComment(session, new() { Body = op.Body, FilePath = file, LineStart = start, LineEnd = end, Side = side });
+        (op.PreviousAnchors ??= []).Add(op.Anchor ?? AnchorFor(session, op));
+        op.Anchor = updated.Anchor;
         op.FilePath = updated.FilePath;
         op.LineStart = start;
         op.LineEnd = end;
@@ -366,7 +382,8 @@ public sealed class SessionService
         op.ReviewedCommit = updated.ReviewedCommit;
         op.Status = DraftStatus.Draft;
         op.UpdatedAt = Timestamp();
-        _store.SaveDrafts(session, [id]);
+        session.History.Add(new(op.UpdatedAt, "reanchored", op.FilePath, op.ReviewedCommit, Id: id));
+        _store.SaveDrafts(session, [id], 1);
         return op;
     }
 

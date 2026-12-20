@@ -299,9 +299,15 @@ public sealed partial class AzDoProvider : IProvider
     // =========================================================================
 
     public async Task<List<CommentThread>> GetThreadsAsync(int prId, CancellationToken ct = default)
+        => await GetTrackedThreadsAsync(prId, null, null, ct);
+
+    public async Task<List<CommentThread>> GetTrackedThreadsAsync(int prId, int? iteration, int? basis, CancellationToken ct = default)
     {
+        var query = new Dictionary<string, string>();
+        if (iteration.HasValue) query["$iteration"] = iteration.Value.ToString();
+        if (basis.HasValue) query["$baseIteration"] = basis.Value.ToString();
         var data = await GetAsync<AzDoApiModels.ListResponse<AzDoApiModels.ThreadResponse>>(
-            $"/pullrequests/{prId}/threads", ct: ct);
+            $"/pullrequests/{prId}/threads", query, ct);
 
         return (data.Value ?? throw new InvalidDataException("Invalid Azure DevOps thread response."))
             .Where(t => !t.IsDeleted).Select(MapThread).Where(t => t.Comments.Count > 0).ToList();
@@ -354,6 +360,22 @@ public sealed partial class AzDoProvider : IProvider
                 thread.LeftLineStart = raw.ThreadContext.LeftFileStart.Line;
             if (raw.ThreadContext.LeftFileEnd != null)
                 thread.LeftLineEnd = raw.ThreadContext.LeftFileEnd.Line;
+            thread.LeftColStart = raw.ThreadContext.LeftFileStart?.Offset;
+            thread.LeftColEnd = raw.ThreadContext.LeftFileEnd?.Offset;
+        }
+
+        if (raw.PullRequestThreadContext is { } context)
+        {
+            var original = context.IterationContext;
+            var tracked = context.TrackingCriteria;
+            var path = tracked?.OrigFilePath?.TrimStart('/');
+            ReviewAnchor? Anchor(string side, AzDoApiModels.FilePosition? a, AzDoApiModels.FilePosition? b) => a == null ? null :
+                new(path ?? thread.FilePath, side, a.Line, b?.Line ?? a.Line, a.Offset, b?.Offset, null,
+                    original?.SecondComparingIteration, original?.FirstComparingIteration, "original");
+            thread.Tracking = new(context.ChangeTrackingId, original?.FirstComparingIteration, original?.SecondComparingIteration,
+                tracked?.FirstComparingIteration, tracked?.SecondComparingIteration, path,
+                Anchor("left", tracked?.OrigLeftFileStart, tracked?.OrigLeftFileEnd),
+                Anchor("right", tracked?.OrigRightFileStart, tracked?.OrigRightFileEnd));
         }
 
         // Comments

@@ -178,6 +178,7 @@ internal static class AzDoApiModels
 
     internal sealed class ThreadResponse
     {
+        public PullRequestThreadContext? PullRequestThreadContext { get; set; }
         public Dictionary<string, IdentityRef>? Identities { get; set; }
         [JsonPropertyName("id")]
         public int Id { get; set; }
@@ -200,6 +201,28 @@ internal static class AzDoApiModels
 
         [JsonPropertyName("lastUpdatedDate")]
         public string? LastUpdatedDate { get; set; }
+    }
+
+    internal sealed class PullRequestThreadContext
+    {
+        public int? ChangeTrackingId { get; set; }
+        public IterationContext? IterationContext { get; set; }
+        public TrackingCriteria? TrackingCriteria { get; set; }
+    }
+
+    internal class IterationContext
+    {
+        public int? FirstComparingIteration { get; set; }
+        public int? SecondComparingIteration { get; set; }
+    }
+
+    internal sealed class TrackingCriteria : IterationContext
+    {
+        public string? OrigFilePath { get; set; }
+        public FilePosition? OrigLeftFileStart { get; set; }
+        public FilePosition? OrigLeftFileEnd { get; set; }
+        public FilePosition? OrigRightFileStart { get; set; }
+        public FilePosition? OrigRightFileEnd { get; set; }
     }
 
     internal sealed class ThreadContextResponse

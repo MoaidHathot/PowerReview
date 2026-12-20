@@ -104,7 +104,7 @@ public sealed partial class ReviewService
         List<CommentThread>? threads;
         try
         {
-            threads = await provider.GetThreadsAsync(parsed.PrId, ct);
+            threads = await PositionedThreadsAsync(provider, parsed.PrId, iteration.Id, ct);
         }
         catch when (!ct.IsCancellationRequested)
         {
@@ -465,16 +465,17 @@ public sealed partial class ReviewService
         {
             fetched = true;
             var observedAt = Timestamp();
-            var items = await provider.GetThreadsAsync(session.PullRequest.Id, token);
+            List<ChangedFile> changes;
+            IterationMeta iteration;
             try
             {
-                var (changes, iteration) = await provider.GetChangedFilesAsync(session.PullRequest.Id, token);
-                return new(observedAt, items, changes, iteration, null);
+                (changes, iteration) = await provider.GetChangedFilesAsync(session.PullRequest.Id, token);
             }
             catch (Exception ex) when (!token.IsCancellationRequested)
             {
-                return new(observedAt, items, null, null, $"Iteration check failed: {ex.Message}");
+                return new(observedAt, await provider.GetThreadsAsync(session.PullRequest.Id, token), null, null, $"Iteration check failed: {ex.Message}");
             }
+            return new(observedAt, await PositionedThreadsAsync(provider, session.PullRequest.Id, iteration.Id, token), changes, iteration, null);
         }
         var observation = shared ? await _reads.ReadAsync(new { kind = "azure-threads", session.Provider,
             session.PullRequest.Url, account = identity!.Id, collection = _connections.Resolve(session.Provider.Organization).Collection },
@@ -513,6 +514,17 @@ public sealed partial class ReviewService
             IterationCheck = iterationCheck,
             Deltas = session.Threads.LastDeltas,
         };
+    }
+
+    private static async Task<List<CommentThread>> PositionedThreadsAsync(IProvider provider, int pr, int? iteration, CancellationToken ct)
+    {
+        if (iteration > 0 && provider is AzDoProvider azure)
+        {
+            try { return await azure.GetTrackedThreadsAsync(pr, iteration, null, ct); }
+            catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.NotImplemented)
+            { /* Older Server versions may reject optional iteration parameters. */ }
+        }
+        return await provider.GetThreadsAsync(pr, ct);
     }
 
     private sealed record ThreadObservation(string At, List<CommentThread> Items, List<ChangedFile>? Files, IterationMeta? Iteration, string? Warning);
@@ -867,7 +879,7 @@ public sealed partial class ReviewService
         var (files, iteration) = await provider.GetChangedFilesAsync(session.PullRequest.Id, ct);
         VerifyExpected(iteration, expectedSource, expectedTarget);
         List<CommentThread>? fresh = null;
-        try { fresh = await provider.GetThreadsAsync(session.PullRequest.Id, ct); }
+        try { fresh = await PositionedThreadsAsync(provider, session.PullRequest.Id, iteration.Id, ct); }
         catch when (!ct.IsCancellationRequested) { }
 
         var identity = session.LocalIdentity;

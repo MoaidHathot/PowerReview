@@ -154,9 +154,11 @@ public sealed partial class ReviewService
         return new(rules ?? new(), Read("review.md"), Read("conventions.md"));
     }
 
-    public async Task<ReadFileResult> ReadSnapshotAsync(string url, string path, int offset = 1, int? limit = null, CancellationToken ct = default)
+    public Task<ReadFileResult> ReadSnapshotAsync(string url, string path, int offset = 1, int? limit = null, CancellationToken ct = default)
+        => ReadFileAsync(ResolveSession(url), path, offset, limit, ct);
+
+    private async Task<ReadFileResult> ReadFileAsync(ReviewSession s, string path, int offset, int? limit, CancellationToken ct)
     {
-        var s = ResolveSession(url);
         if (limit < 0) throw new ArgumentException("Line limit must be non-negative.");
         var root = s.Git.RepoPath ?? s.Git.WorktreePath;
         path = path.Replace('\\', '/');

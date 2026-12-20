@@ -84,6 +84,41 @@ public class WorkspaceTests : IDisposable
     }
 
     [Fact]
+    public async Task SnapshotsStayPinnedAndRelocationPreservesApprovalAndOriginalAnchorUntilExplicitEdit()
+    {
+        await InitAsync();
+        var file = Path.Combine(Repo, "a b.txt");
+        await File.WriteAllTextAsync(file, "first\nmarker\nlast\n");
+        var s = (await _reviews.OpenLocalAsync(Repo, new("working-tree", null, null))).Session;
+        var url = s.PullRequest.Url;
+        var snapshot = await _reviews.PrepareReviewSnapshotAsync(url);
+        var draft = _drafts.CreateDraftComment(s.Id, new() { FilePath = "a b.txt", Body = "comment", LineStart = 2 });
+        _drafts.ApproveDraft(s.Id, draft.Id);
+        Assert.Equal(snapshot.Id, (await _reviews.PrepareReviewSnapshotAsync(url)).Id);
+        Assert.Equal("unchanged", (await _reviews.TrackDraftAsync(url, draft.Id)).State);
+        await File.WriteAllTextAsync(file, "new\nfirst\nmarker\nlast\n");
+        await _reviews.RefreshAsync(url);
+        var revision = _store.Load(s.Id)!.Revision;
+        var moved = await _reviews.TrackDraftAsync(url, draft.Id);
+        Assert.Equal("shifted", moved.State);
+        Assert.Equal(3, moved.Current?.Start);
+        Assert.Equal(revision, _store.Load(s.Id)!.Revision);
+        Assert.Equal(DraftStatus.Pending, _store.Load(s.Id)!.DraftOperations[draft.Id].Status);
+        Assert.Equal("marker", (await _reviews.GetSnapshotContextAsync(url, snapshot.Id, "a b.txt", 2, 1)).Content);
+        var next = await _reviews.PrepareReviewSnapshotAsync(url);
+        Assert.Equal(["a b.txt"], _reviews.GetSnapshotChanges(url, snapshot.Id, next.Id).ChangedFiles);
+        var edited = _drafts.Reanchor(s.Id, draft.Id, "a b.txt", 3, 3, "right");
+        Assert.Equal(DraftStatus.Draft, edited.Status);
+        Assert.Equal(2, Assert.Single(edited.PreviousAnchors!).Start);
+        await File.WriteAllTextAsync(file, "new\nfirst\nmodified\nlast\n");
+        await _reviews.RefreshAsync(url);
+        Assert.Equal("modified", (await _reviews.TrackLocationAsync(url, snapshot.Id, "a b.txt", 2)).State);
+        await File.WriteAllTextAsync(file, "first\nlast\n");
+        await _reviews.RefreshAsync(url);
+        Assert.Equal("deleted", (await _reviews.TrackLocationAsync(url, snapshot.Id, "a b.txt", 2)).State);
+    }
+
+    [Fact]
     public async Task BatchReaderFramesBinaryUnicodeAndRenamesAndBoundsRangesAndCache()
     {
         await InitAsync();

@@ -87,6 +87,10 @@ def main():
                                 capture_output=True, encoding="utf-8", check=True, timeout=30)
         assert "+  reviewed" in json.loads(cached.stdout)["diff"]
         assert cli("sync", "--freshness", "cached")["cached"]
+        snap = cli("snapshot", "prepare")["id"]
+        assert cli("snapshot", "files", "--snapshot", snap)["total"] == 1
+        assert cli("snapshot", "context", "--snapshot", snap, "--file", path.name)["content"] == "  reviewed"
+        assert run(tool + ["snapshot", "get", "--snapshot", snap, "--workspace", "second"], False).returncode != 0
         revision = s["iteration"]["source_commit"]
         lease = cli("review", "claim", "--commit", revision, "--owner", "contract")
         args = ["--owner", "contract", "--lease-id", lease["lease_id"], "--commit", revision]
@@ -119,6 +123,10 @@ def main():
                 ids = call("create_draft_batch", comments=[dict(filePath=path.name, body="new finding", lineStart=1,
                            finding=dict(severity="high", category="testing", blocking=True))])["ids"]
                 assert len(ids) == 1
+                pinned = call("get_review_snapshot", snapshotId=snap)
+                assert "draft_operations" not in pinned and pinned["iteration"]["source_commit"] == revision
+                assert call("get_snapshot_hunks", snapshotId=snap, filePath=path.name)["total"] == 1
+                assert call("track_draft_location", draftId=ids[0])["state"] == "unchanged"
                 locations = call("get_comment_locations")
                 assert locations["total"] == 1 and locations["items"][0]["kind"] == "hunk"
                 context = call("get_discussion_context", locationId=locations["items"][0]["id"])

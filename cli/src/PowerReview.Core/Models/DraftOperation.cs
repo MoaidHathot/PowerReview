@@ -23,6 +23,12 @@ public class DraftOperation
     [JsonPropertyName("reviewed_commit")]
     public string? ReviewedCommit { get; set; }
 
+    [JsonPropertyName("anchor")]
+    public ReviewAnchor? Anchor { get; set; }
+
+    [JsonPropertyName("previous_anchors")]
+    public List<ReviewAnchor>? PreviousAnchors { get; set; }
+
     [JsonPropertyName("outdated")]
     public bool Outdated { get; set; }
 
