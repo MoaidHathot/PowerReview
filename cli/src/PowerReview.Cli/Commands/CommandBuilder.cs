@@ -48,6 +48,7 @@ internal static partial class CommandBuilder
         AddWorkspace(root, services);
         AddLocations(root, services);
         AddSnapshots(root, services);
+        AddWork(root, services);
 
         return root;
     }
@@ -421,9 +422,10 @@ internal static partial class CommandBuilder
         var threadId = new Option<int?>("--thread-id") { Description = "Reply to existing thread (thread ID)" };
         var parentCommentId = new Option<int?>("--parent-comment-id") { Description = "Parent comment ID for nested replies" };
 
+        var operationId = new Option<string?>("--client-operation-id");
         var cmd = new Command("create", "Create a new draft comment")
         {
-            prUrl, filePath, lineStart, lineEnd, colStart, colEnd,
+            prUrl, filePath, lineStart, lineEnd, colStart, colEnd, operationId,
             body, bodyStdin, author, authorName, threadId, parentCommentId, side, severity, category, confidence, blocking, expectedCommit, baseIteration
         };
 
@@ -452,6 +454,7 @@ internal static partial class CommandBuilder
                 var sessionId = ResolveSessionId(services, url);
                 var (id, operation) = services.SessionService.CreateDraft(sessionId, new CreateDraftOperationRequest
                 {
+                    ClientOperationId = parseResult.GetValue(operationId),
                     FilePath = parseResult.GetValue(filePath),
                     Side = parseResult.GetValue(side) ?? "right",
                     BaseIteration = parseResult.GetValue(baseIteration),
@@ -791,9 +794,10 @@ internal static partial class CommandBuilder
         var author = new Option<string?>("--author") { Description = "Author type: 'user' or 'ai' (default: user)" };
         var authorName = new Option<string?>("--author-name") { Description = "Display name for the comment author (e.g. 'SecurityReviewer')" };
 
+        var operationId = new Option<string?>("--client-operation-id");
         var cmd = new Command("reply", "Create a reply draft to an existing thread. No auth required.")
         {
-            prUrl, threadIdOpt, body, bodyStdin, author, authorName
+            prUrl, threadIdOpt, body, bodyStdin, author, authorName, operationId
         };
 
         cmd.SetAction(parseResult =>
@@ -822,6 +826,7 @@ internal static partial class CommandBuilder
                 var sessionId = ResolveSessionId(services, url);
                 var (id, operation) = services.SessionService.CreateDraftReply(sessionId, new CreateDraftOperationRequest
                 {
+                    ClientOperationId = parseResult.GetValue(operationId),
                     Body = replyBody,
                     ThreadId = tid,
                     Author = draftAuthor,
@@ -1592,9 +1597,10 @@ internal static partial class CommandBuilder
         var author = new Option<string?>("--author") { Description = "Author type: user or ai" };
         var authorName = new Option<string?>("--author-name") { Description = "Display name for the operation author" };
 
+        var operationId = new Option<string?>("--client-operation-id");
         var cmd = new Command("create-thread-status", "Create a draft operation to change a thread status")
         {
-            prUrl, threadId, status, note, author, authorName
+            prUrl, threadId, status, note, author, authorName, operationId
         };
 
         cmd.SetAction(parseResult =>
@@ -1609,6 +1615,7 @@ internal static partial class CommandBuilder
                 var sessionId = ResolveSessionId(services, url);
                 var (id, operation) = services.SessionService.CreateDraftThreadStatusChange(sessionId, new CreateDraftOperationRequest
                 {
+                    ClientOperationId = parseResult.GetValue(operationId),
                     ThreadId = parseResult.GetValue(threadId),
                     ToThreadStatus = targetStatus,
                     Note = parseResult.GetValue(note),
@@ -1637,9 +1644,10 @@ internal static partial class CommandBuilder
         var author = new Option<string?>("--author") { Description = "Author type: user or ai" };
         var authorName = new Option<string?>("--author-name") { Description = "Display name for the operation author" };
 
+        var operationId = new Option<string?>("--client-operation-id");
         var cmd = new Command("create-reaction", "Create a draft operation to react to a thread comment")
         {
-            prUrl, threadId, commentId, reaction, note, author, authorName
+            prUrl, threadId, commentId, reaction, note, author, authorName, operationId
         };
 
         cmd.SetAction(parseResult =>
@@ -1654,6 +1662,7 @@ internal static partial class CommandBuilder
                 var sessionId = ResolveSessionId(services, url);
                 var (id, operation) = services.SessionService.CreateDraftCommentReaction(sessionId, new CreateDraftOperationRequest
                 {
+                    ClientOperationId = parseResult.GetValue(operationId),
                     ThreadId = parseResult.GetValue(threadId),
                     CommentId = parseResult.GetValue(commentId),
                     Reaction = parsedReaction,

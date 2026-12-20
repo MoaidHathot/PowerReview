@@ -22,7 +22,7 @@ public sealed class SessionService
         var session = LoadOrThrow(sessionId);
 
         var operation = MakeComment(session, request);
-        return SaveNewOperation(session, operation);
+        return SaveNewOperation(session, operation, request);
     }
 
     private static DraftOperation MakeComment(ReviewSession session, CreateDraftOperationRequest request, HashSet<string>? knownFiles = null)
@@ -85,26 +85,40 @@ public sealed class SessionService
     }
 
     public string[] CreateDraftBatch(string sessionId, IEnumerable<CreateDraftOperationRequest> requests,
-        DraftAuthor? author, string? expectedCommit = null)
+        DraftAuthor? author, string? expectedCommit = null, string? clientOperationId = null)
     {
         using var lck = _store.AcquireLock(sessionId);
         var session = LoadOrThrow(sessionId);
         if (expectedCommit != null && expectedCommit != session.Iteration.SourceCommit)
             throw new SessionServiceException("The reviewed commit has changed.");
+        var incoming = requests.Take(101).ToArray();
+        if (incoming.Length > 100) throw new SessionServiceException("At most 100 drafts per batch.");
+        if (clientOperationId != null && incoming.Any(x => x.ClientOperationId != null))
+            throw new SessionServiceException("Use either a batch ID or individual operation IDs.");
+        var batch = Token(clientOperationId, author, new { incoming, expectedCommit, kind = "batch" });
+        if (Replay(session, batch) is { } previous) return previous;
         var ids = new List<string>();
+        var created = new List<string>();
         var files = session.Files.Select(f => NormalizePath(f.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var request in requests)
+        foreach (var request in incoming)
         {
-            if (ids.Count >= 100) throw new SessionServiceException("At most 100 drafts per batch.");
             var op = MakeComment(session, request, files);
             op.Origin = _store.Origin;
             op.Author = author ?? op.Author;
+            var token = Token(request.ClientOperationId, op.Author, new { request, op.OperationType });
+            if (Replay(session, token) is { } saved) { ids.Add(saved.Single()); continue; }
             var id = Guid.NewGuid().ToString("D");
             session.DraftOperations.Add(id, op);
+            Record(session, token, [id]);
+            created.Add(id);
             session.History.Add(new(op.CreatedAt, "drafted", op.FilePath, session.Iteration.SourceCommit, op.AuthorName ?? op.Author.ToString(), id));
             ids.Add(id);
         }
-        if (ids.Count > 0) _store.SaveDrafts(session, ids, ids.Count);
+        if (created.Count > 0)
+        {
+            Record(session, batch, ids.ToArray());
+            _store.SaveDrafts(session, created, created.Count);
+        }
         return ids.ToArray();
     }
 
@@ -143,7 +157,7 @@ public sealed class SessionService
         operation.ThreadId = request.ThreadId;
         operation.ParentCommentId = request.ParentCommentId;
 
-        return SaveNewOperation(session, operation);
+        return SaveNewOperation(session, operation, request);
     }
 
     public (string Id, DraftOperation Operation) CreateDraftThreadStatusChange(string sessionId, CreateDraftOperationRequest request)
@@ -165,7 +179,7 @@ public sealed class SessionService
         operation.ToThreadStatus = request.ToThreadStatus;
         operation.Note = request.Note;
 
-        return SaveNewOperation(session, operation);
+        return SaveNewOperation(session, operation, request);
     }
 
     public (string Id, DraftOperation Operation) CreateDraftCommentReaction(string sessionId, CreateDraftOperationRequest request)
@@ -191,7 +205,7 @@ public sealed class SessionService
         operation.Reaction = request.Reaction;
         operation.Note = request.Note;
 
-        return SaveNewOperation(session, operation);
+        return SaveNewOperation(session, operation, request);
     }
 
     /// <summary>
@@ -584,9 +598,36 @@ public sealed class SessionService
 
     public string GetSessionPath(string sessionId) => _store.GetSessionPath(sessionId);
 
-    private (string Id, DraftOperation Operation) SaveNewOperation(ReviewSession session, DraftOperation operation)
+    private sealed record OperationToken(string Key, string Fingerprint);
+
+    private OperationToken? Token(string? key, DraftAuthor? author, object payload)
     {
+        if (key == null) return null;
+        if (string.IsNullOrWhiteSpace(key) || key.Length > 256 || key.Any(char.IsControl))
+            throw new SessionServiceException("Use a nonempty client operation ID up to 256 characters.");
+        return new(DiscoveryState.Hash(new { _store.Origin.ClientId, _store.Origin.ReviewerId, author, key }), DiscoveryState.Hash(payload));
+    }
+
+    private static string[]? Replay(ReviewSession session, OperationToken? token)
+    {
+        if (token == null || session.ClientOperations?.GetValueOrDefault(token.Key) is not { } prior) return null;
+        if (prior.Fingerprint != token.Fingerprint) throw new SessionServiceException("Client operation ID already used for different input.");
+        if (prior.Ids.Any(id => !session.DraftOperations.ContainsKey(id)))
+            throw new SessionServiceException("This operation already completed and a draft was deleted. Inspect history before restoring.");
+        return prior.Ids;
+    }
+
+    private static void Record(ReviewSession session, OperationToken? token, string[] ids)
+    {
+        if (token != null) (session.ClientOperations ??= [])[token.Key] = new(token.Fingerprint, ids);
+    }
+
+    private (string Id, DraftOperation Operation) SaveNewOperation(ReviewSession session, DraftOperation operation, CreateDraftOperationRequest request)
+    {
+        var token = Token(request.ClientOperationId, operation.Author, new { request, operation.OperationType });
+        if (Replay(session, token) is { } saved) return (saved.Single(), session.DraftOperations[saved.Single()]);
         var id = Guid.NewGuid().ToString("D");
+        Record(session, token, [id]);
         operation.Origin = _store.Origin;
         session.DraftOperations[id] = operation;
         session.History.Add(new(operation.CreatedAt, "drafted", operation.FilePath, session.Iteration.SourceCommit, operation.AuthorName ?? operation.Author.ToString(), id));
@@ -628,6 +669,7 @@ public sealed class SessionService
 
 public class CreateDraftOperationRequest
 {
+    public string? ClientOperationId { get; set; }
     public string? ExpectedCommit { get; set; }
     public int? BaseIteration { get; set; }
     public string Side { get; set; } = "right";

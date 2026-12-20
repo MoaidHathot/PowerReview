@@ -15,6 +15,10 @@ public sealed class WorkspaceTools
     [McpServerTool, Description("Compact review metadata, commit, capabilities, blockers and separate human/agent progress. Prefer over full session.")]
     public static string GetReviewBrief(ReviewService service, string prUrl) => Read(() => service.GetBrief(prUrl));
 
+    [McpServerTool, Description("Check caller-defined completion evidence for a comparison without acquiring a lease.")]
+    public static string GetWorkReceipt(DiscoveryStore cache, string prUrl, string scope, string revision, string key, string? eventKey = null) =>
+        Read(() => new { cache.GetWork(new(ToolHelpers.ResolveSessionId(prUrl), scope, revision, key, eventKey)).Receipt });
+
     [McpServerTool, Description("List independent discussions by hunk, exact, overlap, nearby, file, thread or none. Groups describe coordinates only.")]
     public static Task<string> GetCommentLocations(ReviewService service, string prUrl, CancellationToken ct,
         string groupBy = "hunk", string? filePath = null, int distance = 3, bool includeResolved = true, int offset = 0, int limit = 50) =>
@@ -94,8 +98,8 @@ public sealed class WorkspaceTools
     });
 
     [McpServerTool, Description("Prefer for multiple findings. Create up to 100 local AI comments atomically. Pass the reviewed commit and each comment's authorName. Returns ordered draft IDs; no approvals.")]
-    public static string CreateDraftBatch(SessionService service, string prUrl, CreateDraftOperationRequest[] comments, string? commit = null) =>
-        Read(() => new { ids = service.CreateDraftBatch(ToolHelpers.ResolveSessionId(prUrl), comments, DraftAuthor.Ai, commit) });
+    public static string CreateDraftBatch(SessionService service, string prUrl, CreateDraftOperationRequest[] comments, string? commit = null,
+        string? clientOperationId = null) => Read(() => new { ids = service.CreateDraftBatch(ToolHelpers.ResolveSessionId(prUrl), comments, DraftAuthor.Ai, commit, clientOperationId) });
 
     [McpServerTool, Description("Annotate an AI finding locally: addressed, partial, open, obsolete or needs_human. No remote operations.")]
     public static string RecordFollowUp(ReviewService service, string prUrl, string draftId, string outcome) =>

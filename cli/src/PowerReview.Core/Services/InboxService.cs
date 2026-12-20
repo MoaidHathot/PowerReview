@@ -14,11 +14,11 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
     private readonly DiscoveryStore _cache = new(config);
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
-    public async Task<InboxItem?> FindCachedAsync(string url, CancellationToken ct)
+    public async Task<InboxItem?> FindCachedAsync(string url, CancellationToken ct, string channel = "default")
     {
         var parsed = UrlParser.Parse(url) ?? throw new ArgumentException("Invalid PR URL.");
         if (parsed.ProviderType != ProviderType.AzDo) return null;
-        var cached = await DiscoverAsync(new(parsed.Organization, parsed.Project, Refresh: "cached"), ct);
+        var cached = await DiscoverAsync(new(parsed.Organization, parsed.Project, Refresh: "cached", Channel: channel), ct);
         return cached.Items.Find(i => i.Id == parsed.PrId && Names.Equals(i.Repository, parsed.Repository));
     }
 

@@ -23,13 +23,14 @@ public sealed partial class ReviewService
             current = ResolveSession(url);
             VerifyExpected(current.Iteration, expectedSource, expectedTarget);
         }
+        var comparison = ComparisonId(current);
         var it = current.Iteration;
         if (!IsObjectId(it.SourceCommit) || !IsObjectId(it.TargetCommit))
             throw new ReviewServiceException("A snapshot requires pinned source and target objects.");
         if (it.CommonCommit == null && (current.Git.RepoPath ?? current.Git.WorktreePath) is string root)
             it.CommonCommit = await GitOperations.RunAsync(["merge-base", it.TargetCommit!, it.SourceCommit!], root, ct: ct);
         if (current.Threads.SyncedAt == null && current.LocalReview == null) warning ??= "No verified discussion observation.";
-        var snapshot = new ReviewSnapshot(current.Id, current.Workspace, current.LocalIdentity?.Id, ComparisonId(current),
+        var snapshot = new ReviewSnapshot(current.Id, current.Workspace, current.LocalIdentity?.Id, comparison,
             current.Provider, current.PullRequest, it, current.Files.ToArray(), current.Threads.SyncedAt, current.Threads.Items.ToArray(),
             current.Checks?.Commit == it.SourceCommit ? current.Checks : null);
         ct.ThrowIfCancellationRequested();

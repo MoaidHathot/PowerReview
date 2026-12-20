@@ -975,7 +975,7 @@ public sealed partial class ReviewService
             else removed.Add(key);
         return new(id, revision, s.Revision, s.UpdatedAt, Changes: new(upsert, removed.ToArray(),
             s.History.Skip(edit.HistoryStart).ToArray(), s.Metadata, edit, edit.ReviewChanged ? s.Review : null,
-            edit.ArchiveChanged ? s.DeletedDrafts : null), Workspace: _store.Workspace);
+            edit.ArchiveChanged ? s.DeletedDrafts : null, s.ClientOperations), Workspace: _store.Workspace);
     }
 
     /// <summary>

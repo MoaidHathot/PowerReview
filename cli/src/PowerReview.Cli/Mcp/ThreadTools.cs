@@ -19,7 +19,7 @@ public sealed class ThreadTools
         [Description("The pull request URL")] string prUrl,
         [Description("The remote thread ID to reply to")] int threadId,
         [Description("Reply body in markdown format")] string body,
-        [Description("Optional name identifying this agent (e.g. 'SecurityReviewer', 'StyleChecker'). Helps distinguish comments when multiple AI agents review the same PR.")] string? agentName = null)
+        [Description("Optional name identifying this agent.")] string? agentName = null, string? clientOperationId = null)
     {
         try
         {
@@ -27,6 +27,7 @@ public sealed class ThreadTools
             var (id, operation) = sessionService.CreateDraftReply(sessionId, new CreateDraftOperationRequest
             {
                 Body = body,
+                ClientOperationId = clientOperationId,
                 ThreadId = threadId,
                 Author = DraftAuthor.Ai,
                 AuthorName = agentName,
@@ -55,7 +56,7 @@ public sealed class ThreadTools
         [Description("The remote thread ID to update after approval")] int threadId,
         [Description("Target thread status. One of: active, fixed, wontfix, closed, bydesign, pending")] string status,
         [Description("Optional rationale shown to the user before approval")] string? reason = null,
-        [Description("Optional name identifying this agent")] string? agentName = null)
+        [Description("Optional name identifying this agent")] string? agentName = null, string? clientOperationId = null)
     {
         try
         {
@@ -65,6 +66,7 @@ public sealed class ThreadTools
             {
                 ThreadId = threadId,
                 ToThreadStatus = threadStatus,
+                ClientOperationId = clientOperationId,
                 Note = reason,
                 Author = DraftAuthor.Ai,
                 AuthorName = agentName,
@@ -97,7 +99,7 @@ public sealed class ThreadTools
         [Description("The remote comment ID to react to")] int commentId,
         [Description("Reaction to apply after approval. Supported: like")] string reaction,
         [Description("Optional rationale shown to the user before approval")] string? reason = null,
-        [Description("Optional name identifying this agent")] string? agentName = null)
+        [Description("Optional name identifying this agent")] string? agentName = null, string? clientOperationId = null)
     {
         try
         {
@@ -113,6 +115,7 @@ public sealed class ThreadTools
                 ThreadId = threadId,
                 CommentId = commentId,
                 Reaction = parsedReaction,
+                ClientOperationId = clientOperationId,
                 Note = reason,
                 Author = DraftAuthor.Ai,
                 AuthorName = agentName,

@@ -117,7 +117,7 @@ public sealed partial class DiscoveryStore
 
     public object UpdateClaim(string action, string url, string commit, string profile, string owner, string leaseId,
         int minutes = 60, int retryMinutes = 0, ReviewAssessment[]? outputs = null, int filesReviewed = 0, int filesTotal = 0,
-        DateTimeOffset? clock = null)
+        DateTimeOffset? clock = null, string? revisionToken = null)
     {
         var now = clock ?? DateTimeOffset.UtcNow;
         var key = ReviewKey(url, commit, profile);
@@ -137,6 +137,8 @@ public sealed partial class DiscoveryStore
         object result = new { Released = true };
         if (action == "complete")
         {
+            if (revisionToken != null && claim.RevisionToken != null && claim.RevisionToken != revisionToken)
+                throw new ReviewServiceException("Discovery comparison changed. Refresh before completing this review.");
             if (outputs == null || outputs.Length == 0 || filesReviewed != filesTotal || filesTotal < 0 ||
                 outputs.Any(o => string.IsNullOrWhiteSpace(o.Name) || string.IsNullOrWhiteSpace(o.Summary) || o.Status != "completed" || o.Findings < 0) ||
                 outputs.Select(o => o.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != outputs.Length)

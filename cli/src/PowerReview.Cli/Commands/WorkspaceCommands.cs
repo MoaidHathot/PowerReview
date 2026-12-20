@@ -144,6 +144,7 @@ internal static partial class CommandBuilder
                 locations = options.GetJsonSchemaAsNode(typeof(LocationPage)),
                 snapshot = options.GetJsonSchemaAsNode(typeof(ReviewSnapshot)),
                 anchor_mapping = options.GetJsonSchemaAsNode(typeof(AnchorMapping)),
+                work = options.GetJsonSchemaAsNode(typeof(WorkStatus)),
                 brief = options.GetJsonSchemaAsNode(typeof(ReviewBrief)),
                 inbox = options.GetJsonSchemaAsNode(typeof(InboxResult)),
                 discovery_event = options.GetJsonSchemaAsNode(typeof(DiscoveryEvent)),
@@ -211,7 +212,10 @@ internal static partial class CommandBuilder
             var start = new Option<int?>("--line-start");
             var end = new Option<int?>("--line-end");
             var side = new Option<string?>("--side");
+            var operationId = new Option<string?>("--client-operation-id");
+            var expected = new Option<string?>("--expected-commit");
             var cmd = new Command(name, name == "draft-batch" ? "Read an array of draft requests from stdin." : $"Review draft operation: {name}.") { url };
+            if (name == "draft-batch") { cmd.Add(operationId); cmd.Add(expected); }
             if (name is not ("transfer" or "draft-batch")) cmd.Add(id);
             if (name is "reconcile" or "follow-up" or "transfer") cmd.Add(value);
             if (name == "reanchor") { cmd.Add(file); cmd.Add(start); cmd.Add(end); cmd.Add(side); }
@@ -228,7 +232,7 @@ internal static partial class CommandBuilder
                     "follow-up" => sv.ReviewService.FollowUp(pr, p.GetValue(id)!, p.GetValue(value)!),
                     "transfer" => await sv.ReviewService.TransferAsync(pr, p.GetValue(value)!, ct),
                     _ => sv.SessionService.CreateDraftBatch(sid, JsonSerializer.Deserialize<CreateDraftOperationRequest[]>(await CliOutput.Input.ReadToEndAsync(ct), CliOutput.JsonOptions)
-                        ?? throw new ArgumentException("Provide a draft array."), DraftAuthor.User),
+                        ?? throw new ArgumentException("Provide a draft array."), DraftAuthor.User, p.GetValue(expected), p.GetValue(operationId)),
                 };
                 CliOutput.WriteJson(result);
             });

@@ -135,12 +135,13 @@ internal static partial class CommandBuilder
         var batchOwner = new Option<string>("--owner") { Required = true };
         var batchProfile = new Option<string?>("--profile");
         var batchLimit = new Option<int?>("--limit");
+        var channel = new Option<string?>("--channel");
         var minutes = new Option<int?>("--minutes");
         var batch = new Command("next", "Reserve a bounded batch of reviewable PRs in the current discovery snapshot.")
-            { batchOwner, batchProfile, batchLimit, minutes };
+            { batchOwner, batchProfile, batchLimit, minutes, channel };
         batch.SetAction(async (p, ct) =>
         {
-            var result = await sv.Inbox.DiscoverAsync(new(Refresh: "cached"), ct);
+            var result = await sv.Inbox.DiscoverAsync(new(Refresh: "cached", Channel: p.GetValue(channel) ?? "default"), ct);
             var claims = new DiscoveryStore(sv.Config).ClaimBatch(result.Items, p.GetValue(batchProfile) ?? "default",
                 p.GetValue(batchOwner)!, p.GetValue(batchLimit) ?? 3, p.GetValue(minutes) ?? 60);
             CliOutput.WriteJson(new { claims, result.Warnings });
@@ -155,8 +156,9 @@ internal static partial class CommandBuilder
             var lease = new Option<string>("--lease-id") { Required = action is "release" or "heartbeat" or "complete" };
             var ttl = new Option<int?>("--minutes");
             var retry = new Option<int?>("--retry-minutes");
+            var stream = new Option<string?>("--channel");
             var command = new Command(action, action == "complete" ? "Read {outputs,files_reviewed,files_total} JSON on stdin." : action)
-                { url, commit, profile, owner, lease, ttl, retry };
+                { url, commit, profile, owner, lease, ttl, retry, stream };
             command.SetAction(async (p, ct) =>
             {
                 var cache = new DiscoveryStore(sv.Config);
@@ -166,7 +168,7 @@ internal static partial class CommandBuilder
                 var run = p.GetValue(owner)!;
                 if (action == "evidence") { CliOutput.WriteJson(new { receipt = cache.Evidence(pr, sha, group) }); return; }
                 var session = sv.ReviewService.GetSession(pr)?.Session;
-                var current = await sv.Inbox.FindCachedAsync(pr, ct);
+                var current = action is "claim" or "complete" ? await sv.Inbox.FindCachedAsync(pr, ct, p.GetValue(stream) ?? "default") : null;
                 if (action is "claim" or "complete" && (session?.Iteration.SourceCommit is string local && local != sha
                     || current?.Commit is string remote && remote != sha || session == null && current == null))
                     throw new ArgumentException("Open or discover this exact revision before claiming or completing it.");
@@ -179,7 +181,7 @@ internal static partial class CommandBuilder
                 if (action == "complete" && session != null && data?.FilesTotal != session.Files.Count)
                     throw new ArgumentException("The reported file count does not match the session.");
                 CliOutput.WriteJson(cache.UpdateClaim(action, pr, sha, group, run, p.GetValue(lease)!, p.GetValue(ttl) ?? 60,
-                    p.GetValue(retry) ?? 0, data?.Outputs, data?.FilesReviewed ?? 0, data?.FilesTotal ?? 0));
+                    p.GetValue(retry) ?? 0, data?.Outputs, data?.FilesReviewed ?? 0, data?.FilesTotal ?? 0, revisionToken: current?.Tokens?.RevisionToken));
             });
             review.Add(command);
         }

@@ -32,6 +32,10 @@ public sealed partial class DiscoveryStore(PowerReviewConfig config)
                 CREATE TABLE IF NOT EXISTS receipts (key TEXT PRIMARY KEY, receipt TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS retries (key TEXT PRIMARY KEY, retry_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, last_attempt TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS work_units(id TEXT PRIMARY KEY,resource TEXT,scope TEXT,payload TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS work_resource ON work_units(resource,scope);
+                CREATE TABLE IF NOT EXISTS work_history(seq INTEGER PRIMARY KEY,work_id TEXT,payload TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS work_attempts ON work_history(work_id,seq);
                 """;
             initialize.ExecuteNonQuery();
             return connection;

@@ -88,6 +88,13 @@ def main():
         assert "+  reviewed" in json.loads(cached.stdout)["diff"]
         assert cli("sync", "--freshness", "cached")["cached"]
         snap = cli("snapshot", "prepare")["id"]
+        unit = ["--scope", "private-consumer", "--key", "unit"]
+        acquired = cli("work", "acquire", *unit, "--owner", "one")
+        assert acquired["state"] == "acquired"
+        assert cli("work", "acquire", *unit, "--owner", "other")["state"] == "already_claimed"
+        cli("work", "complete", *unit, "--owner", "one", "--lease-id", acquired["lease_id"])
+        assert cli("work", "status", *unit)["state"] == "completed"
+        assert cli("work", "status", *unit, "--event-key", "reply")["state"] == "available"
         assert cli("snapshot", "files", "--snapshot", snap)["total"] == 1
         assert cli("snapshot", "context", "--snapshot", snap, "--file", path.name)["content"] == "  reviewed"
         assert run(tool + ["snapshot", "get", "--snapshot", snap, "--workspace", "second"], False).returncode != 0
@@ -120,8 +127,10 @@ def main():
                 call("mark_agent_reviewed", agent="tests", files=[path.name], commit=s["iteration"]["source_commit"])
                 assert call("list_unreviewed_files", agent="tests")["total"] == 0
                 assert call("list_unreviewed_files")["total"] == 1
-                ids = call("create_draft_batch", comments=[dict(filePath=path.name, body="new finding", lineStart=1,
-                           finding=dict(severity="high", category="testing", blocking=True))])["ids"]
+                batch = [dict(filePath=path.name, body="new finding", lineStart=1,
+                              finding=dict(severity="high", category="testing", blocking=True))]
+                ids = call("create_draft_batch", comments=batch, clientOperationId="batch-one")["ids"]
+                assert call("create_draft_batch", comments=batch, clientOperationId="batch-one")["ids"] == ids
                 assert len(ids) == 1
                 pinned = call("get_review_snapshot", snapshotId=snap)
                 assert "draft_operations" not in pinned and pinned["iteration"]["source_commit"] == revision

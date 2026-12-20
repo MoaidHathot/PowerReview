@@ -85,6 +85,11 @@ public sealed class ReviewSession
     [JsonPropertyName("draft_operations")]
     public Dictionary<string, DraftOperation> DraftOperations { get; set; } = new();
 
+    // Saved in the same atomic replacement as the drafts, including after
+    // deletion so a late retry cannot silently resurrect a deleted comment.
+    [JsonPropertyName("client_operations")]
+    public Dictionary<string, OperationReceipt>? ClientOperations { get; set; }
+
     /// <summary>
     /// Proposed code fixes keyed by UUID. Each proposal represents an AI-suggested
     /// code change on a temporary branch, linked to a comment thread.

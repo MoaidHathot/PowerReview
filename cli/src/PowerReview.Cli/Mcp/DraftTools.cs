@@ -27,13 +27,15 @@ public sealed class DraftTools
         [Description("Optional ending column (character offset) within the end line")] int? colEnd = null,
         [Description("Optional name identifying this agent.")] string? agentName = null,
         [Description("Use left for deleted code or right for the source revision.")] string side = "right",
-        [Description("Optional severity, category, confidence and blocking flag.")] Finding? finding = null)
+        [Description("Optional severity, category, confidence and blocking flag.")] Finding? finding = null,
+        string? clientOperationId = null, string? expectedCommit = null)
     {
         try
         {
             var sessionId = ToolHelpers.ResolveSessionId(prUrl);
             var (id, operation) = sessionService.CreateDraftComment(sessionId, new CreateDraftOperationRequest
             {
+                ClientOperationId = clientOperationId, ExpectedCommit = expectedCommit,
                 FilePath = filePath,
                 LineStart = lineStart,
                 LineEnd = lineEnd,
