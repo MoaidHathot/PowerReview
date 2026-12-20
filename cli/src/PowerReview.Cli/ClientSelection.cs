@@ -14,6 +14,8 @@ internal record ClientSelection(string? Workspace, string? Client, string? Revie
 
     internal ClientSelection Extract(ref string[] args)
     {
+        if (!args.Any(a => a.StartsWith("--workspace", StringComparison.Ordinal) || a.StartsWith("--reviewer-id", StringComparison.Ordinal)
+            || a.StartsWith("--client-id", StringComparison.Ordinal) || a.StartsWith("--execution-id", StringComparison.Ordinal))) return this;
         var result = this;
         var rest = new List<string>();
         var seen = new HashSet<string>();

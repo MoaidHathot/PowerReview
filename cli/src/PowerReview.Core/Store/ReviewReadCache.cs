@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using PowerReview.Core.Configuration;
+using PowerReview.Core.Git;
 using PowerReview.Core.Services;
 
 namespace PowerReview.Core.Store;
@@ -29,7 +30,10 @@ internal sealed class ReviewReadCache
     private readonly Dictionary<string, Entry> _memory = [];
     private readonly SemaphoreSlim[] _stripes = Enumerable.Range(0, 32).Select(_ => new SemaphoreSlim(1)).ToArray();
     private long _size;
-    private sealed record Entry(long At, byte[] Payload);
+    private sealed record Entry(long At, byte[] Payload, object? TextValue = null, long TextBytes = 0)
+    {
+        public long Size => TextBytes + Payload.Length;
+    }
 
     public ReviewReadCache(PowerReviewConfig config, TimeProvider? clock = null)
     {
@@ -85,33 +89,36 @@ internal sealed class ReviewReadCache
             using var reader = cmd.ExecuteReader();
             if (!reader.Read()) return null;
             var row = new Entry(reader.GetInt64(0), (byte[])reader[1]);
-            if (immutable) Remember(key, row);
             return row;
         }
         catch (Exception ex) when (StorageError(ex)) { return null; }
     }
 
-    private void Remember(string key, Entry entry)
+    private void Remember(string key, Entry entry, object value)
     {
         var limit = _options.MemoryLimitMb * 1048576L;
-        if (entry.Payload.Length > limit) return;
+        // Keep only one representation at L1. Text is immutable; mutable
+        // discussion graphs and line lists always get a private deserialization.
+        var text = value switch { string str => str, GitObjectReader.Blob { Text: { } blob, Window: null } => blob, _ => null };
+        if (text != null) entry = new(entry.At, [], value, 2L * text.Length + 64);
+        if (entry.Size > limit) return;
         lock (_memoryLock)
         {
-            if (_memory.Remove(key, out var old)) _size -= old.Payload.Length;
-            while (_memory.Count >= 1024 || _size + entry.Payload.Length > limit)
+            if (_memory.Remove(key, out var old)) _size -= old.Size;
+            while (_memory.Count >= 1024 || _size + entry.Size > limit)
             {
                 var victim = _memory.MinBy(x => x.Value.At);
-                _size -= victim.Value.Payload.Length;
+                _size -= victim.Value.Size;
                 _memory.Remove(victim.Key);
             }
             _memory.Add(key, entry);
-            _size += entry.Payload.Length;
+            _size += entry.Size;
         }
     }
 
-    private void Store(string key, Entry entry, bool immutable)
+    private void Store(string key, Entry entry, bool immutable, object value)
     {
-        if (immutable || !Disk) Remember(key, entry);
+        if (immutable || !Disk) Remember(key, entry, value);
         var limit = _options.DiskLimitMb * 1048576L;
         if (!Disk || entry.Payload.Length > limit) return;
         try
@@ -174,7 +181,17 @@ internal sealed class ReviewReadCache
         T? Lookup()
         {
             if (mode == ReadFreshness.ForceRefresh || Load(key, after, immutable) is not { } entry) return null;
-            try { return JsonSerializer.Deserialize<T>(entry.Payload); }
+            if (entry.TextValue is T text) return text;
+            try
+            {
+                var value = JsonSerializer.Deserialize<T>(entry.Payload);
+                if (value != null && immutable && Disk)
+                {
+                    lock (_memoryLock)
+                        if (!_memory.TryGetValue(key, out var hit) || hit.At < entry.At) Remember(key, entry, value);
+                }
+                return value;
+            }
             catch (JsonException) { return null; }
         }
         if (Lookup() is { } hit) return hit;
@@ -187,7 +204,7 @@ internal sealed class ReviewReadCache
             if (Lookup() is { } filled) return filled;
             var value = await fetch(ct);
             ct.ThrowIfCancellationRequested();
-            if (cacheable?.Invoke(value) != false) Store(key, new(Now, JsonSerializer.SerializeToUtf8Bytes(value)), immutable);
+            if (cacheable?.Invoke(value) != false) Store(key, new(Now, JsonSerializer.SerializeToUtf8Bytes(value)), immutable, value);
             return value;
         }
         finally { gate.Release(); }
