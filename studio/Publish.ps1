@@ -1,7 +1,7 @@
 #requires -Version 7.4
 [CmdletBinding()]
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string] $Version = '0.1.0',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string] $Version = '0.2.0',
     [switch] $PortableOnly,
     [switch] $SmokeTest
 )
@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Build Studio on Windows.' }
 $out = Join-Path $PSScriptRoot 'artifacts'
-$payload = Join-Path $out 'win-x64'
+$payload = Join-Path $out "win-x64-$Version"
 $name = 'PowerReviewer-Studio-win-x64'
 $zip = Join-Path $out "$name.zip"
 $msi = Join-Path $out "$name.msi"
@@ -26,6 +26,9 @@ try {
     }
     Copy-Item "$PSScriptRoot/README.md","$PSScriptRoot/studio.example.json" -Destination $staging
     if (Test-Path -LiteralPath $payload) {
+        if (Get-Process PowerReviewer.Studio -ErrorAction SilentlyContinue | Where-Object Path -eq (Join-Path $payload 'PowerReviewer.Studio.exe')) {
+            throw "This build is open. Choose another version or close the app before publishing to $payload."
+        }
         if ((Get-Item -LiteralPath $payload).LinkType -or !(Test-Path "$payload/PowerReviewer.Studio.exe")) {
             throw "Expected a generated Studio distribution in $payload."
         }
@@ -45,6 +48,6 @@ if (!$PortableOnly) {
     $packages += $msi
 }
 if ($SmokeTest) {
-    & "$PSScriptRoot/Test-Package.ps1" -Packages $packages
+    & "$PSScriptRoot/Test-Package.ps1" -Packages $packages -Payload $payload
 }
 $packages | ForEach-Object { Get-Item -LiteralPath $_ } | Select-Object FullName,Length
