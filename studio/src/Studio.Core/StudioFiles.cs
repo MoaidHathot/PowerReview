@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using PowerReviewer.Strategies;
 
 namespace PowerReviewer.Studio;
 
@@ -36,6 +37,16 @@ public sealed class StudioFiles
         foreach (var (name, path) in Defaults.Repositories ?? []) Platform.Git.Repositories[name] = Resolve(path);
         Reviewer = ReviewerConfig.Load(Defaults.ReviewerConfig == null ? null : Resolve(Defaults.ReviewerConfig));
         if (Defaults.OpenCodeConfig != null) Reviewer = Reviewer with { OpenCodeConfig = Resolve(Defaults.OpenCodeConfig) };
+        var profiles = new Dictionary<string, ReviewerProfile>(Reviewer.Profiles ?? []);
+        profiles.TryAdd("default", new());
+        var configured = profiles.GetValueOrDefault(Reviewer.DefaultProfile) ?? profiles["default"];
+        string[] roles = ["investigator", "whole", "verifier", "ask", "followup", "tests", "performance", "correctness", "compatibility"];
+        profiles.TryAdd("quick", configured with { Strategy = new(PlanningMode.WholeOnly, ArticleReview: false, IntegrationPass: false), Experiments = null });
+        profiles.TryAdd("local-csharp", configured with { Experiments = new(Runner: "local", Roles: roles, ScratchRecipes: new()
+            { ["csharp"] = ["dotnet", "run", "--file", "Program.cs"] }) });
+        if (Platform.TestCommand.Count > 0) profiles.TryAdd("project-tests", configured with { Experiments = new(new()
+            { ["test"] = Platform.TestCommand.ToArray() }, Runner: "local", Roles: roles) });
+        Reviewer = Reviewer with { Profiles = profiles };
         DirectoryPath = Path.Combine(ConfigLoader.GetWorkspaceDir(Platform), "studio");
         Directory.CreateDirectory(DirectoryPath);
         Settings = Read("preferences", new Preferences(Defaults.Projects ?? [], Math.Clamp(Defaults.Concurrency, 1, 12),
@@ -80,11 +91,16 @@ public sealed class StudioFiles
     }
     internal Dictionary<string, Visit> Visits => Read<Dictionary<string, Visit>>("visits", []);
     internal Dictionary<string, Document> Documents => Read<Dictionary<string, Document>>("documents", []);
-    public void ForgetNotes(string url)
+    public void Forget(string url)
     {
-        lock (_gate) File.Delete(FilePath("notes-" + ReviewJson.Hash(url)));
+        lock (_gate)
+        {
+            File.Delete(FilePath("notes-" + ReviewJson.Hash(url)));
+            foreach (var file in Directory.EnumerateFiles(DirectoryPath, ChatPrefix(url) + "*.json")) File.Delete(file);
+        }
     }
-    private static string ChatKey(string url, string topic) => "conversation-" + ReviewJson.Hash(new { url, topic });
+    private static string ChatPrefix(string url) => "conversation-" + ReviewJson.Hash(url) + "-";
+    private static string ChatKey(string url, string topic) => ChatPrefix(url) + ReviewJson.Hash(topic);
     public List<Message> Conversation(string url, string topic) => Read<List<Message>>(ChatKey(url, topic), []);
     public void Append(string url, string topic, Message message) => Change<List<Message>>(ChatKey(url, topic), [], list => list.Add(message));
 }

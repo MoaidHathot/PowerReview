@@ -43,6 +43,18 @@ public sealed partial class ReviewService
         return iterations;
     }
 
+    /// <summary>Read positions for an alternate comparison without replacing the
+    /// latest threads, acknowledgements or classification snapshot.</summary>
+    public async Task<List<CommentThread>> ComparisonThreadsAsync(string url, int? from, int? to, CancellationToken ct = default)
+    {
+        var session = ResolveSession(url);
+        if (session.LocalReview != null || from == null && (to == null || to == session.Iteration.Id)) return session.Threads.Items;
+        int end = to ?? session.Iteration.Id ?? throw new ReviewServiceException("Select an iteration.");
+        if (end <= 0 || from <= 0 || from >= end || end > session.Iteration.Id) throw new ArgumentException("Invalid iteration range.");
+        var (_, azure) = await RemoteAsync(url, ct, session);
+        return await azure.GetTrackedThreadsAsync(session.PullRequest.Id, end, from, ct);
+    }
+
     public async Task ManageAsync(string url, string action, string? value = null, string strategy = "noFastForward", CancellationToken ct = default)
     {
         var (s, azure) = await RemoteAsync(url, ct);

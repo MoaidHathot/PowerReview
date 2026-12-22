@@ -32,7 +32,8 @@ public sealed record Slice(string Topic, string[] Parts, string Role = "investig
 public sealed record ReviewPlan(string Intent, Slice[] Slices);
 public sealed record Coverage(string Part, CoverageState State, string? Reason = null);
 public sealed record Concern(string Title, string Condition, string Claim, string Impact, string Recommendation,
-    Severity Severity, string Category, Location Location, string[] Evidence, string? Replacement = null);
+    Severity Severity, string Category, Location Location, string[] Evidence, string? Replacement = null,
+    Citation[]? Citations = null, ReviewExhibit[]? Exhibits = null);
 public sealed record Observation(string Id, string Assignment, Concern Concern, bool Private = false);
 public sealed record Relation(string Kind, string Target, string Reason);
 public sealed record Finding(string Id, Concern Concern, FindingState State, string Reason, double Confidence,

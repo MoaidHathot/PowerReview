@@ -10,7 +10,7 @@ public sealed partial class SessionStore
     // reads. Session JSON remains authoritative, including after a crash between
     // an atomic replacement and the next reconciliation.
     private sealed record PrHeader(int Id, string Title, string Url, PullRequestStatus Status, PersonIdentity? Author);
-    private sealed record ThreadHeader(ReplyDeltas? Unread);
+    private sealed record ThreadHeader(ReplyDeltas? Unread, string? SyncedAt);
     private sealed record OperationHeader(DraftStatus Status);
     private sealed record FixHeader(string? Path);
     private sealed record Header(string Id, ProviderInfo Provider, PrHeader PullRequest, GitInfo? Git, FixHeader? FixWorktree,
@@ -53,13 +53,14 @@ public sealed partial class SessionStore
         // Stamp and projection refer to the SAME file handle, even if another
         // client replaces the path between these two operations.
         var stamp = SessionFileStamp.Read(stream);
-        if (previous?.Stamp == stamp && previous.Summary.Author != null) return previous;
+        if (previous?.Stamp == stamp && previous.Summary.Author != null && previous.Summary.Revision == previous.Revision) return previous;
         var h = JsonSerializer.Deserialize<Header>(stream, JsonOptions);
         if (h?.PullRequest is not { } pr || h.Provider == null || h.Id != Path.GetFileNameWithoutExtension(path)) return null;
         var summary = new SessionSummary
         {
             Id = h.Id, PrId = pr.Id, PrTitle = pr.Title, PrUrl = pr.Url, PrStatus = pr.Status,
             Author = pr.Author?.Name ?? "", Iteration = h.Iteration?.Id, Source = h.Iteration?.SourceCommit,
+            SyncedAt = h.Threads?.SyncedAt, Revision = h.Revision,
             Mine = h.LocalIdentity?.Id is { Length: > 0 } me && string.Equals(me, pr.Author?.Id, StringComparison.OrdinalIgnoreCase),
             Unread = (h.Threads?.Unread?.ReplyToHuman.Count ?? 0) + (h.Threads?.Unread?.ReplyToAi.Count ?? 0),
             ProviderType = h.Provider.Type, Organization = h.Provider.Organization,
@@ -99,7 +100,8 @@ public sealed partial class SessionStore
                 {
                     var id = Path.GetFileNameWithoutExtension(path);
                     var prior = _rows.GetValueOrDefault(id);
-                    var row = stamp != null && prior?.Stamp == stamp ? prior : Project(path, prior);
+                    var row = stamp != null && prior?.Stamp == stamp && prior.Summary.Author != null && prior.Summary.Revision == prior.Revision
+                        ? prior : Project(path, prior);
                     if (row == null) continue;
                     seen.Add(id);
                     _rows[id] = row;

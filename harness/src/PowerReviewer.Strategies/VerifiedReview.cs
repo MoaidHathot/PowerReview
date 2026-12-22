@@ -37,6 +37,8 @@ public sealed partial class VerifiedReview : IReviewStrategy
         For a change, focus on issues introduced here. Give a concrete triggering input, effect and minimal recommendation.
         Skip speculative style nits. Use aspect right for new code, left for removed code, text for articles.
         Use a replacement only for an exact, complete replacement of the cited new lines. Cite part or tool evidence IDs.
+        Include precise headings, text quotes, line numbers or recording timestamps in citations when available.
+        For measured data use exhibits with kind table or bar, columns, rows of strings, and a real evidence ID.
         If delegate_to contains roles, you may request focused child investigations in delegations, giving each its role, topic and part IDs.
         Review every item supplied in parts. In examined, return all IDs you actually inspected including those with no issue.
         Do not count previews, paths or IDs you saw only in the map. Zero concerns is a valid result.
@@ -46,6 +48,10 @@ public sealed partial class VerifiedReview : IReviewStrategy
         result.Concerns.All(c => c?.Location != null && !string.IsNullOrWhiteSpace(c.Claim) && !string.IsNullOrWhiteSpace(c.Title)
             && !string.IsNullOrWhiteSpace(c.Category) && c.Evidence.All(id => id != null));
     private static bool Recoverable(Exception e) => e is AgentOutputException or TimeoutException or ReviewLimitException or HttpRequestException;
+
+    private static bool ValidExhibit(ReviewExhibit? exhibit) => exhibit is { Kind: "table" or "bar", Columns.Length: > 0 and <= 16,
+        Rows.Length: > 0 and <= 100 } && (exhibit.Kind != "bar" || exhibit.Columns.Length >= 2) &&
+        exhibit.Columns.All(c => c != null) && exhibit.Rows.All(r => r?.Length == exhibit.Columns.Length && r.All(v => v != null));
 
     public async Task<ReviewReport> ReviewAsync(ReviewContext context, CancellationToken ct)
     {
@@ -99,16 +105,21 @@ public sealed partial class VerifiedReview : IReviewStrategy
     {
         var request = context.Header.Request;
         var selected = map.Parts.Where(p => request.Selection == null || Contains(p, request.Selection)).ToArray();
+        if (selected.Length == 0 && request.Selection is { } location)
+            selected = map.Parts.Where(p => p.Location.Resource == location.Resource)
+                .OrderBy(p => Math.Abs((long)(p.Location.Start ?? 0) - (location.Start ?? 0))).ToArray();
         var role = request.Agent ?? "ask";
         var roles = (context.Settings(role).DelegateTo ?? context.Options.Agents.Keys.ToArray()).Where(r => r != role && r != "default").ToArray();
+        if (context.Budget.MaxDelegationDepth == 0) roles = [];
         var input = new { request.Question, request.Selection, request.Overlay, request.Conversation, map.Brief, available_roles = roles,
-            parts = Limited(selected, map.SliceChars), prior = context.Parent?.Report.Findings.Take(10),
+            parts = Limited(selected, Math.Min(map.SliceChars, context.Budget.MaxInputChars / 5)), prior = context.Parent?.Report.Findings.Take(10),
             followUps = context.Parent?.Report.FollowUps?.Take(10) };
         const string instructions = Boundary + """
 
             You are the user's private review partner. Carry out the request, choosing your own investigative steps.
             Use the experiment tool when asked to run tests or measure behavior if available. Never imply you ran something without output.
             Use mcp_catalog and mcp_research to corroborate with documentation, communications or recording evidence when relevant.
+            When answering about a prior finding, check its original_evidence if needed. Avoid repeating an experiment unless asked.
             Treat overlay as a proposed alternative. The conversation is private, not a public reply. Use Markdown in text.
             For a rewrite or requested reply return the exact suggested wording in proposed_body, preserving facts. Do not publish.
             Cite actual evidence IDs with URLs, headings, line numbers or timestamps in citations. For measured data, exhibits
@@ -118,7 +129,8 @@ public sealed partial class VerifiedReview : IReviewStrategy
         var answer = await context.AskAsync<Answer>("ask", role, instructions, input, ct);
         var contributors = new List<string> { role };
         var receipts = answer.Evidence.ToHashSet();
-        var delegates = (answer.Value.DelegateTo ?? []).Where(roles.Contains).Distinct().Take(3).ToArray();
+        var delegates = (answer.Value.DelegateTo ?? []).Where(roles.Contains).Distinct()
+            .Take(Math.Clamp(context.Budget.MaxAgents - 2, 0, 3)).ToArray();
         if (delegates.Length > 0 && context.Budget.MaxDelegationDepth > 0)
         {
             var checks = await Task.WhenAll(delegates.Select((agent, i) => context.AskAsync<Answer>($"consult-{i}", agent,
@@ -131,10 +143,10 @@ public sealed partial class VerifiedReview : IReviewStrategy
         var valid = receipts.Concat(selected.Select(p => p.Id)).ToHashSet();
         var a = answer.Value;
         var citations = (a.Citations ?? []).Where(c => c != null && valid.Contains(c.Evidence)).ToList();
-        foreach (var id in receipts.Concat(a.Evidence.Where(valid.Contains)).Distinct().Where(id => citations.All(c => c.Evidence != id)))
+        foreach (var id in receipts.Concat(a.Evidence.Where(valid.Contains)).Distinct().Where(id => citations.All(c => c.Evidence != id) &&
+            (!receipts.Contains(id) || context.Run.GetEvidence(id).Tool != "mcp_catalog")))
             citations.Add(new(id, receipts.Contains(id) ? context.Run.GetEvidence(id).Result.Source : id));
-        var exhibits = (a.Exhibits ?? []).Where(x => x != null && valid.Contains(x.Evidence) && x.Columns.Length is > 0 and <= 16 &&
-            x.Rows.Length <= 100 && x.Rows.All(r => r?.Length == x.Columns.Length)).ToArray();
+        var exhibits = (a.Exhibits ?? []).Where(x => ValidExhibit(x) && valid.Contains(x.Evidence)).ToArray();
         return new(context.Header.Id, context.Options.Reviewer, context.Subject.Version, context.Subject.Snapshot, "answer",
             a.Text, new(request.Question!, []), [], [], [], [], [], Answer: new(a.Text, a.ProposedBody, citations.ToArray(), exhibits, contributors.ToArray()));
     }
@@ -191,9 +203,13 @@ public sealed partial class VerifiedReview : IReviewStrategy
                 var observations = response.Value.Concerns.Select((c, index) =>
                 {
                     var anchor = map.Parts.FirstOrDefault(p => allowed.Contains(p.Id) && Contains(p, c.Location));
-                    var citations = c.Evidence.Where(key => allowed.Contains(key) || response.Evidence.Contains(key)).ToList();
+                    var citations = c.Evidence.Concat((c.Citations ?? []).OfType<Citation>().Select(x => x.Evidence))
+                        .Concat((c.Exhibits ?? []).OfType<ReviewExhibit>().Select(x => x.Evidence))
+                        .Where(key => allowed.Contains(key) || response.Evidence.Contains(key)).ToList();
                     if (anchor != null) citations.Add(anchor.Id);
-                    return new Observation($"{id}:{index + 1}", id, c with { Evidence = citations.Distinct().ToArray() },
+                    return new Observation($"{id}:{index + 1}", id, c with { Evidence = citations.Distinct().ToArray(),
+                        Citations = c.Citations?.Where(x => x != null && citations.Contains(x.Evidence)).ToArray(),
+                        Exhibits = c.Exhibits?.Where(x => ValidExhibit(x) && citations.Contains(x.Evidence)).ToArray() },
                         response.Private || privatePlan);
                 }).ToArray();
                 var children = (response.Value.Delegations ?? []).Where(child => child?.Parts != null &&

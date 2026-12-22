@@ -370,6 +370,8 @@ public sealed class SessionSummary
     public string? Author { get; set; }
     public int? Iteration { get; set; }
     public string? Source { get; set; }
+    public string? SyncedAt { get; set; }
+    public long Revision { get; set; }
     public bool Mine { get; set; }
     public int Unread { get; set; }
     public string PrUrl { get; set; } = "";

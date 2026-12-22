@@ -9,6 +9,14 @@ public sealed partial class StudioDesk
     private static bool Flag(JsonElement args, string key) => args.TryGetProperty(key, out var b) && b.ValueKind == JsonValueKind.True;
     private static T Value<T>(JsonElement args, string key) => ReviewJson.Read<T>(args.GetProperty(key).GetRawText());
     private static long Revision(JsonElement p) => p.GetProperty("revision").GetInt64();
+    private static string TurnKey(string url, string topic) => url + "|" + ReviewJson.Hash(topic);
+
+    private void RequirePublicationTarget(string url)
+    {
+        var s = Session(url);
+        if (s.Provider.Type != ProviderType.AzDo || s.LocalReview != null || s.PullRequest.Status != PullRequestStatus.Active)
+            throw new InvalidOperationException("Only an active Azure pull request accepts feedback.");
+    }
 
     public async Task<object> DispatchAsync(string method, JsonElement p, CancellationToken ct = default)
     {
@@ -27,34 +35,37 @@ public sealed partial class StudioDesk
             case "local":
                 var mode = p.Required("mode");
                 return (await Reviews.OpenLocalAsync(p.Required("path"), new(mode, p.Optional("base"), p.Optional("head"), Flag(p, "untracked")), ct)).Session.PullRequest.Url;
-            case "open":
-                if (IsDocument(Url())) await RegisterDocumentAsync(DocumentFor(Url()).Path, ct);
-                return View(await EnsureAsync(Url(), Flag(p, "refresh"), ct), true);
-            case "session": return View(Url(), false);
-            case "refresh":
-                if (IsDocument(Url())) await RegisterDocumentAsync(DocumentFor(Url()).Path, ct);
-                else await Reviews.RefreshAsync(Url(), ct);
-                return View(Url(), true);
+            case "open": return await OpenViewAsync(Url(), Flag(p, "refresh"), ct);
+            case "session":
+                if (!IsDocument(Url()) && p.TryGetProperty("revision", out _) && Reviews.SessionSince(Url(), Revision(p))?.Unchanged == true)
+                    return new { unchanged = true };
+                return View(Url(), false);
+            case "refresh": return await OpenViewAsync(Url(), true, ct);
             case "save":
+                var address = Flag(p, "value") ? await EnsureAsync(Url(), false, ct) : Url();
                 return _files.Change<Dictionary<string, Visit>>("visits", [], visits =>
-                    visits[Url()] = (visits.GetValueOrDefault(Url()) ?? new Visit(null, null, "")) with { Saved = Flag(p, "value") })[Url()];
-            case "discard": return await DiscardAsync(Url(), ct);
+                    visits[address] = (visits.GetValueOrDefault(address) ?? new Visit(null, null, "")) with { Saved = Flag(p, "value") })[address];
+            case "discard": return await DiscardAsync(Url(), p.TryGetProperty("revision", out _) ? Revision(p) : null, ct);
             case "files": return await Reviews.ComparisonFilesAsync(Url(), Number(p, "from"), Number(p, "to"), ct);
+            case "positions": return await Reviews.ComparisonThreadsAsync(Url(), Number(p, "from"), Number(p, "to"), ct);
             case "iterations": return await Reviews.IterationsAsync(Url(), ct);
             case "diff": return await DiffAsync(Url(), p.Required("file"), Number(p, "from"), Number(p, "to"), ct);
             case "track": return await Reviews.TrackDraftAsync(Url(), Id(), ct);
             case "markdown": return Markup.Render(p.GetProperty("text").GetString() ?? "");
+            case "image": return await ImageAsync(Url(), p.Required("file"), p.Required("version"), p.Required("source"), ct);
             case "checks": return await Reviews.GetChecksAsync(Url(), true, ct);
             case "replies": return Reviews.GetNewReplies(Url(), p.Optional("scope") ?? "all");
             case "ack": return _drafts.AcknowledgeReplies(Session(Url()).Id, [(p.GetProperty("thread").GetInt32(), p.GetProperty("through").GetInt32())]);
             case "reviewed": return Flag(p, "value") ? Reviews.MarkFileReviewed(Url(), p.Required("file")) : Reviews.UnmarkFileReviewed(Url(), p.Required("file"));
             case "draft": return MutateDraft(Url(), p);
-            case "preview": return Reviews.PreviewSubmit(Url());
+            case "preview": RequirePublicationTarget(Url()); return Reviews.PreviewSubmit(Url());
             case "submit":
+                RequirePublicationTarget(Url());
                 var ids = Value<string[]>(p, "ids").ToHashSet();
                 if (ids.Count == 0 || IsDocument(Url())) throw new ArgumentException("Select approved operations.");
                 return await Reviews.SubmitAsync(Url(), ct, ids, Revision(p));
             case "vote":
+                RequirePublicationTarget(Url());
                 if (Session(Url()).Revision != Revision(p)) throw new InvalidOperationException("Review changed. Refresh first.");
                 await Reviews.VoteAsync(Url(), Value<VoteValue>(p, "vote"), ct);
                 return View(Url(), false);
@@ -70,9 +81,10 @@ public sealed partial class StudioDesk
             case "evidence": return EvidenceFor(Url(), Id(), p.Optional("finding"), p.Optional("evidence"));
             case "rate": return RunFor(Url(), Id()).Rate(p.Required("finding"), Value<RatingKind>(p, "rating"), note: p.Optional("note"));
             case "conversation": return _files.Conversation(Url(), Topic());
+            case "chat_state": return new { responding = _turns.ContainsKey(TurnKey(Url(), Topic())), messages = _files.Conversation(Url(), Topic()) };
             case "chat": return await ChatAsync(Url(), p, ct);
             case "stop":
-                if (_turns.TryGetValue(ReviewJson.Hash(new { url = Url(), topic = Topic() }), out var cts)) await cts.CancelAsync();
+                if (_turns.TryGetValue(TurnKey(Url(), Topic()), out var cts)) await cts.CancelAsync();
                 return true;
             default: throw new ArgumentException("Unknown Studio operation: " + method);
         }
@@ -89,7 +101,7 @@ public sealed partial class StudioDesk
             var id = p.Optional("id");
             var request = new CreateDraftOperationRequest
             {
-                Body = p.Optional("body"), FilePath = p.Optional("file"), ThreadId = Number(p, "thread"),
+                Body = p.Optional("body"), FilePath = p.Optional("file"), ThreadId = Number(p, "thread"), ParentCommentId = Number(p, "parent"),
                 LineStart = Number(p, "start"), LineEnd = Number(p, "end"), ColStart = Number(p, "col_start"), ColEnd = Number(p, "col_end"),
                 Side = p.Optional("side") ?? "right", ExpectedCommit = p.Optional("commit"), BaseIteration = Number(p, "from"),
                 Author = DraftAuthor.User, AuthorName = s.LocalIdentity?.DisplayName ?? Environment.UserName
@@ -97,13 +109,22 @@ public sealed partial class StudioDesk
             if (action is "create" or "edit" or "reply" && string.IsNullOrWhiteSpace(request.Body)) throw new ArgumentException("Add some text first.");
             if (IsDocument(url))
             {
-                if (action == "create")
+                if (action is "create" or "reanchor")
                 {
                     if (request.ExpectedCommit != s.Iteration.SourceCommit) throw new ArgumentException("This file has changed.");
-                    id = Guid.NewGuid().ToString("N");
-                    s.DraftOperations[id] = new() { Author = DraftAuthor.User, CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
-                        Body = request.Body, FilePath = request.FilePath!, LineStart = request.LineStart, LineEnd = request.LineEnd,
-                        ColStart = request.ColStart, ColEnd = request.ColEnd, ReviewedCommit = request.ExpectedCommit };
+                    if (action == "create")
+                    {
+                        id = Guid.NewGuid().ToString("N");
+                        s.DraftOperations[id] = new() { Author = DraftAuthor.User, CreatedAt = DateTimeOffset.UtcNow.ToString("O"), Body = request.Body };
+                    }
+                    var note = s.DraftOperations[id!];
+                    note.FilePath = request.FilePath ?? s.Files.Single().Path;
+                    note.LineStart = request.LineStart;
+                    note.LineEnd = request.LineEnd;
+                    note.ColStart = request.ColStart;
+                    note.ColEnd = request.ColEnd;
+                    note.ReviewedCommit = request.ExpectedCommit;
+                    note.UpdatedAt = DateTimeOffset.UtcNow.ToString("O");
                 }
                 else if (action == "delete") s.DraftOperations.Remove(id!);
                 else if (action == "edit")
@@ -111,7 +132,8 @@ public sealed partial class StudioDesk
                     var op = s.DraftOperations[id!];
                     op.OriginalBody ??= op.Body;
                     op.Body = request.Body;
-                    (op.Edits ??= []).Add(new(DateTimeOffset.UtcNow.ToString("O"), "human", op.Body!, Platform.Origin));
+                    op.UpdatedAt = DateTimeOffset.UtcNow.ToString("O");
+                    (op.Edits ??= []).Add(new(op.UpdatedAt, "human", op.Body!, Platform.Origin));
                 }
                 else throw new InvalidOperationException("Local notes cannot be published.");
                 s.Revision++;
@@ -119,8 +141,10 @@ public sealed partial class StudioDesk
             }
             else switch (action)
             {
-                case "create": id = _drafts.CreateDraftComment(s.Id, request).Id; break;
-                case "reply": id = _drafts.CreateDraftReply(s.Id, request).Id; break;
+                case "create": id = _drafts.CreateDraftComment(s.Id, request, rev).Id; break;
+                case "reply": id = _drafts.CreateDraftReply(s.Id, request, rev).Id; break;
+                case "reanchor": _drafts.Reanchor(s.Id, id!, p.Required("file"), request.LineStart, request.LineEnd,
+                    request.Side, rev, request.ColStart, request.ColEnd, p.Required("commit")); break;
                 case "edit": _drafts.EditDraft(s.Id, id!, request.Body!, expectedRevision: rev); break;
                 case "delete": _drafts.DeleteDraft(s.Id, id!, expectedRevision: rev); break;
                 case "restore": _drafts.RestoreDraft(s.Id, id); break;
@@ -128,9 +152,9 @@ public sealed partial class StudioDesk
                 case "unapprove": _drafts.UnapproveDraft(s.Id, id!, rev); break;
                 case "approve_all": _drafts.ApproveAllDrafts(s.Id, rev); break;
                 case "reaction": request.Reaction = Value<CommentReaction>(p, "reaction"); request.CommentId = Number(p, "comment");
-                    id = _drafts.CreateDraftCommentReaction(s.Id, request).Id; break;
+                    id = _drafts.CreateDraftCommentReaction(s.Id, request, rev).Id; break;
                 case "state": request.ToThreadStatus = Value<ThreadStatus>(p, "status");
-                    id = _drafts.CreateDraftThreadStatusChange(s.Id, request).Id; break;
+                    id = _drafts.CreateDraftThreadStatusChange(s.Id, request, rev).Id; break;
                 default: throw new ArgumentException("Unknown draft action.");
             }
             return new { id, view = View(url, false) };

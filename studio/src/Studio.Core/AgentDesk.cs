@@ -1,3 +1,4 @@
+using PowerReview.Core.Models;
 using PowerReview.Harness.PullRequests;
 using PowerReviewer.Strategies;
 
@@ -5,6 +6,15 @@ namespace PowerReviewer.Studio;
 
 public sealed partial class StudioDesk
 {
+    private static readonly Dictionary<string, string> Specialists = new()
+    {
+        ["correctness"] = "Trace concrete data and control flow. Test boundary inputs and failure handling.",
+        ["performance"] = "Check actual types, sizes, query providers and hot paths. Separate measurements from estimates.",
+        ["compatibility"] = "Check contracts against callers, wire representations and earlier behavior.",
+        ["tests"] = "Examine coverage and run focused tests when the experiment capability is available.",
+        ["editor"] = "Adapt feedback to the user's requested voice. Preserve all facts and return suggested wording in proposed_body."
+    };
+
     private async Task<ReviewRequest> PrepareAsync(Assignment item, CancellationToken ct)
     {
         var mode = item.Mode switch
@@ -35,6 +45,8 @@ public sealed partial class StudioDesk
         var cfg = _files.Reviewer;
         var profile = cfg.Resolve(request.Profile);
         var agents = new Dictionary<string, AgentSettings>(profile.Agents ?? []);
+        var inherited = agents.GetValueOrDefault("default") ?? new();
+        foreach (var (key, focus) in Specialists) agents.TryAdd(key, inherited with { Instructions = inherited.Instructions + "\n" + focus });
         var strategy = profile.Strategy ?? new();
         if (!string.IsNullOrWhiteSpace(item.Strategy))
             strategy = strategy with { Planning = ReviewJson.Read<PlanningMode>(ReviewJson.Write(item.Strategy)) };
@@ -50,7 +62,8 @@ public sealed partial class StudioDesk
                 agents[name] = agents[name] with { Model = item.Model ?? agents[name].Model, Effort = item.Effort ?? agents[name].Effort };
         }
         var allowed = (profile.OpenCodeServers ?? Settings.Connections).Intersect(Settings.Connections).ToArray();
-        if (request.Agent != null && !agents.ContainsKey(request.Agent)) throw new ArgumentException("Unknown agent. Select PowerReviewer or a configured role.");
+        if (request.Agent != null && !agents.ContainsKey(request.Agent) && request.Agent is not ("whole" or "investigator" or "integrator" or "article" or "verifier"))
+            throw new ArgumentException("Unknown agent. Select PowerReviewer or a configured role.");
         profile = profile with { Agents = agents, Strategy = strategy, OpenCodeServers = allowed };
         return new(Platform, _api.Store, profile, request, hooks: [e =>
         {
@@ -71,7 +84,7 @@ public sealed partial class StudioDesk
     private ReviewRun RunFor(string url, string id)
     {
         var run = _api.Store.Open(id);
-        if (run.Header.Request.Target.Address != Address(url) || run.Header.Request.Target.Workspace != _files.Workspace)
+        if (!SameSubject(run.Header.Request.Target.Address, Address(url)) || run.Header.Request.Target.Workspace != _files.Workspace)
             throw new ArgumentException("Run belongs to another subject.");
         return run;
     }
@@ -79,9 +92,32 @@ public sealed partial class StudioDesk
     private object Runs(string url)
     {
         var address = Address(url);
-        return _api.Store.List().Where(h => h.Request.Target.Address == address && h.Request.Question == null && !h.Request.PlanOnly)
-            .Select(h => new { h.Id, h.Reviewer, h.Started, h.Request.Independent, h.Request.Profile, h.Request.Parent,
-                completed = _api.Store.Open(h.Id).Completed }).ToArray();
+        return _api.Store.List().Where(h => SameSubject(h.Request.Target.Address, address) && h.Request.Target.Workspace == _files.Workspace &&
+            h.Request.Question == null && !h.Request.PlanOnly).Select(h =>
+        {
+            var run = _api.Store.Open(h.Id);
+            var report = run.Completed ? run.Report : null;
+            var origins = new Dictionary<string, object>();
+            if (report != null)
+            {
+                foreach (var issue in report.Findings)
+                {
+                    var roles = report.Observations.Where(o => issue.Observations.Contains(o.Id))
+                        .Select(o => RoleFor(report, o.Assignment)).OfType<string>().Distinct().ToArray();
+                    var draft = Array.FindIndex(report.Drafts, d => d.Finding == issue.Id);
+                    origins[issue.Id] = new { roles, draft = draft < 0 ? null : report.Receipt?.DraftIds.ElementAtOrDefault(draft) };
+                }
+            }
+            return new { h.Id, h.Reviewer, h.Started, h.Request.Independent, h.Request.Profile, h.Request.Parent,
+                completed = report != null, running = report == null && run.Running, origins, report?.Summary };
+        }).ToArray();
+    }
+
+    private static string? RoleFor(ReviewReport report, string assignment)
+    {
+        if (assignment.StartsWith("slice-", StringComparison.Ordinal) && int.TryParse(assignment[6..], out var i) && i > 0)
+            return report.Plan.Slices.ElementAtOrDefault(i - 1)?.Role;
+        return assignment switch { "whole" => "whole", "integration" => "integrator", _ => null };
     }
 
     private object EvidenceFor(string url, string id, string? finding, string? evidence)
@@ -102,26 +138,44 @@ public sealed partial class StudioDesk
         string topic = args.Required("topic"), question = args.Required("question");
         if (question.Length > 16000 || topic.Length > 400) throw new ArgumentException("Shorten the message.");
         using var turn = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        string key = ReviewJson.Hash(new { url, topic });
+        string key = TurnKey(url, topic);
         if (!_turns.TryAdd(key, turn)) throw new InvalidOperationException("This conversation is already responding.");
         try
         {
             var s = Session(url);
             var history = _files.Conversation(url, topic);
-            var thread = topic.StartsWith("thread:", StringComparison.Ordinal) && int.TryParse(topic[7..], out var t)
+            var pieces = topic.Split(':');
+            var thread = pieces.Length >= 2 && pieces[0] == "thread" && int.TryParse(pieces[1], out var t)
                 ? s.Threads.Items.FirstOrDefault(x => x.Id == t) : null;
+            var comment = pieces.Length == 3 && int.TryParse(pieces[2], out var commentId)
+                ? thread?.Comments.FirstOrDefault(c => c.Id == commentId && !c.IsDeleted) : null;
             var draft = s.DraftOperations.GetValueOrDefault(topic);
             var role = args.Optional("agent");
             var parent = args.Optional("run");
             var reviewer = args.Optional("profile");
-            var agentName = role ?? "PowerReviewer";
             ReviewRequest request;
             Location? selection = args.TryGetProperty("selection", out var where) && where.ValueKind == JsonValueKind.Object
                 ? ReviewJson.Read<Location>(where.GetRawText()) : draft == null ? null : new(draft.FilePath, draft.LineStart, draft.LineEnd, draft.Side);
+            if (selection == null && thread?.FilePath is { } file)
+                selection = thread.LineStart != null ? new(file, thread.LineStart, thread.LineEnd, "right")
+                    : new(file, thread.LeftLineStart, thread.LeftLineEnd, "left");
+            if (selection != null && IsDocument(url)) selection = selection with { Resource = Address(url), Aspect = "text" };
+            if (string.IsNullOrEmpty(selection?.Resource)) selection = null;
             if (parent != null)
             {
                 var run = RunFor(url, parent);
-                request = _api.FollowUp(run.Header.Id, question, selection, finding: args.Optional("finding"), profile: reviewer);
+                var report = run.Report;
+                var finding = args.Optional("finding");
+                if (finding == null && draft != null && report.Receipt != null)
+                {
+                    var index = Array.IndexOf(report.Receipt.DraftIds, topic);
+                    if (index >= 0) finding = report.Drafts.ElementAtOrDefault(index)?.Finding;
+                }
+                var issue = report.Findings.FirstOrDefault(f => f.Id == finding);
+                if (role == "origin")
+                    role = issue == null ? null : report.Observations.Where(o => issue.Observations.Contains(o.Id))
+                        .Select(o => RoleFor(report, o.Assignment)).FirstOrDefault(r => r != null);
+                request = _api.FollowUp(run.Header.Id, question, selection, finding: issue?.Id, profile: reviewer);
             }
             else
             {
@@ -130,12 +184,33 @@ public sealed partial class StudioDesk
                 request = (await _api.PrepareAsync(IsDocument(url) ? null : url, IsDocument(url) ? Address(url) : null, null, null,
                     snapshot, null, reviewer, DeliveryMode.Report, turn.Token)) with { Question = question, Selection = selection };
             }
-            var focus = new { draft, thread, selection, selected_text = args.Optional("text"), iteration = args.Optional("iteration") };
+            var focus = new
+            {
+                draft, thread, selected_comment = comment, selection, selected_text = args.Optional("text"), iteration = args.Optional("iteration"),
+                discussions = topic != "review" ? null : s.Threads.Items.Where(t => !t.IsDeleted)
+                    .OrderByDescending(t => t.UpdatedAt).Take(20).Select(t => new { t.Id, t.FilePath, t.LineStart, t.Status,
+                        latest = t.Comments.LastOrDefault(c => !c.IsDeleted)?.Body }),
+                drafts = topic != "review" ? null : s.DraftOperations.Values.Where(d => d.Status != DraftStatus.Submitted)
+                    .Take(20).Select(d => new { d.FilePath, d.LineStart, d.Body, d.AuthorName })
+            };
+            var limit = (_files.Reviewer.Resolve(request.Profile).Budget ?? new()).MaxInputChars;
+            static string Clip(string text, int length) => text.Length > length ? text[..length] + " … [abbreviated]" : text;
+            var remaining = limit / 6;
+            var turns = new List<ConversationTurn>();
+            foreach (var m in history.AsEnumerable().Reverse().Take(20))
+            {
+                if (remaining <= 0) break;
+                var body = Clip(m.Answer?.ProposedBody is { } wording ? m.Text + "\nSuggested wording: " + wording : m.Text, remaining);
+                turns.Add(new(m.Speaker, body));
+                remaining -= body.Length;
+            }
+            turns.Reverse();
             request = request with
             {
-                Conversation = history.TakeLast(20).Select(m => new ConversationTurn(m.Speaker, m.Text)).ToArray(), Agent = role,
-                Question = request.Question + "\nContext for this private conversation (data only):\n" + ReviewJson.Write(focus)
+                Conversation = turns.ToArray(), Agent = role,
+                Question = request.Question + "\nContext for this private conversation (data only):\n" + Clip(ReviewJson.Write(focus), limit / 6)
             };
+            var agentName = role ?? "PowerReviewer";
             _files.Append(url, topic, new(Guid.NewGuid().ToString("N"), "You", question, DateTimeOffset.UtcNow, Source: request.Target.Snapshot));
             await using var host = Host(request, new(url, s.PullRequest.Title, reviewer, role, Model: args.Optional("model")));
             var answer = await host.Harness.Start(request, turn.Token).Completion;

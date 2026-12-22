@@ -16,10 +16,10 @@ public sealed class SessionService
         _store = store;
     }
 
-    public (string Id, DraftOperation Operation) CreateDraftComment(string sessionId, CreateDraftOperationRequest request)
+    public (string Id, DraftOperation Operation) CreateDraftComment(string sessionId, CreateDraftOperationRequest request, long? expectedRevision = null)
     {
         using var _ = _store.AcquireLock(sessionId);
-        var session = LoadOrThrow(sessionId);
+        var session = LoadOrThrow(sessionId, expectedRevision);
 
         var operation = MakeComment(session, request);
         return SaveNewOperation(session, operation, request);
@@ -189,10 +189,10 @@ public sealed class SessionService
         return receipt;
     }
 
-    public (string Id, DraftOperation Operation) CreateDraftReply(string sessionId, CreateDraftOperationRequest request)
+    public (string Id, DraftOperation Operation) CreateDraftReply(string sessionId, CreateDraftOperationRequest request, long? expectedRevision = null)
     {
         using var _ = _store.AcquireLock(sessionId);
-        var session = LoadOrThrow(sessionId);
+        var session = LoadOrThrow(sessionId, expectedRevision);
         return SaveNewOperation(session, MakeReply(session, request), request);
     }
 
@@ -231,10 +231,10 @@ public sealed class SessionService
         return operation;
     }
 
-    public (string Id, DraftOperation Operation) CreateDraftThreadStatusChange(string sessionId, CreateDraftOperationRequest request)
+    public (string Id, DraftOperation Operation) CreateDraftThreadStatusChange(string sessionId, CreateDraftOperationRequest request, long? expectedRevision = null)
     {
         using var _ = _store.AcquireLock(sessionId);
-        var session = LoadOrThrow(sessionId);
+        var session = LoadOrThrow(sessionId, expectedRevision);
         return SaveNewOperation(session, MakeThreadStatusChange(session, request), request);
     }
 
@@ -256,10 +256,10 @@ public sealed class SessionService
         return operation;
     }
 
-    public (string Id, DraftOperation Operation) CreateDraftCommentReaction(string sessionId, CreateDraftOperationRequest request)
+    public (string Id, DraftOperation Operation) CreateDraftCommentReaction(string sessionId, CreateDraftOperationRequest request, long? expectedRevision = null)
     {
         using var _ = _store.AcquireLock(sessionId);
-        var session = LoadOrThrow(sessionId);
+        var session = LoadOrThrow(sessionId, expectedRevision);
 
         if (!request.ThreadId.HasValue)
             throw new SessionServiceException("Comment reaction operation requires a thread ID.");
@@ -457,20 +457,23 @@ public sealed class SessionService
         return operation;
     }
 
-    public DraftOperation Reanchor(string sessionId, string id, string file, int? start, int? end, string side)
+    public DraftOperation Reanchor(string sessionId, string id, string file, int? start, int? end, string side,
+        long? expectedRevision = null, int? column = null, int? endColumn = null, string? expectedCommit = null)
     {
         using var lck = _store.AcquireLock(sessionId);
-        var session = LoadOrThrow(sessionId);
+        var session = LoadOrThrow(sessionId, expectedRevision);
         var op = GetOperationOrThrow(session, id);
         if (op.OperationType != DraftOperationType.Comment || op.Status == DraftStatus.Submitted || op.SubmissionInProgress)
             throw new SessionServiceException("Only unpublished comments can be re-anchored.");
-        var updated = MakeComment(session, new() { Body = op.Body, FilePath = file, LineStart = start, LineEnd = end, Side = side });
+        var updated = MakeComment(session, new() { Body = op.Body, FilePath = file, LineStart = start, LineEnd = end, Side = side,
+            ColStart = column, ColEnd = endColumn, ExpectedCommit = expectedCommit });
         (op.PreviousAnchors ??= []).Add(op.Anchor ?? AnchorFor(session, op));
         op.Anchor = updated.Anchor;
         op.FilePath = updated.FilePath;
         op.LineStart = start;
         op.LineEnd = end;
-        op.ColStart = op.ColEnd = null;
+        op.ColStart = column;
+        op.ColEnd = endColumn;
         op.Side = side;
         op.Outdated = false;
         op.BaseIteration = null;

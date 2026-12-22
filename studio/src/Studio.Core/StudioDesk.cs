@@ -19,10 +19,11 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private readonly InboxService _inbox;
     private readonly ReviewerApi _api;
     private readonly ReviewQueue _queue;
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _opening = [];
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _opening = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _turns = [];
     private readonly Lock _documents = new();
     private readonly SemaphoreSlim _refresh = new(1);
+    private int _statusOffset;
     private ReviewService Reviews => _pr.Reviews;
     private PowerReviewConfig Platform => _files.Platform;
     private Preferences Settings => _files.Settings;
@@ -54,11 +55,11 @@ public sealed partial class StudioDesk : IAsyncDisposable
         var profiles = (_files.Reviewer.Profiles ?? []).Keys.Append("default").Distinct().Select(name =>
         {
             var p = _files.Reviewer.Profiles?.GetValueOrDefault(name);
-            return new { name, agents = (p?.Agents ?? []).Keys.ToArray(), planning = p?.Strategy?.Planning, experiments = p?.Experiments != null };
+            return new { name, agents = (p?.Agents ?? []).Keys.Concat(Specialists.Keys).Distinct().ToArray(), planning = p?.Strategy?.Planning, experiments = p?.Experiments != null };
         });
         return new { _files.Workspace, settings = Settings, workspaces = ConfigLoader.Workspaces(Platform),
             projects = Projects(), _files.ConfigPath, _files.OpenCodeFile, _files.Reviewer.DefaultProfile,
-            profiles, sources = personal.Connections, version = "0.1" };
+            profiles, sources = personal.Connections, connectionWarning = personal.Warning, version = "0.1" };
     }
 
     private async Task<object> InboxAsync(bool refresh, CancellationToken ct)
@@ -88,6 +89,12 @@ public sealed partial class StudioDesk : IAsyncDisposable
             }
             // A former assignment vanishing from the active feed is not evidence
             // of a merge. Check tracked PRs with the provider, keeping failed reads unknown.
+            // Azure accepts both dev.azure.com and visualstudio.com links; use the
+            // same session key for discussion, queue and unread state across both.
+            var known = sessions.Where(s => s.ProviderType == ProviderType.AzDo)
+                .GroupBy(s => (s.Organization.ToUpperInvariant(), s.PrId)).ToDictionary(g => g.Key, g => g.First());
+            items = items.Select(i => known.TryGetValue((i.Organization.ToUpperInvariant(), i.Id), out var saved)
+                ? i with { Url = saved.PrUrl } : i).DistinctBy(i => i.Url, StringComparer.OrdinalIgnoreCase).ToList();
             var states = _files.Read<Dictionary<string, string>>("remote-status", []);
             if (refresh)
             {
@@ -95,24 +102,30 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 foreach (var url in open) states.Remove(url);
                 // Discovery identifies candidate activity; PowerReview owns durable
                 // reply classification. Update only sessions with new activity.
-                var known = sessions.ToDictionary(s => s.PrUrl, StringComparer.OrdinalIgnoreCase);
-                var changes = items.Where(i => !i.Stale && known.TryGetValue(i.Url, out var saved) &&
-                    (saved.Source != i.Commit || DateTimeOffset.TryParse(i.LatestActivity, out var latest) &&
-                     DateTimeOffset.TryParse(saved.UpdatedAt, out var updated) && latest > updated)).Take(24).ToList();
+                var changes = items.Where(i => !i.Stale && known.TryGetValue((i.Organization.ToUpperInvariant(), i.Id), out var saved) &&
+                    (i.Commit != null && saved.Source != i.Commit || DateTimeOffset.TryParse(i.LatestActivity, out var latest) &&
+                     (!DateTimeOffset.TryParse(saved.SyncedAt, out var updated) || latest > updated))).Take(24).ToList();
                 await Parallel.ForEachAsync(changes, new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = ct }, async (item, token) =>
                 {
+                    var gate = _opening.GetOrAdd(item.Url, _ => new(1));
+                    await gate.WaitAsync(token);
                     try
                     {
                         using var reader = new PullRequestModule(Platform);
-                        await reader.Reviews.SyncAsync(item.Url, token);
+                        var sync = await reader.Reviews.SyncAsync(item.Url, token);
+                        if (sync.Warning != null) lock (warnings) warnings.Add($"#{item.Id}: {sync.Warning}");
                     }
                     catch (Exception e) when (!token.IsCancellationRequested) { lock (warnings) warnings.Add($"#{item.Id}: {e.Message}"); }
+                    finally { gate.Release(); }
                 });
                 if (changes.Count > 0) sessions = _sessions.List();
-                var missing = sessions.Where(s => s.ProviderType == ProviderType.AzDo && s.PrStatus == PullRequestStatus.Active &&
+                var candidates = sessions.Where(s => s.ProviderType == ProviderType.AzDo && s.PrStatus == PullRequestStatus.Active &&
                     !open.Contains(s.PrUrl) && states.GetValueOrDefault(s.PrUrl) != "completed" &&
                     (scopes.Length == 0 || scopes.Contains($"{s.Organization}/{s.Project}", StringComparer.OrdinalIgnoreCase)))
-                    .OrderByDescending(s => s.UpdatedAt).Take(20).ToArray();
+                    .OrderByDescending(s => s.UpdatedAt).ToArray();
+                if (_statusOffset >= candidates.Length) _statusOffset = 0;
+                var missing = candidates.Skip(_statusOffset).Take(20).ToArray();
+                _statusOffset += missing.Length;
                 await Parallel.ForEachAsync(missing, new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = ct }, async (s, token) =>
                 {
                     try
@@ -135,15 +148,32 @@ public sealed partial class StudioDesk : IAsyncDisposable
         string value = reference.Trim().TrimStart('#');
         if (int.TryParse(value, out var id))
         {
-            var candidates = _sessions.List().Where(s => s.PrId == id && (organization == null || s.Organization == organization)).ToArray();
+            if (id < 1) throw new ArgumentException("Choose a positive PR number.");
+            var candidates = _sessions.List().Where(s => s.ProviderType == ProviderType.AzDo && s.PrId == id &&
+                (organization == null || string.Equals(s.Organization, organization, StringComparison.OrdinalIgnoreCase))).ToArray();
             if (candidates.Length == 1) return candidates[0].PrUrl;
             var orgs = Projects().Select(p => p[..p.LastIndexOf('/')]).Concat(Platform.Providers.AzDo.Profiles.Select(p => p.Organization)).Distinct().ToArray();
             var org = organization ?? (orgs.Length == 1 ? orgs[0] : throw new ArgumentException("Select an Azure organization for this ID."));
             return (await _inbox.ResolveByIdAsync(org, id, ct)).Url;
         }
         if (value.StartsWith("doc:", StringComparison.Ordinal)) return DocumentFor(value).Address;
-        if (UrlParser.Parse(value) == null) throw new ArgumentException("Enter an Azure Repos PR URL or PR number.");
-        return value;
+        var parsed = UrlParser.Parse(value);
+        if (parsed?.ProviderType == ProviderType.Local) return Reviews.Session(value).PullRequest.Url;
+        if (parsed?.ProviderType != ProviderType.AzDo || parsed.PrId < 1) throw new ArgumentException("Enter an Azure Repos PR URL or PR number.");
+        var saved = _sessions.List().FirstOrDefault(s => s.ProviderType == ProviderType.AzDo && s.PrId == parsed.PrId &&
+            string.Equals(s.Organization, parsed.Organization, StringComparison.OrdinalIgnoreCase));
+        if (saved != null) return saved.PrUrl;
+        var profile = new AzureConnections(Platform, new AuthResolver(Platform.Auth)).Resolve(parsed.Organization);
+        return $"{profile.Collection}/{Uri.EscapeDataString(parsed.Project)}/_git/{Uri.EscapeDataString(parsed.Repository)}/pullrequest/{parsed.PrId}";
+    }
+
+    private static bool SameSubject(string a, string b)
+    {
+        if (string.Equals(a, b, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return true;
+        var x = UrlParser.Parse(a);
+        var y = UrlParser.Parse(b);
+        return x?.ProviderType == ProviderType.AzDo && y?.ProviderType == ProviderType.AzDo && x.PrId == y.PrId &&
+            string.Equals(x.Organization, y.Organization, StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<string> EnsureAsync(string url, bool refresh, CancellationToken ct)
@@ -153,7 +183,11 @@ public sealed partial class StudioDesk : IAsyncDisposable
         try
         {
             if (url.StartsWith("doc:", StringComparison.Ordinal)) return DocumentFor(url).Address;
-            if (!refresh && _sessions.List().Any(s => s.PrUrl == url)) return url;
+            if (Reviews.GetSession(url)?.Session is { } saved)
+            {
+                if (refresh) await Reviews.RefreshAsync(saved.PullRequest.Url, ct);
+                return saved.PullRequest.Url;
+            }
             string? repo = null;
             if (UrlParser.DetectProvider(url) == ProviderType.AzDo)
                 repo = await Reviews.DiscoverRepositoryAsync(url, Environment.CurrentDirectory, ct);
@@ -189,13 +223,29 @@ public sealed partial class StudioDesk : IAsyncDisposable
         return session;
     }
 
-    private object View(string url, bool visit)
+    private object View(string url, bool visit, string? warning = null)
     {
         var s = Session(url);
         if (visit) _files.Change<Dictionary<string, Visit>>("visits", [], visits => visits[url] = new(s.Iteration.SourceCommit,
             s.Iteration.Id, DateTimeOffset.UtcNow.ToString("O"), visits.GetValueOrDefault(url)?.Saved ?? false));
         return new { session = s, document = IsDocument(url), capabilities = IsDocument(url) ? null : ReviewService.Capabilities(s),
-            comparison = ReviewService.ComparisonId(s), saved = _files.Visits.GetValueOrDefault(url)?.Saved == true };
+            warning, comparison = ReviewService.ComparisonId(s), saved = _files.Visits.GetValueOrDefault(url)?.Saved == true };
+    }
+
+    private async Task<object> OpenViewAsync(string url, bool refresh, CancellationToken ct)
+    {
+        if (IsDocument(url))
+        {
+            await RegisterDocumentAsync(DocumentFor(url).Path, ct);
+            return View(url, true);
+        }
+        var existing = Reviews.GetSession(url)?.Session;
+        var auto = existing is { LocalReview: null } && Settings.RefreshMinutes > 0;
+        try { return View(await EnsureAsync(url, refresh || auto, ct), true); }
+        catch (Exception ex) when (auto && !refresh && !ct.IsCancellationRequested && ex is not OutOfMemoryException)
+        {
+            return View(existing!.PullRequest.Url, false, "Showing saved version. Refresh failed: " + ex.Message);
+        }
     }
 
     private async Task<object> DiffAsync(string url, string file, int? from, int? to, CancellationToken ct)
@@ -208,24 +258,35 @@ public sealed partial class StudioDesk : IAsyncDisposable
         return new DiffView(new(doc.Title, "", "", true, false), new(doc.Title, doc.Version, text, false, false), doc.Title, null, null);
     }
 
-    private async Task<object> DiscardAsync(string url, CancellationToken ct)
+    private async Task<object> DiscardAsync(string url, long? expected, CancellationToken ct)
     {
-        if (_queue.Items.Any(i => i.Assignment.Address == url && i.State is "queued" or "running"))
-            throw new InvalidOperationException("Cancel the queued review before discarding it.");
-        if (IsDocument(url))
+        var gate = _opening.GetOrAdd(url, _ => new(1));
+        await gate.WaitAsync(ct);
+        try
         {
-            _files.Change<Dictionary<string, Document>>("documents", [], docs => docs.Remove(url));
-            _files.ForgetNotes(url);
+            if (_queue.Items.Any(i => SameSubject(i.Assignment.Address, url) && i.State is "queued" or "running") ||
+                _turns.Keys.Any(key => key.StartsWith(url + "|", StringComparison.Ordinal)))
+                throw new InvalidOperationException("Finish or cancel the active review or chat before discarding it.");
+            var s = Session(url);
+            if (expected != null && expected != s.Revision) throw new InvalidOperationException("Session changed. Refresh before discarding it.");
+            if (s.DraftOperations.Values.Any(op => op.SubmissionInProgress) || s.FixWorktree != null)
+                throw new InvalidOperationException("Resolve the active submission or fix worktree before discarding this session.");
+            if (IsDocument(url)) _files.Change<Dictionary<string, Document>>("documents", [], docs => docs.Remove(url));
+            else
+            {
+                using var submit = _sessions.AcquireLock(s.Id + ".submit");
+                await Reviews.CloseAsync(url, ct);
+                using var guard = _sessions.AcquireLock(s.Id);
+                var live = _sessions.Load(s.Id) ?? throw new InvalidOperationException("Session was already discarded.");
+                if (ReviewJson.Write(live.DraftOperations) != ReviewJson.Write(s.DraftOperations) || live.FixWorktree != null)
+                    throw new InvalidOperationException("Drafts changed during cleanup. Check the session before discarding it.");
+                _sessions.Delete(s.Id);
+            }
+            _files.Forget(url);
+            _files.Change<Dictionary<string, Visit>>("visits", [], visits => visits.Remove(url));
+            return new { discarded = true };
         }
-        else
-        {
-            var s = Reviews.Session(url);
-            await Reviews.CloseAsync(url, ct);
-            using var guard = _sessions.AcquireLock(s.Id);
-            _sessions.Delete(s.Id);
-        }
-        _files.Change<Dictionary<string, Visit>>("visits", [], visits => visits.Remove(url));
-        return new { discarded = true };
+        finally { gate.Release(); }
     }
 
     public async ValueTask DisposeAsync()

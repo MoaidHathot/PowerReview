@@ -16,27 +16,45 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
     public static readonly string[] Known = ["calendar", "enghub", "m365-copilot", "mail", "me", "teams", "workiq-remote", "zakira-recall", "zakira-replay"];
     private readonly Dictionary<string, Connection> _sources = [];
     public ConnectorInfo[] Connections => _sources.Values.Select(c => c.Info).ToArray();
+    public string? Warning { get; }
 
     public OpenCodeSources(string file, IEnumerable<string> selected, string dataRoot)
     {
         if (!File.Exists(file)) return;
-        using var doc = JsonDocument.Parse(File.ReadAllText(file), new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
-        if (!doc.RootElement.TryGetProperty("mcp", out var mcp) || !mcp.TryGetProperty("servers", out var servers)) return;
-        foreach (var server in servers.EnumerateObject())
+        try
         {
-            if (!selected.Contains(server.Name, StringComparer.OrdinalIgnoreCase)) continue;
-            _sources[server.Name] = new(server.Name, server.Value.Clone(), dataRoot);
+            using var doc = JsonDocument.Parse(File.ReadAllText(file), new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            if (!doc.RootElement.TryGetProperty("mcp", out var mcp) || !mcp.TryGetProperty("servers", out var servers)) return;
+            foreach (var server in servers.EnumerateObject())
+            {
+                if (!selected.Contains(server.Name, StringComparer.OrdinalIgnoreCase)) continue;
+                try { _sources.Add(server.Name, new(server.Name, server.Value.Clone(), dataRoot)); }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+                { Warning = $"Check the definition of {server.Name} in mcp.servers."; }
+            }
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        { Warning = "Cannot read mcp.servers in the global OpenCode configuration."; }
     }
 
     public async Task<ConnectorStatus> ProbeAsync(string name, bool interactive, CancellationToken ct)
     {
-        if (!_sources.TryGetValue(name, out var client)) return new(name, false, [], "Not configured");
-        try { return new(name, true, (await client.Catalog(interactive, ct)).Keys.ToArray()); }
+        if (!_sources.TryGetValue(name, out var client)) return new(name, false, [], Warning ?? "Not configured");
+        try
+        {
+            var tools = (await client.Catalog(interactive, ct)).Keys.ToArray();
+            return new(name, tools.Length != 0, tools, tools.Length == 0 ? "No permitted research tools advertised" : null);
+        }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            return new(name, false, [], e is MsalUiRequiredException ? "Sign in required" :
-                e is ArgumentException or FileNotFoundException ? e.Message : $"Connection failed ({e.GetType().Name})");
+            return new(name, false, [], e switch
+            {
+                MsalUiRequiredException => "Sign in required",
+                MsalException msal => "Sign-in failed: " + msal.ErrorCode,
+                OperationCanceledException => "Connection timed out",
+                ArgumentException or FileNotFoundException => e.Message,
+                _ => $"Connection failed ({e.GetType().Name})"
+            });
         }
     }
 
@@ -49,7 +67,7 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                 "Zakira Replay supports recording/video analysis, frames, transcripts and chapters. Servers: " + names, async (args, token) =>
             {
                 var server = Select(args);
-                var catalog = await server.Catalog(false, token);
+                var catalog = await server.ResearchCatalog(token);
                 var query = args.Optional("query");
                 var matches = catalog.Values.Where(t => query == null || (t.Name + " " + t.Description).Contains(query, StringComparison.OrdinalIgnoreCase));
                 return new("catalog:" + server.Info.Name, ReviewJson.Write(new { tools = catalog.Keys, matches = matches.Take(8).Select(t => new { t.Name, t.Description, t.InputSchema }) }));
@@ -59,11 +77,14 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
             {
                 var server = Select(args);
                 string tool = args.Required("tool");
-                if (!(await server.Catalog(false, token)).ContainsKey(tool)) throw new ArgumentException("Select an advertised research tool.");
+                if (!(await server.ResearchCatalog(token)).ContainsKey(tool)) throw new ArgumentException("Select an advertised research tool.");
                 var input = args.GetProperty("arguments").EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value);
-                var result = await server.Client!.CallToolAsync(tool, input, cancellationToken: token);
+                var result = await server.CallAsync(tool, input, token);
                 if (result.IsError == true) throw new InvalidOperationException("Research operation failed.");
-                return ConnectorResult.From($"mcp:{server.Info.Name}/{tool}", result, true);
+                var evidence = ConnectorResult.From($"mcp:{server.Info.Name}/{tool}", result, true);
+                if (server.Info is { Name: "zakira-replay", Transport: "local" } && tool is "frames" or "frames-result" or "analyze" or "analyze-result" or "sheet")
+                    evidence = await ReplayAssets.AttachAsync(server.Client!, evidence, token);
+                return evidence;
             }, Cache: false)
         ]);
     }
@@ -92,8 +113,10 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
             _dataRoot = dataRoot;
             var missing = Env.Matches(definition.GetRawText()).Select(m => m.Groups[1].Value)
                 .FirstOrDefault(k => string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(k)));
-            Info = new(name, definition.Required("type"), definition.TryGetProperty("disabled", out var d) && d.GetBoolean(),
-                definition.TryGetProperty("oauth", out var auth) && auth.ValueKind != JsonValueKind.False, missing);
+            var type = definition.Required("type");
+            if (type is not ("local" or "remote")) throw new ArgumentException("Unknown transport");
+            Info = new(name, type, definition.TryGetProperty("disabled", out var d) && d.GetBoolean(),
+                type == "remote" && (!definition.TryGetProperty("oauth", out var auth) || auth.ValueKind != JsonValueKind.False), missing);
         }
 
         private static string Expand(string value) => Env.Replace(value, m => Environment.GetEnvironmentVariable(m.Groups[1].Value)
@@ -107,7 +130,17 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                 var argv = _definition.GetProperty("command").EnumerateArray().Select(a => Expand(a.GetString()!)).ToArray();
                 if (argv.Length == 0) throw new ArgumentException("Missing MCP command.");
                 var vars = _definition.TryGetProperty("environment", out var env) ? env.EnumerateObject()
-                    .ToDictionary(p => p.Name, p => (string?)Expand(p.Value.GetString()!)) : null;
+                    .ToDictionary(p => p.Name, p => (string?)Expand(p.Value.GetString()!)) : new Dictionary<string, string?>();
+                // The .NET Playwright driver used by Zakira can be packaged without
+                // its own Node executable. Prefer the caller's setting, then PATH.
+                if (Info.Name.StartsWith("zakira-", StringComparison.Ordinal) && !vars.ContainsKey("PLAYWRIGHT_NODEJS_PATH") &&
+                    string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PLAYWRIGHT_NODEJS_PATH")))
+                {
+                    var node = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+                        .Where(Path.IsPathFullyQualified).Select(dir => Path.Combine(dir, OperatingSystem.IsWindows() ? "node.exe" : "node"))
+                        .FirstOrDefault(File.Exists);
+                    if (node != null) vars["PLAYWRIGHT_NODEJS_PATH"] = node;
+                }
                 return new StdioClientTransport(new() { Name = Info.Name, Command = argv[0], Arguments = argv[1..],
                     EnvironmentVariables = vars, WorkingDirectory = _definition.Optional("cwd") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) });
             }
@@ -118,7 +151,8 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                 foreach (var header in supplied.EnumerateObject()) headers[header.Name] = Expand(header.Value.GetString()!);
             if (Info.RequiresSignIn)
             {
-                var oauth = _definition.GetProperty("oauth");
+                if (!_definition.TryGetProperty("oauth", out var oauth) || oauth.ValueKind != JsonValueKind.Object)
+                    throw new ArgumentException("Configure an Entra public client and loopback redirect in mcp.servers.");
                 var metadata = new Uri(Expand(oauth.Required("auth_server_metadata_url")));
                 if (metadata.Scheme != "https" || metadata.Host != "login.microsoftonline.com") throw new ArgumentException("Expected an Entra authority.");
                 string tenant = metadata.AbsolutePath.Trim('/').Split('/')[0];
@@ -156,12 +190,35 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                 if (_catalog != null) return _catalog;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(interactive ? 180 : 40));
-                var transport = await Transport(interactive, timeout.Token);
-                Client ??= await McpClient.CreateAsync(transport, cancellationToken: timeout.Token);
+                Client ??= await McpClient.CreateAsync(await Transport(interactive, timeout.Token), cancellationToken: timeout.Token);
                 var tools = await Client.ListToolsAsync(cancellationToken: timeout.Token);
                 return _catalog = tools.Select(t => t.ProtocolTool).Where(t => ResearchTool(Info.Name, t)).ToDictionary(t => t.Name);
             }
             finally { _gate.Release(); }
+        }
+
+        public async Task<Dictionary<string, Tool>> ResearchCatalog(CancellationToken ct)
+        {
+            try { return await Catalog(false, ct); }
+            catch (MsalUiRequiredException) { throw new ArgumentException($"{Info.Name} needs sign-in under Connections."); }
+        }
+
+        public async Task<CallToolResult> CallAsync(string tool, Dictionary<string, object?> input, CancellationToken ct)
+        {
+            if (Info.Name == "zakira-replay")
+            {
+                if (input.Keys.Any(k => k.Contains("cookie", StringComparison.OrdinalIgnoreCase)))
+                    throw new ArgumentException("Use the server's configured access to recordings.");
+                // On Windows ffmpeg can block on the active MCP stdio pipe. The same
+                // installed Replay package has a one-shot JSON entry point; give it
+                // closed stdin. Other installations and tool calls stay on MCP.
+                if (OperatingSystem.IsWindows() && tool == "frames" && Info.Transport == "local" &&
+                    !_definition.TryGetProperty("environment", out _) && !_definition.TryGetProperty("cwd", out _) &&
+                    _definition.GetProperty("command").EnumerateArray().Select(e => e.GetString()).SequenceEqual(
+                        ["dnx", "Zakira.Replay", "--yes", "--", "mcp", "serve"]))
+                    return await ReplayAssets.CaptureAsync(input, ct);
+            }
+            return await Client!.CallToolAsync(tool, input, cancellationToken: ct);
         }
 
         public async ValueTask DisposeAsync()
@@ -177,8 +234,13 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
         if (server == "zakira-replay") return t.Name is "info" or "discover" or "analyze" or "analyze-start" or "analyze-status" or "analyze-result"
             or "frames" or "frames-start" or "frames-status" or "frames-result" or "chapters-build" or "index-query" or "sheet" or "align";
         if (server == "zakira-recall") return t.Name is "web_fetch" or "web_search" or "web_research" or "web_batch_fetch" or "web_search_then_fetch";
-        if (t.Annotations?.ReadOnlyHint == false || Regex.IsMatch(t.Name, "delete|send|postmessage|create|edit|update|write|remove|invite|forward|publish|move|schedule|reply", RegexOptions.IgnoreCase)) return false;
-        return t.Annotations?.ReadOnlyHint == true || Regex.IsMatch(t.Name, "get|list|read|search|find|retriev|ask|query|summar|discover|fetch|lookup|research|copilot", RegexOptions.IgnoreCase);
+        if (t.Annotations?.ReadOnlyHint == false) return false;
+        var words = Regex.Replace(t.Name, "([a-z])([A-Z])", "$1_$2").ToLowerInvariant().Split('_', '-', '.');
+        if (words.Any(w => w is "delete" or "send" or "post" or "create" or "edit" or "update" or "write" or "remove"
+            or "invite" or "forward" or "publish" or "move" or "reply" or "add" or "modify" or "cancel" or "accept" or "decline"
+            or "set" or "share" or "upload" or "mark" or "patch" or "replace" or "draft")) return false;
+        return t.Annotations?.ReadOnlyHint == true || words.Any(w => w is "get" or "list" or "read" or "search" or "find" or "retrieve"
+            or "ask" or "query" or "summarize" or "discover" or "fetch" or "lookup" or "research" or "copilot");
     }
 }
 
@@ -201,6 +263,23 @@ internal static class ConnectorResult
                 text.Add(resource.Text);
                 assets.Add(new(resource.Uri, "link", resource.Uri, resource.MimeType));
             }
+        }
+        foreach (var payload in text.ToArray())
+        {
+            if (!payload.TrimStart().StartsWith('{')) continue;
+            try
+            {
+                using var json = JsonDocument.Parse(payload);
+                var root = json.RootElement;
+                if (root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
+                    throw new InvalidOperationException("The connector did not retrieve this source.");
+                if (root.TryGetProperty("url", out var url) && url.ValueKind == JsonValueKind.String)
+                {
+                    var title = root.TryGetProperty("title", out var heading) && heading.ValueKind == JsonValueKind.String ? heading.GetString() : null;
+                    assets.Add(new(title ?? "Open source", "link", url.GetString()));
+                }
+            }
+            catch (JsonException) { /* Unstructured text is also valid evidence. */ }
         }
         return new(source, string.Join('\n', text), Private: restricted, Assets: assets.ToArray());
     }

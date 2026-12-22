@@ -24,8 +24,18 @@ public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profile
 {
     [JsonIgnore] private string? OverrideDirectory { get; init; }
     public static string DefaultFile => Path.Combine(ConfigLoader.GetConfigDir(), "powerreviewer.json");
-    public static string DefaultOpenCode => Environment.GetEnvironmentVariable("POWERREVIEWER_OPENCODE_CONFIG") ??
-        Path.Combine(Path.GetDirectoryName(ConfigLoader.GetConfigDir())!, "opencode", "opencode.json");
+    public static string DefaultOpenCode
+    {
+        get
+        {
+            if (Environment.GetEnvironmentVariable("POWERREVIEWER_OPENCODE_CONFIG") is { Length: > 0 } path)
+                return Path.GetFullPath(path);
+            var root = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") ??
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
+            var json = Path.GetFullPath(Path.Combine(root, "opencode", "opencode.json"));
+            return !File.Exists(json) && File.Exists(json + "c") ? json + "c" : json;
+        }
+    }
     public OpenCodeSources Sources() => new(OpenCodeConfig ?? DefaultOpenCode, OpenCodeSources.Known,
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerReviewer", "connections"));
 

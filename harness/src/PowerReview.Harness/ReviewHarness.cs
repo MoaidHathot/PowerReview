@@ -90,6 +90,18 @@ public sealed class ReviewHarness : IReviewHarness
             }
             if (parent != null && request.From != ReplayStage.Investigate)
                 foreach (var item in parent.Evidence()) run.Write("evidence/" + item.Id, item);
+            if (parent != null && request.Question != null && parent.Completed)
+            {
+                var evidence = parent.Report.Findings.SelectMany(f => f.Concern.Evidence).Where(id => id.Length == 64).ToHashSet();
+                if (evidence.Count > 0) tools.Add(new("original_evidence",
+                    "Read a cited observation from the original review, using the original evidence ID. Input: {id}. Never publish private evidence.",
+                    (args, _) =>
+                    {
+                        var id = args.Required("id");
+                        if (!evidence.Contains(id)) throw new ArgumentException("Choose a citation from this review.");
+                        return Task.FromResult(parent.GetEvidence(id).Result);
+                    }));
+            }
             using var context = new ReviewContext(header, run, parent, subject, _options, _runtimes,
                 tools.ToDictionary(t => t.Name), _hooks, request.Independent ? null : _publisher);
             if (request.Question != null && parent?.History is { } prior) context.BindHistory(prior);

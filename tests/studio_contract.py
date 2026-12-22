@@ -1,4 +1,5 @@
 """Desktop bridge and browser UX tests. Uses disposable repositories and no remote PR writes."""
+import base64
 import json
 import mimetypes
 import os
@@ -14,12 +15,67 @@ ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / 'studio/web/dist'
 DLL = ROOT / 'studio/src/Studio.Core/bin/Release/net10.0/Studio.Core.dll'
 CAPTURES = ROOT / 'studio/artifacts/screens'
+DOT = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0r8AAAAASUVORK5CYII='
+
+
+def fixture_mcp():
+    """Simulate the two response formats offered by installed research tools."""
+    for line in sys.stdin:
+        command = json.loads(line)
+        if 'id' not in command:
+            continue
+        if command['method'] == 'initialize':
+            result = dict(protocolVersion='2025-06-18', capabilities={'tools': {}},
+                          serverInfo={'name': 'Test media', 'version': '1'})
+        elif command['method'] == 'tools/list':
+            result = {'tools': [dict(name=name, description='Read test data', inputSchema={'type': 'object'})
+                                for name in ['info', 'frames', 'deps-install', 'queue-run']]}
+        elif command['method'] == 'tools/call':
+            assert command['params']['name'] == 'frames'
+            result = {'content': [dict(type='text', text=json.dumps({'url':'https://example.org/video', 'title':'Test recording'})),
+                                  dict(type='image', data=DOT, mimeType='image/png')]}
+        else:
+            print(json.dumps(dict(jsonrpc='2.0', id=command['id'], error=dict(code=-32601, message='Method not found'))),flush=True)
+            continue
+        print(json.dumps(dict(id=command['id'], jsonrpc='2.0', result=result)), flush=True)
 
 
 def fixture_agent():
+    def use(name, **arguments):
+        print(json.dumps(dict(tool=name, arguments=arguments)), flush=True)
+        reply = json.loads(input())
+        if 'error' in reply:raise RuntimeError((name,reply['error']))
+        return reply['evidence']
+
     job = json.loads(input())
     role, data = job['role'], job['input']
-    if role == 'ask':
+    if job['id'] == 'ask' and data['question'].startswith('Check recording'):
+        media = use('mcp_research', server='zakira-replay', tool='frames', arguments={
+            'source':os.environ.get('STUDIO_TEST_VIDEO','https://example.org/video'), 'at':'00:00:01', 'maxLongEdgePixels':480})
+        assert all(not a.get('data') for a in media['result']['assets'])
+        result = dict(text='Recording at 00:01', evidence=[media['id']],
+                      citations=[dict(evidence=media['id'], label='Recording', locator='00:01')])
+    elif job['id'] == 'ask' and data['question'].startswith('Run sample'):
+        run = use('experiment', recipe='csharp', hypothesis='Does the sample print 42?',
+                  edits=[dict(path='Program.cs', content='#:property PublishAot=false\n#:property NuGetAudit=false\nSystem.Console.WriteLine(6 * 7);')])
+        m = json.loads(run['result']['content'])['measurements'][0]
+        assert m['exit_code'] == 0 and m['output'].strip() == '42'
+        result = dict(text=m['output'], evidence=[run['id']])
+    elif job['id'] == 'ask' and data['question'].startswith('Ask the team'):
+        result = dict(text='Requesting a second opinion', evidence=[], delegate_to=['tests','unknown','performance'])
+    elif job['id'].startswith('consult-'):
+        result = dict(text=role, evidence=[])
+    elif job['id'] == 'synthesis':
+        assert [a['text'] for a in data['answers']] == ['tests', 'performance']
+        result = dict(text='Two opinions', evidence=[])
+    elif job['id'] == 'ask' and data['question'].startswith('Explain the original'):
+        assert 'Avoid the second pass' in data['question'] and data['prior']
+        result = dict(text='Responding as ' + role, evidence=['p1'])
+    elif job['id'] == 'ask' and data['question'].startswith('Verify context'):
+        assert 'at least one item' in data['question'] and data['parts'][0]['id']=='section1'
+        assert data['selection']['aspect']=='text'
+        result = dict(text='Correct context', evidence=['section1'])
+    elif job['id'] == 'ask':
         result = dict(text='The existing collection is materialized. I would keep the short circuit.',
                       evidence=['p1'], proposed_body='Could we keep the short circuit here?',
                       exhibits=[dict(kind='bar', title='Predicate evaluations', columns=['Case','Calls'], rows=[['Early','1'],['Full','25']], evidence='p1')])
@@ -37,7 +93,9 @@ def fixture_agent():
         if role=='whole' and rows and rows[0]['location']['resource'].endswith('.cs'):
             result['concerns'].append(dict(title='Avoid the second pass', condition='For a large order,',claim='the entire list is scanned.',
                 impact='More predicates are evaluated.',recommendation='Use Any instead.',severity='medium',category='performance',
-                location=dict(resource=rows[0]['location']['resource'],start=6,end=6,aspect='right'),evidence=['p1']))
+                location=dict(resource=rows[0]['location']['resource'],start=6,end=6,aspect='right'),evidence=['p1'],
+                citations=[dict(label='Checkout', locator='Line 6', evidence='p1'),dict(label='Unknown', evidence='nonexistent')],
+                exhibits=[dict(kind='table', title='Operations', columns=['Operation'], rows=[['Count']], evidence='p1')]))
     print(json.dumps(dict(result=result)), flush=True)
 
 
@@ -130,13 +188,21 @@ def main():
     CAPTURES.mkdir(exist_ok=True,parents=True)
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp); cfg=root/'PowerReview';cfg.mkdir()
-        (cfg/'studio.json').write_text(json.dumps({'concurrency':1,'refresh_minutes':0,'connections':[]}))
+        (cfg/'studio.json').write_text(json.dumps({'concurrency':1,'refresh_minutes':0,'connections':['zakira-replay']}))
+        server = dict(type='local', command=[sys.executable, str(Path(__file__).resolve()), '--mcp'])
+        settings = dict(mcp=dict(servers={'zakira-replay':server, 'calendar':dict(type='remote', disabled=True,
+                        url='https://example.org/{env:STUDIO_FAKE_TENANT}/calendar', oauth={}), 'other':server}))
+        (root/'opencode').mkdir()
+        (root/'opencode/opencode.jsonc').write_text('// test configuration\n'+json.dumps(settings))
         profile=dict(agents={'default':dict(runtime='test')},processes={'test':[sys.executable,str(Path(__file__).resolve()),'--agent']})
         (cfg/'powerreviewer.json').write_text(json.dumps(dict(profiles=dict(default=profile))))
         env=dict(os.environ,XDG_CONFIG_HOME=tmp,XDG_DATA_HOME=tmp)
-        for var in ['POWERREVIEW_STUDIO_CONFIG','POWERREVIEW_WORKSPACE','POWERREVIEWER_OPENCODE_CONFIG']: env.pop(var,None)
+        for var in ['POWERREVIEW_STUDIO_CONFIG','POWERREVIEW_WORKSPACE','POWERREVIEWER_OPENCODE_CONFIG','STUDIO_TEST_VIDEO','STUDIO_FAKE_TENANT']: env.pop(var,None)
+        (root/'review.png').write_bytes(base64.b64decode(DOT))
         document=root/'Checkout policy.md'
         document.write_text('# Checkout policy\n\nOrders must include **at least one item** to enter checkout.\n\n## Handling quantities\n\n| Case | Expected |\n|---|---|\n| Empty | Reject |\n| 1 to 100 | Accept |\n\n> The shipping address is optional for digital products.\n\n```cs\nreturn order.Items.Any();\n```\n',encoding='utf-8')
+        with document.open('a',encoding='utf-8') as stream:
+            stream.write('\n![Review figure](review.png)\n\nPlease **check 😄 international** orders.\n\n- [x] Completed\n\n[Guide](https://example.org/docs)\n')
         repo=root/'Orders';repo.mkdir()
         def git(*args):subprocess.run(['git',*args],cwd=repo,env=env,capture_output=True,check=True)
         git('init','-b','main');git('config','user.name','Studio');git('config','user.email','test@example.org')
@@ -147,6 +213,10 @@ def main():
         d=Desk(env)
         try:
             init=d.request('init');assert init['settings']['concurrency']==1
+            assert len(init['sources'])==2
+            connected=d.request('connect',id='zakira-replay')
+            assert set(connected['tools'])=={'info','frames'},connected
+            assert d.request('connect',id='calendar')['reason']=='Set STUDIO_FAKE_TENANT first.'
             url=d.request('local',path=str(repo),mode='staged');view=d.request('open',url=url)
             s=view['session'];assert not view['capabilities']['remote']
             origin=d.request('draft',url=url,action='create',revision=s['revision'],file='Checkout.cs',start=6,end=6,side='right',body='Check the return value.',commit=s['iteration']['source_commit'])
@@ -155,7 +225,28 @@ def main():
             if '--browser' in sys.argv: browser(d,url,document,CAPTURES)
             doc=d.request('document',path=str(document));other=d.request('open',url=doc['address']);assert other['document']
             if '--browser' in sys.argv:
-                note=next(iter(other['session']['draft_operations'].values()));assert note['line_start']==3 and note['col_start']==23,note
+                note=next(n for n in other['session']['draft_operations'].values() if n['body']=='Clarify the boundary.')
+                assert note['line_start']==3 and note['col_start']==23,note
+            addr=doc['address']
+            asset=d.request('image',url=addr,file=document.name,version=doc['version'],source='review.png')
+            assert asset=='data:image/png;base64,'+DOT
+            for path in ['../review.png', 'file:other.png', '%2e%2e/file.png']:
+                try:d.request('image',url=addr,file=document.name,version=doc['version'],source=path);assert False
+                except ValueError:pass
+            for op in ['vote','preview','submit']:
+                try:d.request(op,url=addr,ids=['op'],revision=0,vote='approve');assert False
+                except ValueError as exc: assert 'active Azure' in str(exc)
+            context=d.request('chat',url=addr,topic='selection',question='Verify context',text='at least one item',
+                              selection=dict(resource=document.name,start=3,end=3,aspect='right'))[-1]
+            assert context['text']=='Correct context'
+            delegated=d.request('chat',url=addr,topic='selection',question='Ask the team')[-1]
+            assert delegated['answer']['contributors']==['ask','tests','performance']
+            media=d.request('chat',url=addr,topic='review',question='Check recording')[-1]
+            assert media['answer']['citations'],media['text']
+            saved=d.request('evidence',url=addr,id=media['run'],evidence=media['answer']['citations'][0]['evidence'])['evidence'][0]['result']
+            assert saved['private'] and saved['assets'][0]['data']==DOT and saved['assets'][1]['url']=='https://example.org/video'
+            sample=d.request('chat',url=addr,topic='review',profile='local-csharp',agent='tests',question='Run sample')[-1]
+            assert sample['text'].strip()=='42' and sample['answer']['citations'][0]['label']=='scratch:csharp',sample['text']
             for addr in (url,doc['address']):d.request('enqueue',assignment={'address':addr,'title':'Review','mode':'drafts'})
             first=d.request('queue');assert len(first)==2 and sum(j['state']=='running' for j in first)<=1
             deadline=time.time()+50
@@ -169,6 +260,14 @@ def main():
             assert len(d.request('runs',url=url))==1
             assert len(d.request('runs',url=doc['address']))==1
             ops=d.request('session',url=url)['session']['draft_operations'];assert any(draft['author']=='ai' for draft in ops.values())
+            key=next(key for key,v in ops.items() if v['author']=='ai')
+            run=d.request('runs',url=url)[0]
+            finding=next(k for k,v in run['origins'].items() if v['draft']==key)
+            assert run['origins'][finding]['roles']==['whole']
+            why=d.request('chat',url=url,topic=key,question='Explain the original finding',run=run['id'],agent='origin')[-1]
+            assert why['text']=='Responding as whole'
+            issue=d.request('evidence',url=url,id=run['id'],finding=finding)['issue']['concern']
+            assert len(issue['citations'])==1 and issue['exhibits'][0]['title']=='Operations'
             if '--browser' in sys.argv:assert ops[origin['id']]['original_body']=='Check the return value.'
             d.request('save',url=url,value=True)
         finally:d.close()
@@ -176,11 +275,18 @@ def main():
         try:
             assert d.request('session',url=url)['saved']
             assert len(d.request('queue'))==2
+            assert len(d.request('conversation',url=doc['address'],topic='selection'))==4
             d.request('discard',url=doc['address']);assert document.exists()
+            assert not d.request('conversation',url=doc['address'],topic='selection')
         finally:d.close()
         print('Studio contract passed: real Git, optimistic drafts, local documents, queue, restore and discard.')
 
 
 if __name__=='__main__':
-    if '--agent' in sys.argv:fixture_agent()
+    if '--agent' in sys.argv:
+        try:fixture_agent()
+        except Exception:
+            import traceback
+            print(json.dumps(dict(result=dict(text=traceback.format_exc(),evidence=[]))),flush=True)
+    elif '--mcp' in sys.argv:fixture_mcp()
     else:main()
