@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <!-- All adapters consume this small assembly. Refer directly to its compiled
+         output so a stale obj/refint copy cannot break every downstream build. -->
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <Description>SDK for building evidence-based reviewers. Subject modules, agents, execution checkpoints and delivery contracts.</Description>
   </PropertyGroup>
 </Project>
