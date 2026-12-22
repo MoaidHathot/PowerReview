@@ -159,7 +159,8 @@ public sealed class ReviewContext : IDisposable
                     Emit("agent", id);
                     Emit("role", $"{id}: {role} ({settings.Runtime}/{settings.Model}, effort {settings.Effort ?? "default"})");
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(Budget.AgentSeconds));
+                    var attemptLimit = TimeSpan.FromSeconds(Budget.AgentSeconds);
+                    timeout.CancelAfter(attemptLimit);
                     var reads = new ConcurrentDictionary<string, bool>();
                     int remaining = Math.Min(allowance - used, Budget.MaxTools - Volatile.Read(ref _calls));
                     var available = tools && !inputOnly && remaining > 0 ? Allowed(role).Select(tool => new AgentTool(tool.Name, tool.Description,
@@ -197,7 +198,8 @@ public sealed class ReviewContext : IDisposable
                     if (available.Length > 0) prompt += $"\nYou have up to {remaining} individual tool calls, including parallel calls. Use the supplied inputs first.";
                     try
                     {
-                        var answer = await runtime.ExecuteAsync(new(id, role, settings, prompt, payload, schema, available), timeout.Token);
+                        var assignment = new AgentAssignment(id, role, settings, prompt, payload, schema, available) { Timeout = attemptLimit };
+                        var answer = await runtime.ExecuteAsync(assignment, timeout.Token);
                         Emit("response", id, answer.InputTokens, answer.OutputTokens);
                         var json = answer.Content.Trim();
                         if (json.StartsWith("```") && json.EndsWith("```") && json.IndexOf('\n') is int line && line >= 0 && line < json.Length - 3)

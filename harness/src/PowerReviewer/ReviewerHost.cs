@@ -22,10 +22,34 @@ public sealed class ReviewerHost : IAsyncDisposable
     public static string ConfigurationId(ReviewerProfile profile, bool interactiveAgent = false) =>
         ReviewJson.Hash(new { profile, interactiveAgent, protocol = 1 });
 
+    // Recover the exact profile used to key existing checkpoints, even if an
+    // implicit budget has since been written explicitly to the configuration.
+    public static ReviewerProfile? MatchForResume(ReviewerProfile candidate, RunHeader header, bool interactiveAgent = false)
+    {
+        if ((candidate.Reviewer ?? $"PowerReviewer/{header.Request.Profile}") != header.Reviewer) return null;
+        bool Matches(ReviewerProfile p) => ConfigurationId(p, interactiveAgent) == header.ConfigurationId;
+        if (Matches(candidate)) return candidate;
+        var defaults = new Budget();
+        var budget = candidate.Budget ?? defaults;
+        if (header.Execution is { } saved)
+        {
+            var pinned = candidate with { Budget = budget with { Seconds = saved.Seconds, AgentSeconds = saved.AgentSeconds } };
+            if (Matches(pinned)) return pinned;
+        }
+        // An omitted budget is equivalent only when every non-clock limit is
+        // still the default. In particular, never relax tool or agent caps.
+        if ((budget with { Seconds = defaults.Seconds, AgentSeconds = defaults.AgentSeconds }) != defaults) return null;
+        var implicitBudget = candidate with { Budget = null };
+        return Matches(implicitBudget) ? implicitBudget : null;
+    }
+
     public ReviewerHost(PowerReviewConfig platform, RunStore store, ReviewerProfile profile, ReviewRequest request,
         bool interactiveAgent = false, IEnumerable<Action<ReviewEvent>>? hooks = null, string? openCodeConfig = null,
-        bool legacyPlanning = false)
+        bool legacyPlanning = false, ServiceTimeouts? timeouts = null)
     {
+        var services = timeouts ?? ServiceTimeouts.Default;
+        services.Validate();
+        _http.Timeout = TimeSpan.FromSeconds(services.HttpSeconds);
         var providers = new List<IContextProvider>();
         IReviewModule module;
         switch (request.Target.Module)
@@ -40,24 +64,24 @@ public sealed class ReviewerHost : IAsyncDisposable
         }
         if (!interactiveAgent && profile.Experiments is { } experiments)
         {
-            Experiments = new(Pr, platform, experiments, profile.TempDirectory);
+            Experiments = new(Pr, platform, experiments, profile.TempDirectory, services);
             providers.Add(Experiments);
         }
-        foreach (var server in profile.Mcp ?? []) _mcp.Add(new(server));
+        foreach (var server in profile.Mcp ?? []) _mcp.Add(new(server, services));
         providers.AddRange(_mcp);
         if (profile.OpenCodeServers is not { Length: 0 })
         {
             _personal = new(openCodeConfig ?? ReviewerConfig.DefaultOpenCode, profile.OpenCodeServers ?? OpenCodeSources.Known,
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerReviewer", "connections"));
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerReviewer", "connections"), services);
             providers.Add(_personal);
         }
         if (profile.NuGet != null) providers.Add(new NuGetSource(profile.NuGet, _http));
         if (profile.DocumentationHosts is { Length: > 0 } hosts)
         {
-            _web = new(hosts);
+            _web = new(hosts, timeouts: services);
             providers.Add(_web);
         }
-        _copilot = new(profile.CopilotPath, profile.MaxToolTurns, profile.TempDirectory);
+        _copilot = new(profile.CopilotPath, profile.MaxToolTurns, profile.TempDirectory, services);
         var runtimes = new Dictionary<string, IAgentRuntime> { ["copilot"] = _copilot };
         foreach (var (name, argv) in profile.Processes ?? [])
         {

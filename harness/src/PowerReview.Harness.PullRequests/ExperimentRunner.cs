@@ -17,7 +17,8 @@ public sealed record ExperimentSettings(Dictionary<string, string[]>? Recipes = 
 
 /// <summary>Agents select user-defined recipes. Command, arguments, runtime,
 /// permissions and working directory never come from the model or the PR.</summary>
-public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfig config, ExperimentSettings settings, string? tempDirectory = null)
+public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfig config, ExperimentSettings settings,
+    string? tempDirectory = null, ServiceTimeouts? timeouts = null)
     : IExperimentRunner, IContextProvider
 {
     public Task<IReadOnlyList<ReviewTool>> ToolsAsync(string runId, Subject subject, CancellationToken ct)
@@ -179,7 +180,8 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
             {
                 using var cleanup = Process.Start(new ProcessStartInfo(settings.Backend)
                     { ArgumentList = { "rm", "-f", container }, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false });
-                if (cleanup != null && !cleanup.WaitForExit(5000)) Playground.Kill(cleanup);
+                var grace = TimeSpan.FromSeconds((timeouts ?? ServiceTimeouts.Default).CleanupSeconds);
+                if (cleanup != null && !cleanup.WaitForExit(grace)) Playground.Kill(cleanup);
             }
             throw;
         }

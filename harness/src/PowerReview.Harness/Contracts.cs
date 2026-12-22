@@ -50,9 +50,11 @@ public sealed record ReviewReport(string RunId, string Reviewer, string Version,
     FollowUp[]? FollowUps = null, ConversationAnswer? Answer = null);
 
 public sealed record Budget(int MaxAgents = 64, int Parallelism = 3, int MaxTools = 128, int MaxExperiments = 4,
-    int Seconds = 7200, int AgentSeconds = 1200, int MaxInputChars = 96000, int MaxEvidenceChars = 20000,
+    int Seconds = 7200, int AgentSeconds = Budget.DefaultAgentSeconds, int MaxInputChars = 96000, int MaxEvidenceChars = 20000,
     int MaxDelegationDepth = 2, int MaxToolsPerAgent = 12)
 {
+    public const int DefaultAgentSeconds = 40 * 60;
+
     public void Validate()
     {
         if (MaxAgents < 1 || Parallelism is < 1 or > 64 || MaxTools < 0 || MaxToolsPerAgent < 0 || MaxExperiments < 0 || MaxDelegationDepth is < 0 or > 8 ||
@@ -106,7 +108,11 @@ public interface IContextProvider
 // performs permission checks, metering, caching and provenance capture.
 public sealed record AgentTool(string Name, string Description, Func<JsonElement, CancellationToken, Task<string>> Call);
 public sealed record AgentAssignment(string Id, string Role, AgentSettings Settings, string Instructions, string Input,
-    string OutputSchema, AgentTool[] Tools);
+    string OutputSchema, AgentTool[] Tools)
+{
+    // The harness starts the per-attempt clock only after it acquires a slot.
+    public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(Budget.DefaultAgentSeconds);
+}
 public sealed record AgentResponse(string Content, long InputTokens = 0, long OutputTokens = 0);
 public sealed record AgentResult<T>(T Value, string[] Evidence, bool Private);
 

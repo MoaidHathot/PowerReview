@@ -20,8 +20,9 @@ public sealed record ReviewerProfile(string? Reviewer = null, StrategySettings? 
 
 public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profiles = null,
     ProfileBinding[]? Bindings = null, string DefaultProfile = "default", string? TempDirectory = null,
-    string? OpenCodeConfig = null, string[]? OpenCodeServers = null)
+    string? OpenCodeConfig = null, string[]? OpenCodeServers = null, ServiceTimeouts? Timeouts = null)
 {
+    [JsonIgnore] public ServiceTimeouts Services => Timeouts ?? ServiceTimeouts.Default;
     [JsonIgnore] private string? OverrideDirectory { get; init; }
     public static string DefaultFile => Path.Combine(ConfigLoader.GetConfigDir(), "powerreviewer.json");
     public static string DefaultOpenCode
@@ -37,7 +38,7 @@ public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profile
         }
     }
     public OpenCodeSources Sources() => new(OpenCodeConfig ?? DefaultOpenCode, OpenCodeSources.Known,
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerReviewer", "connections"));
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerReviewer", "connections"), Services);
 
     public static ReviewerConfig Load(string? file, string? tempDirectory = null)
     {
@@ -54,12 +55,14 @@ public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profile
         };
         var config = JsonSerializer.Deserialize<ReviewerConfig>(File.ReadAllText(path), options)
             ?? throw new InvalidDataException("Invalid reviewer configuration.");
+        config.Services.Validate();
         string Resolve(string name) => Path.GetFullPath(name.StartsWith("~/", StringComparison.Ordinal)
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), name[2..]) : name, Path.GetDirectoryName(path)!);
         var profiles = new Dictionary<string, ReviewerProfile>();
         foreach (var (key, profile) in config.Profiles ?? [])
         {
             if (profile == null || !Regex.IsMatch(key, @"\A[A-Za-z0-9_-]{1,64}\z")) throw new ArgumentException("Invalid profile.");
+            profile.Budget?.Validate();
             var roles = new Dictionary<string, AgentSettings>();
             foreach (var (role, agent) in profile.Agents ?? [])
             {

@@ -144,7 +144,16 @@ def main():
         def cli(*args, stdin=None):
             return json.loads(run(tool + list(args) + ['--workspace','lab'], stdin))
 
+        # Adding explicit clocks to a previously implicit budget must not invalidate
+        # the execution identity or create a second delivery receipt.
+        config_file = config / 'powerreviewer.json'
+        before = config_file.read_text()
+        with_clocks = json.loads(before)
+        with_clocks['profiles']['team']['budget'] = dict(seconds=7200, agent_seconds=2400, parallelism=3)
+        with_clocks['timeouts'] = dict(mcp_setup_seconds=20, cleanup_seconds=3)
+        config_file.write_text(json.dumps(with_clocks))
         assert cli('resume',key) == result
+        config_file.write_text(before)
         assert cli('status',key)['latest']['kind'] == 'completed'
         assert cli('list')[0]['id'] == key
         labels = root / 'labels.json'

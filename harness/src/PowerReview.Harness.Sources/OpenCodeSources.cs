@@ -18,7 +18,7 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
     public ConnectorInfo[] Connections => _sources.Values.Select(c => c.Info).ToArray();
     public string? Warning { get; }
 
-    public OpenCodeSources(string file, IEnumerable<string> selected, string dataRoot)
+    public OpenCodeSources(string file, IEnumerable<string> selected, string dataRoot, ServiceTimeouts? timeouts = null)
     {
         if (!File.Exists(file)) return;
         try
@@ -28,7 +28,7 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
             foreach (var server in servers.EnumerateObject())
             {
                 if (!selected.Contains(server.Name, StringComparer.OrdinalIgnoreCase)) continue;
-                try { _sources.Add(server.Name, new(server.Name, server.Value.Clone(), dataRoot)); }
+                try { _sources.Add(server.Name, new(server.Name, server.Value.Clone(), dataRoot, timeouts ?? ServiceTimeouts.Default)); }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
                 { Warning = $"Check the definition of {server.Name} in mcp.servers."; }
             }
@@ -102,16 +102,18 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
     {
         private readonly JsonElement _definition;
         private readonly string _dataRoot;
+        private readonly ServiceTimeouts _timeouts;
         private readonly SemaphoreSlim _gate = new(1);
         public ConnectorInfo Info { get; }
         public McpClient? Client { get; private set; }
         private Dictionary<string, Tool>? _catalog;
         private static readonly Regex Env = new(@"\{env:([A-Za-z0-9_]+)\}");
 
-        public Connection(string name, JsonElement definition, string dataRoot)
+        public Connection(string name, JsonElement definition, string dataRoot, ServiceTimeouts timeouts)
         {
             _definition = definition;
             _dataRoot = dataRoot;
+            _timeouts = timeouts;
             var missing = Env.Matches(definition.GetRawText()).Select(m => m.Groups[1].Value)
                 .FirstOrDefault(k => string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(k)));
             var type = definition.Required("type");
@@ -173,7 +175,7 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
             {
                 if (_catalog != null) return _catalog;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(interactive ? 180 : 40));
+                timeout.CancelAfter(TimeSpan.FromSeconds(interactive ? _timeouts.SignInSeconds : _timeouts.McpCatalogSeconds));
                 Client ??= await McpClient.CreateAsync(await Transport(interactive, timeout.Token), cancellationToken: timeout.Token);
                 var tools = await Client.ListToolsAsync(cancellationToken: timeout.Token);
                 return _catalog = tools.Select(t => t.ProtocolTool).Where(t => ResearchTool(Info.Name, t)).ToDictionary(t => t.Name);

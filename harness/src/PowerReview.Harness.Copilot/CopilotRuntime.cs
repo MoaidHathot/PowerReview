@@ -9,7 +9,8 @@ public sealed record CopilotModel(string Id, string Name, string? Vendor, long? 
 
 /// <summary>One client per host, a fresh empty Copilot session per assignment.
 /// The application tool definitions are the only tools exposed to the agent.</summary>
-public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns = 12, string? tempDirectory = null) : IAgentRuntime, IAsyncDisposable
+public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns = 12, string? tempDirectory = null,
+    ServiceTimeouts? timeouts = null) : IAgentRuntime, IAsyncDisposable
 {
     private readonly SemaphoreSlim _start = new(1);
     private CopilotClient? _client;
@@ -92,7 +93,7 @@ public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns 
         });
         try
         {
-            var response = await session.SendAndWaitAsync(new MessageOptions { Prompt = assignment.Input }, TimeSpan.FromHours(24), ct);
+            var response = await session.SendAndWaitAsync(new MessageOptions { Prompt = assignment.Input }, assignment.Timeout, ct);
             return new(response?.Data.Content ?? "", inputTokens, outputTokens);
         }
         catch (InvalidOperationException e) when (e.Message.Contains("Reached maxToolTurns", StringComparison.Ordinal))
@@ -101,7 +102,7 @@ public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns 
         }
         catch (OperationCanceledException)
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds((timeouts ?? ServiceTimeouts.Default).CleanupSeconds));
             try { await session.AbortAsync(timeout.Token); } catch (Exception) { /* client disposal also closes the transport */ }
             throw;
         }

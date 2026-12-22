@@ -9,7 +9,7 @@ public sealed record McpSourceSettings(string Name, string[] Tools, string? Comm
 
 /// <summary>Resolve only explicitly bound, read-only MCP capabilities. A profile owns
 /// the server endpoint and the mapping from environment variables to headers.</summary>
-public sealed class McpSource(McpSourceSettings settings) : IContextProvider, IAsyncDisposable
+public sealed class McpSource(McpSourceSettings settings, ServiceTimeouts? timeouts = null) : IContextProvider, IAsyncDisposable
 {
     private McpClient? _client;
 
@@ -18,7 +18,7 @@ public sealed class McpSource(McpSourceSettings settings) : IContextProvider, IA
         if (settings.Tools.Length == 0 || (settings.Command == null) == (settings.Url == null))
             throw new ArgumentException("Choose one MCP transport and at least one tool.");
         using var setup = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        setup.CancelAfter(TimeSpan.FromSeconds(30));
+        setup.CancelAfter(TimeSpan.FromSeconds((timeouts ?? ServiceTimeouts.Default).McpSetupSeconds));
         _client ??= await McpClient.CreateAsync(Transport(), cancellationToken: setup.Token);
         var catalog = await _client.ListToolsAsync(cancellationToken: setup.Token);
         return settings.Tools.Select(name =>
@@ -54,9 +54,10 @@ public sealed class McpSource(McpSourceSettings settings) : IContextProvider, IA
     }
 }
 
-public sealed class DocumentationSource(string[] hosts, string[]? roles = null) : IContextProvider, IDisposable
+public sealed class DocumentationSource(string[] hosts, string[]? roles = null, ServiceTimeouts? timeouts = null) : IContextProvider, IDisposable
 {
-    private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+    private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        { Timeout = TimeSpan.FromSeconds((timeouts ?? ServiceTimeouts.Default).HttpSeconds) };
     public void Dispose() => _http.Dispose();
 
     public Task<IReadOnlyList<ReviewTool>> ToolsAsync(string runId, Subject subject, CancellationToken ct) =>

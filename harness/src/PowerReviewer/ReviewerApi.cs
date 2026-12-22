@@ -95,11 +95,16 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
     {
         if (request.Target.Workspace != platform.Workspace) throw new InvalidOperationException("Select the original workspace.");
         var profile = config.Resolve(request.Profile);
-        await using var host = new ReviewerHost(platform, Store, profile, request, interactiveAgent, progress == null ? null : [progress], config.OpenCodeConfig);
+        var budget = profile.Budget ?? new();
+        if (resume != null)
+            profile = ReviewerHost.MatchForResume(profile, Store.Open(resume).Header, interactiveAgent)
+                ?? throw new InvalidOperationException("Reviewer configuration changed. Start a new run or replay the original.");
+        await using var host = new ReviewerHost(platform, Store, profile, request, interactiveAgent,
+            progress == null ? null : [progress], config.OpenCodeConfig, timeouts: config.Services);
         if (resume != null)
         {
             started?.Invoke(resume);
-            return await host.Harness.ResumeAsync(resume, ct);
+            return await host.Harness.ResumeAsync(resume, budget.Seconds, budget.AgentSeconds, ct);
         }
         var handle = host.Harness.Start(request, ct);
         started?.Invoke(handle.Id);
@@ -159,7 +164,7 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
             if (plan == null || profile.Experiments == null) throw new ArgumentException("Supply --experiment and the originating profile.");
             if (scratch != (profile.Experiments.ScratchRecipes?.ContainsKey(plan.Recipe) == true))
                 throw new InvalidOperationException("The recipe's workspace type has changed.");
-            var runner = new ExperimentRunner(module, platform, profile.Experiments, profile.TempDirectory);
+            var runner = new ExperimentRunner(module, platform, profile.Experiments, profile.TempDirectory, config.Services);
             return await runner.RunTrackedAsync(subject, plan, runId, "reproduce", ct, fresh: true);
         }
         variant ??= scratch ? "scratch" : plan?.Edits is { Length: > 0 } ? "variant" : "source";

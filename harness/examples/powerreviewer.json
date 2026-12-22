@@ -1,5 +1,15 @@
 {
   "default_profile": "standard",
+  "timeouts": {
+    "model_discovery_seconds": 25,
+    "connection_check_seconds": 12,
+    "mcp_setup_seconds": 30,
+    "mcp_catalog_seconds": 40,
+    "sign_in_seconds": 180,
+    "http_seconds": 100,
+    "experiment_seconds": 120,
+    "cleanup_seconds": 5
+  },
   "bindings": [
     {
       "match": { "module": "pr", "organization": "contoso", "project": "Commerce", "repository": "Orders" },
@@ -7,7 +17,9 @@
     }
   ],
   "profiles": {
-    "standard": {},
+    "standard": {
+      "budget": { "seconds": 7200, "agent_seconds": 2400, "parallelism": 3 }
+    },
     "quick": {
       "strategy": { "planning": "whole_only", "article_review": false },
       "budget": { "max_agents": 10, "max_tools": 30, "seconds": 300 }

@@ -8,6 +8,53 @@ public sealed class ExecutionTests : IDisposable
     private readonly string _temp = Directory.CreateTempSubdirectory().FullName;
     public void Dispose() => Directory.Delete(_temp, true);
 
+    private sealed class ParallelProbe(int slots, int seconds) : IReviewStrategy, IAgentRuntime
+    {
+        private readonly TaskCompletionSource _full = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _started;
+
+        public async Task<AgentResponse> ExecuteAsync(AgentAssignment assignment, CancellationToken ct)
+        {
+            Assert.Equal(TimeSpan.FromSeconds(seconds), assignment.Timeout);
+            if (Interlocked.Increment(ref _started) == slots) _full.SetResult();
+            await _release.Task.WaitAsync(ct);
+            return new("true");
+        }
+
+        public async Task<ReviewReport> ReviewAsync(ReviewContext c, CancellationToken ct)
+        {
+            var work = Enumerable.Range(1, slots + 1)
+                .Select(i => c.AskAsync<bool>($"slice-{i}", "investigator", "Inspect", new { i }, ct)).ToArray();
+            try
+            {
+                // No worker can finish until all available slots have actually run.
+                await _full.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                Assert.Equal(slots, Volatile.Read(ref _started));
+                Assert.Equal(slots, c.Run.Status.Progress.Active.Length);
+            }
+            finally { _release.TrySetResult(); }
+            await Task.WhenAll(work);
+            Assert.Equal(slots + 1, _started);
+            return new(c.Header.Id, c.Options.Reviewer, c.Subject.Version, c.Subject.Snapshot, "ok", "parallel", new("check", []), [], [], [], [], []);
+        }
+    }
+
+    [Theory]
+    [InlineData(3, 2400)]
+    [InlineData(2, 15)]
+    public async Task IndependentAssignmentsOverlapUpToTheConfiguredLimit(int slots, int seconds)
+    {
+        var probe = new ParallelProbe(slots, seconds);
+        var path = Path.Combine(_temp, "parallel.md");
+        await File.WriteAllTextAsync(path, "Parallel review");
+        var options = new HarnessOptions("test", new(Parallelism: slots, AgentSeconds: seconds), new(), "parallel");
+        var harness = new ReviewHarness(new(_temp), options, [new ArticleModule()], probe,
+            new Dictionary<string, IAgentRuntime> { ["copilot"] = probe });
+        var report = await harness.Start(new(new("article", path))).Completion;
+        Assert.Equal(slots + 1, report.Usage!.AgentCalls);
+    }
+
     private sealed class FairUse : IReviewStrategy, IAgentRuntime
     {
         public async Task<AgentResponse> ExecuteAsync(AgentAssignment assignment, CancellationToken ct)
