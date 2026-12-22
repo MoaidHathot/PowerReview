@@ -53,8 +53,18 @@ public sealed class ReviewHarness : IReviewHarness
 
     public Task<ReviewReport> ResumeAsync(string runId, CancellationToken ct = default) => ExecuteAsync(Open(runId), ct);
 
-    private async Task<ReviewReport> ExecuteAsync(ReviewRun run, CancellationToken cancellationToken)
+    // Only the clocks can be reset. Step identity, pinned input, tool permissions,
+    // delivery identity and cumulative call budgets still belong to this run.
+    public Task<ReviewReport> ResumeAsync(string runId, int seconds, int agentSeconds, CancellationToken ct = default)
     {
+        var limits = _options.Budget with { Seconds = seconds, AgentSeconds = agentSeconds };
+        limits.Validate();
+        return ExecuteAsync(Open(runId), ct, limits);
+    }
+
+    private async Task<ReviewReport> ExecuteAsync(ReviewRun run, CancellationToken cancellationToken, Budget? clocks = null)
+    {
+        var options = clocks == null ? _options : _options with { Budget = clocks };
         using var writer = run.Acquire();
         var header = run.Header;
         var request = header.Request;
@@ -63,7 +73,7 @@ public sealed class ReviewHarness : IReviewHarness
         if (run.Has("report")) return run.Report;
         run.ClearCancellation();
         run.Emit("started", request.Target.Module);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(_options.Budget.Seconds));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(options.Budget.Seconds));
         using var scope = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         await using var monitor = new Timer(_ => { if (run.Has("cancel")) scope.Cancel(); }, null, 100, 200);
         var ct = scope.Token;
@@ -102,7 +112,7 @@ public sealed class ReviewHarness : IReviewHarness
                         return Task.FromResult(parent.GetEvidence(id).Result);
                     }));
             }
-            using var context = new ReviewContext(header, run, parent, subject, _options, _runtimes,
+            using var context = new ReviewContext(header, run, parent, subject, options, _runtimes,
                 tools.ToDictionary(t => t.Name), _hooks, request.Independent ? null : _publisher);
             if (request.Question != null && parent?.History is { } prior) context.BindHistory(prior);
             var result = run.Has("prepared") ? run.Read<ReviewReport>("prepared") : await _strategy.ReviewAsync(context, ct);
@@ -136,8 +146,8 @@ public sealed class ReviewHarness : IReviewHarness
         }
         catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested && !run.Has("cancel"))
         {
-            run.Emit("timed_out", $"{_options.Budget.Seconds}s review limit");
-            throw new ReviewDeadlineException(_options.Budget.Seconds, ex);
+            run.Emit("timed_out", $"{options.Budget.Seconds}s review limit");
+            throw new ReviewDeadlineException(options.Budget.Seconds, ex);
         }
         catch (Exception e)
         {

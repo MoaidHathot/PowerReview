@@ -17,9 +17,9 @@
       "budget": { "parallelism": 3, "max_agents": 48, "max_experiments": 2, "max_delegation_depth": 1 },
       "agents": {
         "investigator": { "instructions": "file:orders.md", "delegate_to": ["compatibility"] },
-        "compatibility": { "model": "auto", "instructions": "Trace consumers across version boundaries." },
-        "verifier": { "model": "auto", "effort": "high" },
-        "writer": { "model": "auto", "tools": [] }
+        "compatibility": { "model": "gpt-6.3-astra", "instructions": "Trace consumers across version boundaries." },
+        "verifier": { "model": "gpt-6.3-astra", "effort": "high" },
+        "writer": { "model": "gpt-6.3-astra", "tools": [] }
       },
       "strategy": {
         "planning": "adaptive",

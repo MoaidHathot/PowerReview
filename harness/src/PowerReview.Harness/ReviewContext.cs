@@ -84,8 +84,20 @@ public sealed class ReviewContext : IDisposable
     {
         var events = Run.Events().ToArray();
         int Count(string kind) => events.Count(e => e.Kind == kind);
+        var elapsed = TimeSpan.Zero;
+        DateTimeOffset? start = null;
+        foreach (var e in events)
+        {
+            if (e.Kind == "started") start = e.At;
+            if (start.HasValue && e.Kind is "failed" or "timed_out" or "cancelled" or "completed")
+            {
+                elapsed += e.At - start.Value;
+                start = null;
+            }
+        }
+        if (start.HasValue) elapsed += DateTimeOffset.UtcNow - start.Value;
         return new(Count("agent"), Count("tool"), Count("experiment"), events.Sum(e => e.InputTokens),
-            events.Sum(e => e.OutputTokens), (DateTimeOffset.UtcNow - Header.Started).TotalSeconds, Count("recovered_without_tools"));
+            events.Sum(e => e.OutputTokens), elapsed.TotalSeconds, Count("recovered_without_tools"));
     }
 
     public Task<TOut> StepAsync<TIn, TOut>(string key, TIn input, IReviewStep<TIn, TOut> step, CancellationToken ct) =>

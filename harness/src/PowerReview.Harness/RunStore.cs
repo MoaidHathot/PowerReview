@@ -2,7 +2,9 @@ using System.Runtime.CompilerServices;
 
 namespace PowerReview.Harness;
 
-public sealed record RunHeader(string Id, DateTimeOffset Started, ReviewRequest Request, string Reviewer, string ConfigurationId);
+public sealed record RunExecution(int Seconds, int AgentSeconds, string Model, string? Effort);
+public sealed record RunHeader(string Id, DateTimeOffset Started, ReviewRequest Request, string Reviewer, string ConfigurationId,
+    RunExecution? Execution = null);
 public sealed record ReviewEvent(int Sequence, DateTimeOffset At, string Kind, string Step, long InputTokens = 0, long OutputTokens = 0);
 public sealed record ReviewStatus(RunHeader Run, ReviewEvent? Latest, bool Running, RunProgress Progress);
 public sealed record RunProgress(int PlannedSlices, int CompletedSlices, string[] Active, int AgentCalls,
@@ -26,10 +28,12 @@ public sealed record RunProgress(int PlannedSlices, int CompletedSlices, string[
                 if (e.Kind is "end" or "restored") completed.Add(e.Step);
             }
         }
-        var until = running ? DateTimeOffset.UtcNow : events.LastOrDefault()?.At ?? started;
+        // A resume gets a fresh clock. Never charge the time between invocations.
+        var invocation = events.LastOrDefault(e => e.Kind == "started")?.At ?? started;
+        var until = running ? DateTimeOffset.UtcNow : events.LastOrDefault()?.At ?? invocation;
         return new(Math.Max(planned, slices.Count), completed.Count, running ? active.Order().ToArray() : [],
             events.Count(e => e.Kind == "agent"), events.Count(e => e.Kind == "tool"), events.Count(e => e.Kind == "experiment"),
-            events.Sum(e => e.InputTokens), events.Sum(e => e.OutputTokens), (until - started).TotalSeconds);
+            events.Sum(e => e.InputTokens), events.Sum(e => e.OutputTokens), (until - invocation).TotalSeconds);
     }
 }
 
@@ -44,7 +48,9 @@ public sealed class RunStore(string directory)
         var id = Guid.NewGuid().ToString("N");
         var run = new ReviewRun(Path.Combine(Root, id));
         Directory.CreateDirectory(run.Path);
-        run.Write("run", new RunHeader(id, DateTimeOffset.UtcNow, request, options.Reviewer, options.ConfigurationId));
+        var agent = options.Agents.GetValueOrDefault("default") ?? new();
+        run.Write("run", new RunHeader(id, DateTimeOffset.UtcNow, request, options.Reviewer, options.ConfigurationId,
+            new(options.Budget.Seconds, options.Budget.AgentSeconds, agent.Model, agent.Effort)));
         return run;
     }
 
@@ -71,6 +77,15 @@ public sealed partial class ReviewRun
     public bool HasSubject => Has("subject");
     public Subject Subject => Read<Subject>("subject");
     public bool Completed => Has("report");
+    public bool Prepared => Has("prepared") && !Completed;
+    public int CheckpointCount
+    {
+        get
+        {
+            var directory = System.IO.Path.Combine(Path, "steps");
+            return Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.json").Count() : 0;
+        }
+    }
     public ReviewReport Report => Read<ReviewReport>("report");
     public ReviewPlan? Plan => Has("plan") ? Read<ReviewPlan>("plan") : null;
     public ReviewHistory? History => Has("history") ? Read<ReviewHistory>("history") : null;

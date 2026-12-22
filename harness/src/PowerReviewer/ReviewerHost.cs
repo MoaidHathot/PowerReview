@@ -19,8 +19,12 @@ public sealed class ReviewerHost : IAsyncDisposable
     public ExperimentRunner? Experiments { get; }
     public ReviewHarness Harness { get; }
 
+    public static string ConfigurationId(ReviewerProfile profile, bool interactiveAgent = false) =>
+        ReviewJson.Hash(new { profile, interactiveAgent, protocol = 1 });
+
     public ReviewerHost(PowerReviewConfig platform, RunStore store, ReviewerProfile profile, ReviewRequest request,
-        bool interactiveAgent = false, IEnumerable<Action<ReviewEvent>>? hooks = null, string? openCodeConfig = null)
+        bool interactiveAgent = false, IEnumerable<Action<ReviewEvent>>? hooks = null, string? openCodeConfig = null,
+        bool legacyPlanning = false)
     {
         var providers = new List<IContextProvider>();
         IReviewModule module;
@@ -60,10 +64,10 @@ public sealed class ReviewerHost : IAsyncDisposable
             if (argv.Length == 0) throw new ArgumentException("Agent processes require an executable.");
             runtimes.Add(name, new ProcessRuntime(argv[0], argv[1..]));
         }
-        var fingerprint = ReviewJson.Hash(new { profile, interactiveAgent, protocol = 1 });
+        var fingerprint = ConfigurationId(profile, interactiveAgent);
         var options = new HarnessOptions(profile.Reviewer ?? $"PowerReviewer/{request.Profile}", profile.Budget ?? new(),
             profile.Agents ?? [], fingerprint, profile.Retries);
-        Harness = new(store, options, [new WithReferences(module, profile.References ?? [])], new VerifiedReview(profile.Strategy),
+        Harness = new(store, options, [new WithReferences(module, profile.References ?? [])], new VerifiedReview(profile.Strategy, legacyPlanning: legacyPlanning),
             runtimes, providers, Pr, hooks);
     }
 

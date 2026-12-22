@@ -83,7 +83,7 @@ internal sealed class ChangeMap
 
     public ReviewPart[] Select(Slice slice) => slice.Parts.Select(k => _parts[k]).ToArray();
 
-    public ReviewPlan Complete(ReviewPlan? proposed, StrategySettings settings)
+    public ReviewPlan Complete(ReviewPlan? proposed, StrategySettings settings, bool mergeEquivalent = true)
     {
         var slices = new List<Slice>();
         var seen = new HashSet<string>();
@@ -99,7 +99,7 @@ internal sealed class ChangeMap
                     if (!seen.Add(ReviewJson.Hash(new { s.Role, parts = s.Parts.Order(), s.Topic }))) continue;
                     // A single file can prompt many overlapping questions. Preserve
                     // different specialties but combine identical inputs for one role.
-                    var match = slices.FindIndex(x => x.Role == s.Role && x.Parts.Order().SequenceEqual(s.Parts.Order()));
+                    var match = mergeEquivalent ? slices.FindIndex(x => x.Role == s.Role && x.Parts.Order().SequenceEqual(s.Parts.Order())) : -1;
                     if (match >= 0) slices[match] = slices[match] with { Topic = Clip(slices[match].Topic + "; " + s.Topic, 1200) };
                     else slices.Add(s);
                 }

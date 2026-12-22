@@ -50,7 +50,7 @@ public sealed record ReviewReport(string RunId, string Reviewer, string Version,
     FollowUp[]? FollowUps = null, ConversationAnswer? Answer = null);
 
 public sealed record Budget(int MaxAgents = 64, int Parallelism = 3, int MaxTools = 128, int MaxExperiments = 4,
-    int Seconds = 1200, int AgentSeconds = 240, int MaxInputChars = 96000, int MaxEvidenceChars = 20000,
+    int Seconds = 7200, int AgentSeconds = 1200, int MaxInputChars = 96000, int MaxEvidenceChars = 20000,
     int MaxDelegationDepth = 2, int MaxToolsPerAgent = 12)
 {
     public void Validate()
@@ -61,7 +61,7 @@ public sealed record Budget(int MaxAgents = 64, int Parallelism = 3, int MaxTool
     }
 }
 
-public sealed record AgentSettings(string Runtime = "copilot", string Model = "auto", string? Effort = null,
+public sealed record AgentSettings(string Runtime = "copilot", string Model = "gpt-6.3-astra", string? Effort = null,
     string? Instructions = null, string[]? Tools = null, string[]? DelegateTo = null);
 public sealed record HarnessOptions(string Reviewer, Budget Budget, Dictionary<string, AgentSettings> Agents,
     string ConfigurationId, int Retries = 1);

@@ -14,11 +14,14 @@ public sealed record Answer(string Text, string[] Evidence, string? ProposedBody
 public sealed partial class VerifiedReview : IReviewStrategy
 {
     private readonly StrategySettings _settings;
+    private readonly bool _legacyPlanning;
     private readonly IReadOnlyList<IReviewStep<Draft, Draft>> _transforms;
 
-    public VerifiedReview(StrategySettings? settings = null, IEnumerable<IReviewStep<Draft, Draft>>? transforms = null)
+    public VerifiedReview(StrategySettings? settings = null, IEnumerable<IReviewStep<Draft, Draft>>? transforms = null,
+        bool legacyPlanning = false)
     {
         _settings = settings ?? new();
+        _legacyPlanning = legacyPlanning;
         if (_settings.SliceChars < 1000 || _settings.MinimumConfidence is < 0 or > 1 || _settings.MaxRecoverySlices is < 0 or > 16)
             throw new ArgumentException("Invalid slice size or confidence threshold.");
         _transforms = transforms?.ToArray() ?? [];
@@ -166,14 +169,15 @@ public sealed partial class VerifiedReview : IReviewStrategy
                 var result = await context.AskAsync<ReviewPlan>("plan", "planner", Boundary + "\n" +
                     "Plan a holistic review. Form logical slices by behavior, contracts and shared invariants across functions, files and tests. " +
                     "A part can participate in multiple slices. Cover every part. Choose investigator or a declared specialist role. Do not write findings.",
-                    new { map.Brief, specialists = (_settings.PlannerSpecialists ?? []).Concat(_settings.Specialists ?? []).DistinctBy(s => s.Role) },
+                    new { map.Brief, specialists = _legacyPlanning ? _settings.Specialists :
+                        (_settings.PlannerSpecialists ?? []).Concat(_settings.Specialists ?? []).DistinctBy(s => s.Role) },
                     ct, tools: map.Parts.Any(p => p.Text.Length > 240), toolLimit: 4);
                 proposed = result.Value;
                 privatePlan = result.Private;
             }
             catch (Exception e) when (Recoverable(e)) { limits.Enqueue("planner: fallback to related-part plan (" + e.GetType().Name + ")"); }
         }
-        var plan = map.Complete(proposed, _settings);
+        var plan = map.Complete(proposed, _settings, mergeEquivalent: !_legacyPlanning);
         if (_settings.ArticleReview && subject.Metadata.GetValueOrDefault("kind") == "pr")
         {
             var documents = map.Parts.Where(p => Path.GetExtension(p.Location.Resource).Equals(".md", StringComparison.OrdinalIgnoreCase))
