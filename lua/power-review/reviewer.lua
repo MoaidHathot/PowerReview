@@ -220,9 +220,9 @@ function M.dispatch(s, path, args, opts)
     return view.error("Playground was opened at an earlier revision")
   end
   if action == "baseline" then
-    return invoke(s, { "baseline" }, function(data)
-      view.panel("Reviewer baseline", vim.inspect(data), "lua")
-    end)
+    return invoke(s, { "baseline", "--format", "markdown" }, function(data)
+      view.panel("Reviewer baseline", data)
+    end, { markdown = true })
   end
   if action == "plan" or action == "review" or action == "drafts" or action == "independent" then
     return start(s, action, extra or cfg.profile, function(report)

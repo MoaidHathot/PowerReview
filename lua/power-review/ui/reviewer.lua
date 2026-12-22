@@ -120,6 +120,15 @@ function M.show(s, run, invoke, open)
         end
         if item.concern then
           invoke(s, { "explain", run, "--finding", item.id }, display)
+        elseif item.previous then
+          invoke(s, { "history", run }, function(history)
+            for _, finding in ipairs(history.findings) do
+              if finding.key == item.previous then
+                return display({ reassessment = item, previous = finding })
+              end
+            end
+            display(item)
+          end)
         elseif item.hypothesis then
           invoke(s, { "evidence", run, "--id", item.id }, display)
         elseif item.run_id then

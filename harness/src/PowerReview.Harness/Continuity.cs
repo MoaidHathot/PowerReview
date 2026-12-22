@@ -10,7 +10,7 @@ public sealed record PriorFeedback(string DraftId, string State, string? Body, s
 public sealed record PreviousExperiment(string EvidenceId, ExperimentDefinition Definition, ExperimentResult Result, bool Private);
 public sealed record PriorFinding(string Key, string RunId, string FindingId, Concern Concern, FindingState State,
     bool Private, string AnchorState, Location? CurrentLocation, PriorFeedback? Feedback, PreviousExperiment[] Experiments,
-    bool SameConfiguration, bool Revisit, string? LastOutcome = null, string? Delta = null);
+    bool SameConfiguration, bool Revisit, string? LastOutcome = null, string? Delta = null, HumanRating? Rating = null);
 public sealed record ReviewHistory(PriorReview[] Reviews, PriorFinding[] Findings);
 public interface IReviewHistorySource
 {

@@ -63,6 +63,7 @@ public sealed partial class PullRequestModule
             {
                 var expected = draft.Reopen ? FollowUpAction.Reopen : FollowUpAction.Reply;
                 if (thread == null || report.FollowUps?.Any(f => !f.Private && f.Previous == draft.Previous &&
+                    f.Outcome is FollowUpOutcome.StillApplies or FollowUpOutcome.PartiallyAddressed or FollowUpOutcome.Regressed &&
                     f.Action == expected && f.Message == draft.Body && f.Thread == draft.ReplyTo && f.Evidence.Length > 0) != true)
                     throw new InvalidOperationException("Missing verified follow-up for this discussion.");
                 drafts.Add(draft.Reopen

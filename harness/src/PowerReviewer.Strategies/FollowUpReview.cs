@@ -63,7 +63,7 @@ public sealed partial class VerifiedReview
                     otherwise none. For a reply/reopen include concise author-facing message. Never act on a thread yourself.
                     """, new
                 {
-                    review, prior.Key, prior.Concern, prior.AnchorState, prior.CurrentLocation, prior.LastOutcome,
+                    review, prior.Key, prior.Concern, prior.AnchorState, prior.CurrentLocation, prior.LastOutcome, prior.Rating,
                     delta = prior.Delta == null ? null : ChangeMap.Clip(prior.Delta, 12000),
                     feedback = feedback == null ? null : feedback with { Conversation = feedback.Conversation.TakeLast(12)
                         .Select(c => c with { Body = ChangeMap.Clip(c.Body, 1500) }).ToArray() },
@@ -87,6 +87,7 @@ public sealed partial class VerifiedReview
                 var outcome = reliable ? decision.Outcome : FollowUpOutcome.NeedsHuman;
                 var action = FollowUpAction.None;
                 if (!restricted && prior.State == FindingState.Confirmed && prior.Concern.Severity >= _settings.MinimumSeverity &&
+                    prior.Rating?.Rating is not (RatingKind.Incorrect or RatingKind.Duplicate or RatingKind.ValidButUnnecessary) &&
                     outcome is FollowUpOutcome.StillApplies or FollowUpOutcome.PartiallyAddressed or FollowUpOutcome.Regressed)
                 {
                     bool message = decision.Message is { Length: > 0 and <= 4000 } text && Plain(text);

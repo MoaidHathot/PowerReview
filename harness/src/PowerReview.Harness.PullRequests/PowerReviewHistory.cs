@@ -36,6 +36,7 @@ public sealed partial class PullRequestModule
                 candidate.Started, original.Metadata.GetValueOrDefault("iteration")));
             var priorChecks = report.FollowUps ?? [];
             foreach (var check in priorChecks) decisions.TryAdd(check.Previous, check);
+            var ratings = run.Ratings;
             var receipt = session.Assessments?.FirstOrDefault(r => r.Origin == new ReviewOrigin("powerreviewer", header.Reviewer, candidate.Id)
                 && r.Result.Snapshot == report.Snapshot);
             var experiments = run.Evidence().Where(e => e.Tool == "experiment").ToArray();
@@ -99,7 +100,8 @@ public sealed partial class PullRequestModule
                 }
                 findings.Add(key, new(key, candidate.Id, item.Id, item.Concern, item.State, item.Private, movement, mapped,
                     feedback, trials.ToArray(), candidate.ConfigurationId == header.ConfigurationId,
-                    revisit, decisions.GetValueOrDefault(key)?.Outcome.ToString(), delta));
+                    revisit, decisions.GetValueOrDefault(key)?.Outcome.ToString(), delta,
+                    ratings.FirstOrDefault(r => r.Finding == item.Id)));
             }
         }
         return new(previous.ToArray(), findings.Values.ToArray());
@@ -114,7 +116,8 @@ public sealed partial class PullRequestModule
         var events = session.History.Where(e => e.Id == id).Select(e => $"{e.At}: {e.Kind}").ToArray();
         var threadId = draft?.PublishedThreadId ?? draft?.ThreadId;
         var thread = session.Threads.Items.FirstOrDefault(t => t.Id == threadId && !t.IsDeleted);
-        bool published = !deleted && draft?.Status == DraftStatus.Submitted && draft.PublishedThreadId != null && thread != null;
+        bool published = !deleted && draft?.Status == DraftStatus.Submitted && draft.PublishedThreadId != null && thread != null &&
+            draft.PublishedCommentId is int original && thread.Comments.Any(c => c.Id == original && !c.IsDeleted);
         bool active = thread?.Status is ThreadStatus.Active or ThreadStatus.Pending;
         var pending = session.DraftOperations.Values.Where(op => op.ThreadId == threadId && op.Status != DraftStatus.Submitted);
         var comments = thread?.Comments.Select(c => new DiscussionEntry(c.Id.ToString(), c.Author.Name,

@@ -53,6 +53,7 @@ internal static class Program
             if (result == null) return 0;
             if (result is ReviewReport report && cli["format"] is "markdown" or "html")
                 Console.WriteLine(cli["format"] == "html" ? ReportRenderer.Html(report) : ReportRenderer.Markdown(report));
+            else if (result is QualityBaseline baseline && cli["format"] == "markdown") Console.WriteLine(baseline.Markdown());
             else Console.WriteLine(ReviewJson.Write(result));
             return 0;
         }

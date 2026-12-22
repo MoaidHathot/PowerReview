@@ -9,6 +9,23 @@ public sealed record QualityBaseline(BaselineEntry[] Runs, int Incomplete, int C
     int Useful, int Incorrect, int Duplicates, int Unnecessary, int NeedsInvestigation,
     double? RatedUsefulness, double? RatedPrecision, long InputTokens, long OutputTokens, double ElapsedSeconds)
 {
+    public string Markdown()
+    {
+        var output = new System.Text.StringBuilder("# PowerReviewer baseline\n\n");
+        output.AppendLine($"{Runs.Length} reports · {Incomplete} incomplete · {Runs.Sum(r => r.Reviewed)}/{Runs.Sum(r => r.Total)} parts reviewed")
+            .AppendLine($"{Confirmed} model-confirmed · {Runs.Sum(r => r.Leads)} leads/questions · {Runs.Sum(r => r.Dismissed)} dismissed")
+            .AppendLine($"Human ratings: {Rated}/{Confirmed} · {Useful} useful · {Incorrect} incorrect · {Unnecessary} unnecessary · {Duplicates} duplicate · {NeedsInvestigation} need investigation")
+            .AppendLine().AppendLine("| Subject | Iteration | Coverage | Findings | Leads | Limitations | Rated | Run |")
+            .AppendLine("|---|---:|---:|---:|---:|---:|---:|---|");
+        foreach (var row in Runs)
+        {
+            var address = row.Address.Replace("|", "\\|").ReplaceLineEndings(" ");
+            string name = address.Contains("/pullrequest/", StringComparison.OrdinalIgnoreCase) ? address.Split('/').Last() : address;
+            output.AppendLine($"| {name} | {row.Iteration} | {row.Reviewed}/{row.Total} | {row.Confirmed} | {row.Leads} | {row.Limitations.Length} | {row.Rated} | `{row.RunId}` |");
+        }
+        return output.ToString();
+    }
+
     public static BaselineEntry Describe(ReviewRun run)
     {
         var header = run.Header;
