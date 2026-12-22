@@ -17,6 +17,7 @@ internal static class Program
         powerreviewer watch RUN [--after SEQUENCE]
         powerreviewer replay RUN [--from investigate|verify|render] [--profile NAME]
         powerreviewer compare RUN RUN
+        powerreviewer grade RUN --labels FILE
         powerreviewer explain RUN --finding ID
         powerreviewer ask|investigate RUN --question TEXT [--file FILE --line N --end N --side SIDE] [--overlay-stdin]
         powerreviewer challenge RUN --finding ID [--question TEXT]
@@ -76,6 +77,8 @@ internal static class Program
                 return cli["id"] is { } key ? run.GetEvidence(key) : run.Evidence().ToArray();
             case "explain": return api.Explain(Run(), cli.Require("finding"));
             case "compare": return api.Compare(Run(), cli.Values.ElementAtOrDefault(1) ?? throw new ArgumentException("Expected another run ID."));
+            case "grade": return ReviewEvaluation.Score(store.Open(Run()).Report,
+                ReviewJson.Read<ReviewLabels>(await File.ReadAllTextAsync(cli.Require("labels"), ct)));
             case "watch":
                 await foreach (var e in store.Open(Run()).WatchAsync(cli.Number("after") ?? 0, ct)) Console.WriteLine(ReviewJson.Write(e));
                 return null;
@@ -149,7 +152,7 @@ internal static class Program
                 {
                     "events" or "staged" or "working-tree" or "drafts" or "report-only" or "include-untracked" or "overlay-stdin" => "true",
                     "url" or "article" or "commit" or "base" or "head" or "snapshot" or "since" or "profile" or "workspace" or
-                    "config" or "format" or "question" or "file" or "line" or "end" or "side" or "after" or "id" or "experiment" or
+                    "config" or "format" or "question" or "file" or "line" or "end" or "side" or "after" or "id" or "experiment" or "labels" or
                     "variant" or "repo-path" or "from" or "finding" => ++i < args.Length && !args[i].StartsWith("--", StringComparison.Ordinal)
                         ? args[i] : throw new ArgumentException("Expected a value for " + arg),
                     _ => throw new ArgumentException("Unknown option " + arg)

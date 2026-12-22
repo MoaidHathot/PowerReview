@@ -302,6 +302,19 @@ function M.dispatch(name, args, opts)
   if name == "reviewer" or name == "playground" then
     return require("power-review.reviewer").dispatch(s, path, args, opts)
   end
+  if name == "assessments" then
+    return view.run({ "assessments", unpack(pr) }, function(items)
+      local lines = { "# Reviewer assessments" }
+      for _, item in ipairs(items) do
+        local result = item.result
+        table.insert(lines, "")
+        table.insert(lines, ("## %s: %s"):format(item.origin.reviewer_id, result.conclusion))
+        table.insert(lines, result.summary)
+        table.insert(lines, ("Run `%s` · comparison `%s`"):format(item.origin.execution_id, result.comparison))
+      end
+      view.panel("Assessments", table.concat(lines, "\n"))
+    end)
+  end
   if name == "dashboard" then
     return dashboard(s)
   end

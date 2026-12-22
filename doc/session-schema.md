@@ -49,6 +49,7 @@ The session uses a nested structure with logical groupings.
 | `version`      | `number`                         | yes      | Schema version. Current version is `9`. |
 | `revision` | `number` | yes | Incremented on each save. Use for optimistic approval and submission. |
 | `history` | `ReviewEvent[]` | yes | Iteration, progress and draft lifecycle events. |
+| `assessments` | `AssessmentReceipt[]` | no | Advisory reviewer results and their locally created AI draft IDs (see below). |
 | `deleted_drafts` | `object` | yes | Last 100 locally deleted draft operations, keyed by UUID. |
 | `local_review` | `LocalReview` | no | Pinned Git comparison mode and input refs. |
 | `checks` | `CheckReport` | no | Last build and policy report for the current commit. |
@@ -70,6 +71,10 @@ The session uses a nested structure with logical groupings.
 | `updated_at`   | `string`                         | yes      | ISO 8601 UTC timestamp of last modification.          |
 
 ---
+
+## `AssessmentReceipt`
+
+`powerreview assessments` returns these entries for the selected workspace and session. Each has `origin` (client, reviewer and execution IDs), `result` (snapshot, comparison, conclusion, summary, reviewed/total parts, findings and leads), `draft_ids`, `at` and an input `fingerprint`. Match the comparison before treating an assessment as current. Empty draft lists are valid. Assessments have no effect on votes, human progress or approvals. Recording an assessment and its AI drafts is one full session save; incremental readers receive the full session. See [PowerReviewer](../harness/README.md).
 
 ## `LocalIdentity` Object (v8+)
 

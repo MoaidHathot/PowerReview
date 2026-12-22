@@ -188,6 +188,24 @@ CLI Configuration File ~
 :PowerReview snapshot                                  *:PowerReview-snapshot*
     Pin current facts and display the snapshot ID.
 
+:PowerReview assessments                            *:PowerReview-assessments*
+    Show reviewer conclusions, coverage and execution identities.
+
+:PowerReview reviewer [action]                          *:PowerReview-reviewer*
+    Requires the separate powerreviewer tool. plan pins the current review
+    without calling a model. review [profile] records an assessment; drafts
+    [profile] also creates verified AI drafts. runs picks a previous run.
+    Other actions: status, cancel, resume, report, findings, leads, evidence,
+    explain <id>, challenge <id>, ask [question], investigate [question],
+    sidekick [question], reproduce <evidence-id>, replay [stage], suggest.
+
+:PowerReview playground [evidence-id]                 *:PowerReview-playground*
+    Open a separate editable project copy at the pinned revision or trial
+    variant. Select replacement lines and use :PowerReview reviewer suggest
+    to open a comment editor anchored at the original selection. Use reviewer
+    ask to include a selection as an uncommitted alternative. Remove the
+    temporary copy yourself when finished. See harness/README.md.
+
 :PowerReview track [draft-id]                             *:PowerReview-track*
     Compare an original draft position to the current revision.
 
@@ -454,7 +472,7 @@ Configure your AI tool's MCP settings: >json
   }
 <
 
-MCP tools (23 total):
+Selected MCP tools:
 
   Read-only:
     GetReviewBrief, GetSessionUpdate, GetReviewSession, CreateDraftBatch,

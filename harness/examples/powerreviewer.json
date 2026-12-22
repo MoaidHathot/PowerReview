@@ -1,0 +1,38 @@
+{
+  "default_profile": "standard",
+  "bindings": [
+    {
+      "match": { "module": "pr", "organization": "contoso", "project": "Commerce", "repository": "Orders" },
+      "profile": "orders"
+    }
+  ],
+  "profiles": {
+    "standard": {},
+    "quick": {
+      "strategy": { "planning": "whole_only", "article_review": false },
+      "budget": { "max_agents": 10, "max_tools": 30, "seconds": 300 }
+    },
+    "orders": {
+      "reviewer": "PowerReviewer/Orders",
+      "budget": { "parallelism": 3, "max_agents": 48, "max_experiments": 2, "max_delegation_depth": 1 },
+      "agents": {
+        "investigator": { "instructions": "file:orders.md", "delegate_to": ["compatibility"] },
+        "compatibility": { "model": "auto", "instructions": "Trace consumers across version boundaries." },
+        "verifier": { "model": "auto", "effort": "high" },
+        "writer": { "model": "auto", "tools": [] }
+      },
+      "strategy": {
+        "planning": "adaptive",
+        "minimum_confidence": 0.8,
+        "specialists": [
+          { "role": "compatibility", "focus": "Public API and serialization compatibility", "extensions": [".cs", ".proto"] }
+        ],
+        "editorial": [
+          { "role": "writer", "provider": "AzDo", "instructions": "Use direct, conversational language. Lead with the user-visible consequence." }
+        ]
+      },
+      "nuget": { "packages": ["Newtonsoft.Json"], "roles": ["compatibility", "verifier"], "private": false },
+      "documentation_hosts": ["learn.microsoft.com", "raw.githubusercontent.com"]
+    }
+  }
+}

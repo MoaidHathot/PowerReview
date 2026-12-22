@@ -2,6 +2,8 @@
 
 A review engine for humans and AI agents. Review a local Git snapshot, an Azure DevOps Services PR or an Azure DevOps Server PR from the terminal, Neovim, or another client.
 
+**Optional AI reviewer:** [PowerReviewer and the PowerReview.Harness SDK](harness/README.md) can investigate a change as a whole and in cross-file slices, gather evidence, run experiments, check findings independently, and create attributed local drafts. Start with `powerreviewer plan --staged` (no model required), then `powerreviewer review --staged --drafts`. In Neovim, try `:PowerReview reviewer review` or `:PowerReview playground`.
+
 **Start here:** [independent workspaces, snapshots and discussions](doc/independent-reviews.md) · [review workflows and client protocol](doc/workspace.md) · [PR discovery and automation](doc/discovery.md) · [session schema](doc/session-schema.md) · [trusted publishing](#release-and-trusted-publishing)
 
 ```sh
@@ -18,6 +20,8 @@ PowerReview has three layers:
 1. **PowerReview.Core** (.NET 10) owns providers, snapshots, drafts, approvals, progress, proposals, checks, persistence and read models.
 2. **PowerReview CLI** exposes the engine as JSON commands and a persistent `serve` JSON-RPC transport. `mcp` exposes the agent tool set. Published as a [NuGet global tool](https://www.nuget.org/packages/PowerReview).
 3. **Neovim client** (Lua) renders results as panels, diffs, pickers, signs and diagnostics. The engine and transports run independently of the editor.
+
+PowerReviewer is a separate participant. The [harness solution](harness/PowerReviewer.slnx) contains the reusable .NET SDK, domain modules, evidence providers, agent runtimes and the first-party reviewer. `powerreview assessments` lists advisory verdicts and draft IDs for the selected review.
 
 No business logic lives in Lua. The CLI can be used standalone or through the MCP server by any AI agent.
 

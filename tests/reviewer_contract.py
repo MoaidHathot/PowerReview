@@ -135,6 +135,10 @@ def main():
         assert cli('resume',key) == result
         assert cli('status',key)['latest']['kind'] == 'completed'
         assert cli('list')[0]['id'] == key
+        labels = root / 'labels.json'
+        labels.write_text(json.dumps(dict(run_id=key,known_issues=['clock','other'],labels=[dict(finding='f1',issue='clock',useful=True)],cost=2)))
+        score = cli('grade',key,'--labels',str(labels))
+        assert score['known_recall'] == .5 and score['rated_precision'] == 1 and score['cost_per_useful_issue'] == 2
         assert cli('replay',key,'--from','render')['usage']['agent_calls'] == 0
         assert cli('show',key)['receipt']['draft_ids'] == list(drafts)
         assert cli('explain',key,'--finding','f1')['issue']['state'] == 'confirmed'
@@ -170,6 +174,9 @@ def main():
             proc.wait(timeout=10)
         msg = dict(jsonrpc='2.0', id=42, method='report', params={'run':key})
         assert cli('serve',stdin=json.dumps(msg)+'\n')['result'] == result
+        second = cli('review','--base','main','--head','feature','--drafts')
+        assert second['receipt']['draft_ids'] == [] and second['findings'][0]['state'] == 'confirmed'
+        assert len(json.loads(run(platform + ['drafts','--workspace','lab']))) == 1
         print('Reviewer contract passed: trusted profile, real Git, tool loop, MCP in/out, experiments, replay, RPC, AI drafts.')
 
 

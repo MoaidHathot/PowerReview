@@ -560,6 +560,7 @@ local commands = {
 for _, name in ipairs({
   "reviewer",
   "playground",
+  "assessments",
   "workspace",
   "workspaces",
   "cockpit",

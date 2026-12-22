@@ -1,0 +1,179 @@
+# PowerReviewer
+
+PowerReview manages the shared review. **PowerReview.Harness** is the independent .NET 10 SDK. **PowerReviewer** is the first-party reviewer built on it. A run has one reviewer identity and may use many agents. Its output is a structured assessment with evidence, coverage, leads, relationships and optional proposed messages.
+
+## Try it
+
+From the repository root, with the .NET 10 SDK and Git:
+
+```sh
+dotnet build harness/PowerReviewer.slnx -c Release
+dotnet run --project harness/src/PowerReviewer -c Release -- plan --staged
+dotnet pack harness/PowerReviewer.slnx -c Release --no-build -o harness/artifacts
+dotnet tool install --global PowerReviewer --add-source ./harness/artifacts --version 0.1.0
+```
+
+Use the PowerReview CLI from this checkout for the new `assessments` operation and for editing sessions with assessments. The reviewer calls the same Core services in-process. `plan` captures and groups changes without an AI call. For the default runtime, install and sign into Copilot CLI (`copilot login`). The tested combination is Microsoft.Copilot.SDK 2.0.12 and Copilot CLI 1.0.125. The build skips the platform-specific CLI download. Use `copilot_path` or `COPILOT_CLI_PATH` for a compatible runtime outside PATH.
+
+```sh
+powerreviewer review --base main --head HEAD --workspace trial --report-only
+powerreviewer review --working-tree --include-untracked --drafts
+powerreviewer review --commit HEAD --events
+powerreviewer review https://dev.azure.com/contoso/Commerce/_git/Orders/pullrequest/42 --drafts
+powerreviewer review --article ./README.md --format markdown
+powerreviewer review --article https://example.org/guide
+```
+
+An opened PowerReview URL, including `local://…`, is accepted. Without a selector, use a directory with one unambiguous session. A hosted URL without `--snapshot` opens/refreshes the review. Use `--repo-path` for a backing checkout. Without one, hosted reviews use available pinned full file versions and lack Git search and experiments. `--snapshot ID` selects an existing observation in the selected workspace. `--since ID` scopes re-review to added, modified and unverified changed files; unchanged files stay visible as excluded. Articles support text, Markdown and static HTTPS page source up to 4 MB.
+
+PR delivery modes:
+
+* Default: store an advisory assessment in the selected PowerReview session. `powerreview assessments --pr-url <URL> --workspace <name>` shows conclusions, coverage, origin and delivered IDs, including zero-finding reviews.
+* `--report-only`: save the local run without recording an assessment or creating drafts. Opening and refreshing a PR still uses PowerReview. For a blind comparison, use a distinct named workspace for each reviewer on the same comparison.
+* `--drafts`: also create eligible **local AI drafts** in the same atomic operation. `drafts` in the report are proposed messages; only IDs in `receipt.draft_ids` indicate actual creation. PowerReview handles approval and submission. The reviewer has no voting, approval or remote publication tools.
+
+Output defaults to snake_case JSON. `--format markdown|html` renders a private report. `--events` writes progress as JSON Lines before the final JSON report. The run ID is announced on stderr at startup. Nonzero exit codes indicate errors; finding an issue is a successful review. Check the conclusion, limitations and coverage before interpreting a result.
+
+## How a review proceeds
+
+1. The PR module pins the comparison and retrieves numbered hunks with old/new coordinates. The article module identifies sections with line ranges. Both produce ordinary SDK parts. The planner sees the overall intent, a map of changes and related parts ranked by shared identifiers. Large inputs use bounded previews and on-demand tools.
+2. The adaptive planner chooses overlapping slices by behavior across files, functions, tests and documentation. The host validates roles and IDs, splits large slices and fills omissions. One **independent whole-subject** investigation runs alongside the slice assignments. Named specialists can add passes. Markdown changes can include article sections from the pinned source. Agents can request bounded child work for configured roles. An integration pass checks interactions across multiple investigations.
+3. Coverage is per part. A slice must acknowledge an ID it actually received or read. Unavailable, excluded and outstanding parts are explicit. An outstanding or unavailable part cannot produce a clean conclusion.
+4. Exact duplicates are grouped; optional semantic reconciliation compares the trigger, underlying cause and correction. Independent observations survive consolidation. A fresh verifier challenges each candidate with the pinned input and relevant evidence. Unverified locations, weak confidence or unknown verifier citations yield leads. Contradictions and supporting observations remain inspectable.
+5. The PR integration checks current feedback **after** discovery, including selected peer workspaces. Existing issues can be linked, suppressed or, if configured, supplemented with new evidence in a draft reply. Rendering is separate from the finding; an optional editorial agent rewrites prose, protected facts are checked and a second agent checks meaning. Eligible Azure Repos right-side replacements become suggestion blocks. Drafts are bounded to 100 per delivery.
+6. PowerReview checks both the comparison and the reconciled session revision inside the save lock. A concurrent feedback edit requires reconciliation on resume. Uncertain delivery retries use the frozen payload and execution identity. A moved comparison requires a new run.
+
+## Run lifecycle, investigation and evaluation
+
+```sh
+powerreviewer list --workspace trial
+powerreviewer status RUN --workspace trial
+powerreviewer watch RUN --after 15
+powerreviewer show RUN --format markdown
+powerreviewer explain RUN --finding f1
+powerreviewer evidence RUN
+powerreviewer evidence RUN --id EVIDENCE_ID
+powerreviewer ask RUN --file Orders.cs --line 8 --end 10 --side right --question "Which clock supplies this value?"
+powerreviewer investigate RUN --question "Trace callers of the expiry check."
+powerreviewer challenge RUN --finding f1
+powerreviewer cancel RUN
+powerreviewer resume RUN
+powerreviewer replay RUN --from verify --profile quick
+powerreviewer replay RUN --from render
+powerreviewer compare RUN OTHER_RUN
+powerreviewer grade RUN --labels labels.json
+```
+
+Use the same `--workspace` on every command (or `POWERREVIEW_WORKSPACE`). `ask` and `investigate` can receive proposed code via `--overlay-stdin`. Follow-ups are separate report-only runs with the original pinned subject. `explain` retrieves the original evidence without a model. `resume` restores completed steps under the original configuration. Replay creates a new report-only run: `investigate` reruns on the stored subject, `verify` reuses observations and recorded evidence, and `render` keeps judgments. Additional retrieval and execution can still require available Git objects, external services or tools. Replay is not a guarantee of deterministic model output.
+
+Run files live under the workspace's `powerreviewer/runs/RUN` directory, including the pinned subject, tool evidence, checkpoints, event sequence and report. They can contain source, private references, overlays and experiment output. Keep them on appropriate local storage. `private` is a draft-publication constraint; trusted local clients including the reviewer MCP can inspect private data. Source retrieval through PowerReview reuses its configured Git cache. Model conversations use fresh temporary sessions.
+
+`compare` compares runs on one version. For `grade`, supply human labels with stable issue keys. An explicit `null` issue means a false positive. Omit unrated findings. Recall is reported only for fully rated results with known issues. Optional cost uses your own unit.
+
+```json
+{"run_id":"RUN","known_issues":["expiry-units"],"cost":0.5,"labels":[{"finding":"f1","issue":"expiry-units","useful":true}]}
+```
+
+## Profiles, context and capabilities
+
+See [examples/powerreviewer.json](examples/powerreviewer.json) and [orders.md](examples/orders.md). Supply `--config FILE` or put `powerreviewer.json` alongside `powerreview.json`. `--profile` wins over the first matching binding, then `default_profile`, then `default`. Matching uses exact, case-insensitive values of `module`, `workspace`, PR `organization`, `project`, `repository`, `provider`, `target_branch`, `path` or article `host`. Config paths and `file:` agent instructions resolve relative to the config file. Profiles are selected as a whole. A missing role uses the `default` agent, then Copilot `auto`. An explicit role defines its own settings. Use model and reasoning effort combinations supported by your runtime.
+
+* `strategy.planning`: `adaptive`, `related` (deterministic grouping), `whole_only` (bounded whole pass). Other switches: `article_review`, `integration_pass`, `semantic_reconciliation`, `reply_with_evidence`, `slice_chars`, `minimum_confidence`, `minimum_severity`, `specialists`, `editorial`. Reviewer roles include `planner`, `whole`, `investigator`, `article`, `integrator`, `reconciler`, `verifier`, `fidelity`, `ask` and configured specialists/editors.
+* `budget`: `max_agents`, `parallelism`, `max_tools`, `max_experiments`, `max_delegation_depth`, `seconds`, `agent_seconds`, `max_input_chars`, `max_evidence_chars`. Agent/tool counts persist across resume; timeouts apply per invocation. `retries` bounds invalid-output/HTTP retries. `max_tool_turns` bounds Copilot turns. `delegate_to` allows selected nested roles; children use their own model and capabilities within the run budget.
+* Profile `guidance` adds repository-relative files to `.powerreview/review.md`, `.powerreview/conventions.md`, `.powerreview/config.json`. Guidance is read from the pinned **target**, avoiding both an edited checkout and changes authored in the PR. Guidance is advisory. Repository text cannot install tools. `peer_workspaces` names optional same-comparison draft sources.
+* `references` adds named local files (private by default). Built-in tools include `part_list`, `part_read`, `context_list`, `context_search`, `context_read`, PR `source_read` and `source_search`. `source_read` supports unchanged paths on the right, left or target. `documentation_hosts` enables `documentation_read` on exact public HTTPS hosts. Set `agents.ROLE.tools` to a smaller allow-list; `[]` disables tools for that role.
+* `nuget` adds `nuget_inspect`. Only explicitly listed package names and exact versions are accepted. Uses a configured `directory` (flat archives or NuGet cache layout), otherwise the global package cache. Optional `service_index` (e.g. `https://api.nuget.org/v3/index.json`) enables downloading missing packages via NuGet v3. Inspect archive entries, search XML docs or decompile a fully qualified managed type from a selected DLL without executing it. Each observation includes a package digest. Decompilation is an approximation of source.
+
+Example profile fields for company documentation and personal guidance:
+
+```json
+{
+  "references": [{"name":"standards","path":"~/review-context/orders.md"}],
+  "mcp": [
+    {"name":"enghub","url":"https://docs.example.org/mcp","header_environment":{"Authorization":"DOCS_AUTH_HEADER"},"tools":["search"],"roles":["verifier"]},
+    {"name":"library","command":"company-docs","arguments":["mcp"],"tools":["read_contract"],"roles":["compatibility"]}
+  ]
+}
+```
+
+Configure actual server names, endpoints and read-only tool names for your organization. HTTP header values come from the named environment variables. Local servers and custom runtimes are explicitly trusted programs. The model sees only the selected tools (`enghub_search`, `library_read_contract`). MCP and NuGet evidence defaults to private: a finding using it is retained in the report and withheld from drafts. Set `private: false` only for shareable sources. Keep public documentation lookups and restricted corporate information in separate role tool sets.
+
+## Experiments and playground
+
+Experiments are optional. An agent requests a hypothesis, a configured recipe, optional comparison with the base and optional trial edits. Each variant gets a separate exported Git tree. Existing text must match exactly once, or the edit must create a new file. A trial can add tests, compile a snippet or run a benchmark. Measurements include revision, exit status, process elapsed time and bounded output tails; process startup time is not a microbenchmark.
+
+```json
+{
+  "experiments": {
+    "runner":"docker", "image":"my-prepared-dotnet-sdk:10", "seconds":180,
+    "roles":["verifier"],
+    "recipes":{
+      "build":["dotnet","build","Orders.slnx","-c","Release"],
+      "tests":["dotnet","test","Orders.slnx"],
+      "benchmark":["dotnet","run","-c","Release","--project","benchmarks"]
+    }
+  }
+}
+```
+
+Docker and Podman require an installed image with the needed dependencies. The runner disables networking and image pulling, limits resources, and mounts only the temporary copy. `runner: "trusted-local"` explicitly runs trusted project and trial code with your OS authority in a separate directory with reduced environment; it is **not** a sandbox. `share_scope` opts cooperating processes into PowerReview's host-local work receipts for equivalent experiments. It stores measurement results in the workspace. Omit for independent measurements. Duplicate reads within a run are coalesced.
+
+```sh
+powerreviewer reproduce RUN --experiment EVIDENCE_ID
+powerreviewer playground RUN --file Orders.cs
+powerreviewer playground RUN --experiment EVIDENCE_ID --file Orders.cs
+```
+
+The editable playground persists at the returned `directory` until you remove it. `--variant base|source|variant` selects the version. Export requires local Git objects, regular files, no links/submodules, and a tree up to 512 MiB. A trial does not become an author-facing fix automatically.
+
+## Neovim, MCP and RPC
+
+With the PowerReview plugin, set `reviewer = { executable = "powerreviewer", profile = "standard" }` or use an argv prefix such as `{ "dotnet", "/absolute/path/PowerReviewer.dll" }`. Omit `profile` for binding-based selection. Optional `reviewer.config` specifies the config file.
+
+* `:PowerReview reviewer plan`, `review [profile]`, `drafts [profile]`, `runs`, `status`, `cancel`, `resume`, `report`, `findings`, `leads`, `evidence [id]`, `explain f1`, `challenge f1`, `replay [stage]`. `:PowerReview assessments` shows recorded assessments.
+* Select lines, then `:PowerReview playground`. This pins context on demand and opens an editable real project in a linked tab with its own working directory. `:PowerReview reviewer ask <question>` includes selected playground lines as an alternative. `:PowerReview reviewer suggest` opens the existing suggestion editor at the original right-side selection. `:PowerReview reviewer sidekick <question>` sends the workspace, URL, run ID and selection to Sidekick.
+* Start `powerreviewer mcp --workspace NAME` alongside `powerreview mcp` in the same workspace. Tools: `list_reviews`, `review_status`, `review_report`, `explain_finding`, `get_evidence`, `investigate`. Investigation starts a report-only follow-up on an existing run without experiment capabilities. Use `tools/list` for schemas.
+* `powerreviewer serve` is a trusted local JSON-RPC client protocol over UTF-8 lines. Methods: `start` (`url` or `article`, optional `profile`, `snapshot`, `since`, `delivery`), `list`, `status`, `events` (`run`, `after`), `report`, `explain` (`run`, `finding`), `ask` (`run`, `question`), `cancel`, `resume`. Long operations return `run_id`; subsequent calls use `run`. EOF waits for active runs. Events persist across reconnects.
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"start","params":{"article":"/work/README.md"}}
+{"jsonrpc":"2.0","id":2,"method":"events","params":{"run":"RUN","after":0}}
+```
+
+## Embed or extend
+
+The core `PowerReview.Harness` package is independent of Git, PowerReview.Core, Copilot and the host. The `Articles`, `PullRequests`, `Sources`, `Copilot` and `PowerReviewer.Strategies` projects are separate packages. Example using the SDK and three first-party packages:
+
+```csharp
+using PowerReview.Harness;
+using PowerReview.Harness.Articles;
+using PowerReview.Harness.Copilot;
+using PowerReviewer.Strategies;
+
+await using var copilot = new CopilotRuntime();
+var settings = new StrategySettings(Planning: PlanningMode.Related);
+var harness = new ReviewHarness(
+    new RunStore("./runs"),
+    new HarnessOptions("ArticleReviewer", new Budget(), new(), ReviewJson.Hash(settings)),
+    [new ArticleModule()], new VerifiedReview(settings),
+    new Dictionary<string, IAgentRuntime> { ["copilot"] = copilot });
+var handle = harness.Start(new ReviewRequest(new ReviewTarget("article", "README.md")));
+await foreach (var e in harness.Open(handle.Id).WatchAsync()) Console.WriteLine(e.Step);
+var report = await handle.Completion;
+Console.WriteLine(ReportRenderer.Markdown(report));
+```
+
+Implement `IReviewModule` to capture versioned parts, `IContextProvider` to register typed evidence capabilities, `IAgentRuntime` to run an assignment, `IReviewStrategy` to control execution and `IReviewPublisher` to deliver results. A strategy can use `ReviewContext.AskAsync<T>`, `ObserveAsync`, `StepAsync` and `CheckpointAsync`. Checkpoint only retry-safe operations and give each step a stable ID. Include all configuration that affects execution in `ConfigurationId`. Register event hooks for observation and typed draft transforms for custom editorial behavior. The host owns provider and runtime disposal.
+
+To integrate a separate CLI agent, register a trusted process under `processes` (name → argv array) and choose that name as an agent `runtime`. It receives one JSON line with `id`, `role`, `settings`, `instructions`, `input`, `output_schema` and `tools`. Write `{"tool":"part_read","arguments":{"id":"p1"}}` to stdout and read a line containing `evidence` or `error`. Finish with `{"result":...}` matching the supplied schema, optional `input_tokens` and `output_tokens`, then exit successfully. See [the executable contract fixture](../tests/reviewer_contract.py).
+
+## Verification
+
+```sh
+dotnet test cli/PowerReview.slnx -c Release
+dotnet build harness/PowerReviewer.slnx -c Release
+dotnet test harness/PowerReviewer.slnx -c Release --no-build
+python tests/reviewer_contract.py cli/src/PowerReview.Cli/bin/Release/net10.0/PowerReview.Cli.dll harness/src/PowerReviewer/bin/Release/net10.0/PowerReviewer.dll
+```
+
+Append `--live` to the last command to use the signed-in Copilot runtime on a disposable synthetic fixture. The default suite uses a deterministic process agent. See [implementation research](../doc/powerreviewer-design.md) for initial measurements and design decisions.

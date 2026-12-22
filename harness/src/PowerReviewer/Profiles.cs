@@ -13,7 +13,7 @@ public sealed record ReferenceFile(string Name, string Path, bool Private = true
 public sealed record ReviewerProfile(string? Reviewer = null, StrategySettings? Strategy = null,
     Budget? Budget = null, Dictionary<string, AgentSettings>? Agents = null, ReferenceFile[]? References = null,
     string[]? Guidance = null, string[]? PeerWorkspaces = null, McpSourceSettings[]? Mcp = null,
-    NuGetSettings? NuGet = null, string[]? DocumentationHosts = null, ExperimentSettings? Experiments = null,
+    [property: JsonPropertyName("nuget")] NuGetSettings? NuGet = null, string[]? DocumentationHosts = null, ExperimentSettings? Experiments = null,
     string? CopilotPath = null, Dictionary<string, string[]>? Processes = null, int Retries = 1, uint MaxToolTurns = 12);
 
 public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profiles = null,
