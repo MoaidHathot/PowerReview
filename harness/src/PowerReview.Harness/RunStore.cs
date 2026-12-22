@@ -72,6 +72,7 @@ public sealed partial class ReviewRun
     public Subject Subject => Read<Subject>("subject");
     public bool Completed => Has("report");
     public ReviewReport Report => Read<ReviewReport>("report");
+    public ReviewPlan? Plan => Has("plan") ? Read<ReviewPlan>("plan") : null;
     public ReviewHistory? History => Has("history") ? Read<ReviewHistory>("history") : null;
     private string FileName(string key) => System.IO.Path.Combine(Path, key + ".json");
     internal bool Has(string key) => File.Exists(FileName(key));

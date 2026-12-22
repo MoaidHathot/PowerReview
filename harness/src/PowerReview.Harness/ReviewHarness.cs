@@ -63,8 +63,8 @@ public sealed class ReviewHarness : IReviewHarness
         if (run.Has("report")) return run.Report;
         run.ClearCancellation();
         run.Emit("started", request.Target.Module);
-        using var scope = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        scope.CancelAfter(TimeSpan.FromSeconds(_options.Budget.Seconds));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(_options.Budget.Seconds));
+        using var scope = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         await using var monitor = new Timer(_ => { if (run.Has("cancel")) scope.Cancel(); }, null, 100, 200);
         var ct = scope.Token;
         try
@@ -133,6 +133,11 @@ public sealed class ReviewHarness : IReviewHarness
             run.Write("report", result);
             run.Emit("completed", result.Conclusion);
             return result;
+        }
+        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested && !run.Has("cancel"))
+        {
+            run.Emit("timed_out", $"{_options.Budget.Seconds}s review limit");
+            throw new ReviewDeadlineException(_options.Budget.Seconds, ex);
         }
         catch (Exception e)
         {

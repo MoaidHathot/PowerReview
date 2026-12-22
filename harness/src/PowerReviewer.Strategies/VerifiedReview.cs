@@ -166,7 +166,8 @@ public sealed partial class VerifiedReview : IReviewStrategy
                 var result = await context.AskAsync<ReviewPlan>("plan", "planner", Boundary + "\n" +
                     "Plan a holistic review. Form logical slices by behavior, contracts and shared invariants across functions, files and tests. " +
                     "A part can participate in multiple slices. Cover every part. Choose investigator or a declared specialist role. Do not write findings.",
-                    new { map.Brief, _settings.Specialists }, ct, tools: map.Parts.Any(p => p.Text.Length > 240), toolLimit: 4);
+                    new { map.Brief, specialists = (_settings.PlannerSpecialists ?? []).Concat(_settings.Specialists ?? []).DistinctBy(s => s.Role) },
+                    ct, tools: map.Parts.Any(p => p.Text.Length > 240), toolLimit: 4);
                 proposed = result.Value;
                 privatePlan = result.Private;
             }
@@ -179,7 +180,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
                 .GroupBy(p => p.Location.Resource).SelectMany(g => map.Pack(g.Select(p => p.Id), "Check prose against the implementation and examples.", "article"));
             plan = plan with { Slices = [.. plan.Slices, .. documents] };
         }
-        context.Emit("planned", $"{plan.Slices.Length} slices");
+        context.RecordPlan(plan);
         // Bound fan-out per investigator so the first wave cannot consume all
         // retrieval calls. Leave room for whole-change and verification work.
         int sliceTools = Math.Max(1, context.Budget.MaxTools / (plan.Slices.Length + 4) * 2 / 3);
@@ -278,6 +279,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
                 .Take(Math.Max(0, context.Budget.MaxAgents - start - 1)).ToArray();
             if (children.Length == 0) break;
             plan = plan with { Slices = [.. plan.Slices, .. children] };
+            context.RecordPlan(plan);
             wave = await Task.WhenAll(children.Select((s, i) => SliceAsync(s, start + i, depth)));
             passes = [.. passes, .. wave];
         }
@@ -294,6 +296,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
             {
                 context.Emit("recovering", $"{recovery.Sum(s => s.Parts.Length)} outstanding parts");
                 plan = plan with { Slices = [.. plan.Slices, .. recovery] };
+                context.RecordPlan(plan);
                 var recovered = await Task.WhenAll(recovery.Select((s, i) => SliceAsync(s, start + i, context.Budget.MaxDelegationDepth)));
                 passes = [.. passes, .. recovered];
             }

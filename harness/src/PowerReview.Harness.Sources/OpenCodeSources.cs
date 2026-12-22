@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Identity.Client;
-using Microsoft.Identity.Client.Extensions.Msal;
+using Mofta7;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -49,7 +49,8 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
         {
             return new(name, false, [], e switch
             {
-                MsalUiRequiredException => "Sign in required",
+                MsalUiRequiredException or Mofta7Exception { Error: AuthError.InteractionRequired or AuthError.AccountChanged } => "Sign in required",
+                Mofta7Exception m => "Authentication: " + m.Error,
                 MsalException msal => "Sign-in failed: " + msal.ErrorCode,
                 OperationCanceledException => "Connection timed out",
                 ArgumentException or FileNotFoundException => e.Message,
@@ -158,26 +159,9 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                 string tenant = metadata.AbsolutePath.Trim('/').Split('/')[0];
                 string[] scopes = Expand(oauth.Required("scope")).Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 var redirect = new Uri(Expand(oauth.Required("redirect_uri")));
-                if (!redirect.IsLoopback) throw new ArgumentException("Expected a loopback callback.");
-                var app = PublicClientApplicationBuilder.Create(Expand(oauth.Required("client_id"))).WithAuthority(AzureCloudInstance.AzurePublic, tenant)
-                    .WithRedirectUri(redirect.AbsoluteUri).Build();
-                Directory.CreateDirectory(_dataRoot);
-                var storage = new StorageCreationPropertiesBuilder("mcp-" + ReviewJson.Hash(new { tenant, Info.Name }) + ".bin", _dataRoot).Build();
-                var cache = await MsalCacheHelper.CreateAsync(storage);
-                cache.RegisterCache(app.UserTokenCache);
-                try
-                {
-                    var accounts = (await app.GetAccountsAsync()).ToArray();
-                    AuthenticationResult auth;
-                    if (interactive || accounts.Length != 1)
-                    {
-                        if (!interactive) throw new MsalUiRequiredException("select_account", "Sign in required");
-                        auth = await app.AcquireTokenInteractive(scopes).WithUseEmbeddedWebView(false).ExecuteAsync(ct);
-                    }
-                    else auth = await app.AcquireTokenSilent(scopes, accounts[0]).ExecuteAsync(ct);
-                    headers["Authorization"] = auth.CreateAuthorizationHeader();
-                }
-                finally { cache.UnregisterCache(app.UserTokenCache); }
+                var http = await ResearchIdentity.ConnectAsync(Info.Name, endpoint, tenant, Expand(oauth.Required("client_id")),
+                    redirect, scopes, _dataRoot, interactive, ct);
+                return new HttpClientTransport(new() { Name = Info.Name, Endpoint = endpoint, AdditionalHeaders = headers }, http, null, true);
             }
             return new HttpClientTransport(new() { Name = Info.Name, Endpoint = endpoint, AdditionalHeaders = headers });
         }
@@ -200,7 +184,8 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
         public async Task<Dictionary<string, Tool>> ResearchCatalog(CancellationToken ct)
         {
             try { return await Catalog(false, ct); }
-            catch (MsalUiRequiredException) { throw new ArgumentException($"{Info.Name} needs sign-in under Connections."); }
+            catch (Exception e) when (e is MsalUiRequiredException or Mofta7Exception { Error: AuthError.InteractionRequired or AuthError.AccountChanged })
+            { throw new ArgumentException($"{Info.Name} needs sign-in under Connections."); }
         }
 
         public async Task<CallToolResult> CallAsync(string tool, Dictionary<string, object?> input, CancellationToken ct)

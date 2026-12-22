@@ -122,6 +122,23 @@ public sealed class ExecutionTests : IDisposable
     }
 
     [Fact]
+    public async Task WallClockDeadlineIsDistinctFromOperatorCancellation()
+    {
+        var runtime = new Runtime();
+        var strategy = new Strategy();
+        var path = Path.Combine(_temp, "deadline.md");
+        await File.WriteAllTextAsync(path, "# Example");
+        var harness = new ReviewHarness(new(_temp), new("reader", new(Seconds: 1), new() { ["test"] = new(Tools: ["measure"]) }, "deadline"),
+            [new ArticleModule()], strategy, new Dictionary<string, IAgentRuntime> { ["copilot"] = runtime }, [strategy]);
+        var handle = harness.Start(new(new("article", path)));
+        await Assert.ThrowsAsync<ReviewDeadlineException>(() => handle.Completion);
+        var run = harness.Open(handle.Id);
+        Assert.Equal("timed_out", run.Status.Latest?.Kind);
+        Assert.False(run.Completed);
+        Assert.DoesNotContain(run.Events(), e => e.Kind == "cancelled");
+    }
+
+    [Fact]
     public async Task CancelResumeAndReplayUsePinnedContentAndDoNotRepeatSuccessfulWork()
     {
         var runtime = new Runtime();

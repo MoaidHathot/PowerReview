@@ -74,6 +74,12 @@ public sealed class ReviewContext : IDisposable
         foreach (var hook in _hooks) hook(item);
     }
 
+    public void RecordPlan(ReviewPlan plan)
+    {
+        Run.Write("plan", plan);
+        Emit("planned", $"{plan.Slices.Length} slices");
+    }
+
     internal RunUsage Usage()
     {
         var events = Run.Events().ToArray();
@@ -154,7 +160,20 @@ public sealed class ReviewContext : IDisposable
                                 throw new ReviewLimitException("Tool allowance reached. Finish with the available evidence.");
                             }
                             using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, callToken);
-                            var evidence = await ObserveAsync(role, tool.Name, args, linked.Token, id);
+                            Evidence evidence;
+                            try { evidence = await ObserveAsync(role, tool.Name, args, linked.Token, id); }
+                            catch (Exception ex) when (tool.Name is "mcp_catalog" or "mcp_research" &&
+                                !linked.IsCancellationRequested && ex is not ReviewLimitException)
+                            {
+                                // Do not log tool arguments, response bodies or identity details.
+                                var source = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("server", out var server) &&
+                                    server.ValueKind == JsonValueKind.String ? server.GetString() : null;
+                                if (source == null || source.Length > 64 || source.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')) source = "MCP";
+                                var issue = ex is ArgumentException && ex.Message.Contains("sign-in", StringComparison.OrdinalIgnoreCase)
+                                    ? "sign-in required" : "research unavailable";
+                                Emit("connection_issue", $"{source}: {issue}");
+                                throw;
+                            }
                             reads[evidence.Id] = evidence.Result.Private;
                             var result = evidence.Result;
                             return ReviewJson.Write(new { evidence.Id, result = result with

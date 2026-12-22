@@ -4,6 +4,9 @@ using Microsoft.Extensions.AI;
 
 namespace PowerReview.Harness.Copilot;
 
+public sealed record CopilotModel(string Id, string Name, string? Vendor, long? Context, long? MaxOutput, string[] Efforts,
+    string? DefaultEffort, bool? Vision, bool? Tools, double? Multiplier, string? Policy);
+
 /// <summary>One client per host, a fresh empty Copilot session per assignment.
 /// The application tool definitions are the only tools exposed to the agent.</summary>
 public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns = 12, string? tempDirectory = null) : IAgentRuntime, IAsyncDisposable
@@ -11,6 +14,15 @@ public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns 
     private readonly SemaphoreSlim _start = new(1);
     private CopilotClient? _client;
     private DirectoryInfo? _scratch;
+
+    public async Task<CopilotModel[]> ListModelsAsync(CancellationToken ct)
+    {
+        var client = await ClientAsync(ct);
+        return (await client.ListModelsAsync(ct)).Select(m => new CopilotModel(m.Id, m.Name ?? m.Id, m.Vendor,
+            m.Capabilities?.Limits?.MaxContextWindowTokens, m.Capabilities?.Limits?.MaxOutputTokens,
+            m.Id == "auto" ? [] : m.SupportedReasoningEfforts?.ToArray() ?? [], m.DefaultReasoningEffort,
+            m.Capabilities?.Supports?.Vision, m.Capabilities?.Supports?.ToolCalls, m.Billing?.Multiplier, m.Policy?.State.ToString())).ToArray();
+    }
 
     private async Task<CopilotClient> ClientAsync(CancellationToken ct)
     {
@@ -37,6 +49,8 @@ public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns 
 
     public async Task<AgentResponse> ExecuteAsync(AgentAssignment assignment, CancellationToken ct)
     {
+        if (assignment.Settings.Model.Equals("auto", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(assignment.Settings.Effort))
+            throw new ArgumentException("Copilot Auto picks its own reasoning level. Choose a specific model or use model default.");
         var client = await ClientAsync(ct);
         var tools = assignment.Tools.Select(tool => CopilotTool.DefineTool(async (string input, CancellationToken token) =>
         {

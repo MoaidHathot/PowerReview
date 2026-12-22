@@ -12,6 +12,7 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
     private bool _missing, _peer, _private, _delegate, _readPart, _markdown, _recover, _subset, _timeout;
     private FindingState _decision = FindingState.Confirmed;
     private string _citation = "order";
+    private bool _selectSpecialists;
     private readonly Location _anchor = new("Orders.cs", 5, 5, "right");
     public void Dispose() => Directory.Delete(_root, true);
     public Task<Subject> CaptureAsync(ReviewTarget target, CancellationToken ct) => Task.FromResult(new Subject(
@@ -37,6 +38,13 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
         switch (assignment.Role)
         {
             case "planner":
+                if (_selectSpecialists)
+                {
+                    Assert.Contains("performance", assignment.Input);
+                    result = new ReviewPlan("Investigate different risks", [new("Latency", ["api"], "performance"),
+                        new("Throughput", ["api"], "performance"), new("Compatibility", ["api"], "contracts")]);
+                    break;
+                }
                 // Deliberately omit docs and supply a nonexistent unit and an unapproved role.
                 result = new ReviewPlan("Contract change", [new("Order expiry", ["api", "order", "fake"], "arbitrary")]);
                 break;
@@ -74,6 +82,23 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
             }
         }
         return new(ReviewJson.Write(result));
+    }
+
+    [Fact]
+    public async Task PlannerCanSelectMultipleSpecialistsWithoutForcingEveryAvailableRole()
+    {
+        _selectSpecialists = true;
+        var options = new StrategySettings(PlannerSpecialists: [new("performance", "Check costs"),
+            new("contracts", "Check API"), new("optional", "Check extras")]);
+        var harness = new ReviewHarness(new(_root), new("agent", new(), new(), "source"), [this],
+            new VerifiedReview(options), new Dictionary<string, IAgentRuntime> { ["copilot"] = this });
+        var handle = harness.Start(new(new(Name, "target")));
+        var report = await handle.Completion;
+        var latency = Assert.Single(report.Plan.Slices, s => s.Role == "performance");
+        Assert.Contains("Throughput", latency.Topic);
+        Assert.Contains(_calls, c => c.Role == "contracts");
+        Assert.DoesNotContain(_calls, c => c.Role == "optional");
+        Assert.Equal(report.Plan.Slices.Length, harness.Open(handle.Id).Plan!.Slices.Length);
     }
 
     public Task<Discussions> DiscussionsAsync(Subject subject, CancellationToken ct) => Task.FromResult(new Discussions(1,
