@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Optional MCP, web documentation and static NuGet evidence providers for PowerReview.Harness.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PowerReview.Harness/PowerReview.Harness.csproj" />
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.4.1" />
+    <PackageReference Include="NuGet.Versioning" Version="7.6.0" />
+    <PackageReference Include="ICSharpCode.Decompiler" Version="10.1.1.8388" />
+  </ItemGroup>
+</Project>

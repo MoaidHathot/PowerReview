@@ -7,5 +7,7 @@
     <Using Include="PowerReview.Harness" />
     <ProjectReference Include="../../src/PowerReview.Harness/PowerReview.Harness.csproj" />
     <ProjectReference Include="../../src/PowerReview.Harness.Articles/PowerReview.Harness.Articles.csproj" />
+    <ProjectReference Include="../../src/PowerReview.Harness.PullRequests/PowerReview.Harness.PullRequests.csproj" />
+    <ProjectReference Include="../../src/PowerReview.Harness.Sources/PowerReview.Harness.Sources.csproj" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../PowerReview.Harness/PowerReview.Harness.csproj" />
+    <ProjectReference Include="../../../cli/src/PowerReview.Core/PowerReview.Core.csproj" />
+  </ItemGroup>
+</Project>
