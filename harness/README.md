@@ -45,6 +45,24 @@ Output defaults to snake_case JSON. `--format markdown|html` renders a private r
 5. The PR integration checks current feedback **after** discovery, including selected peer workspaces. Existing issues can be linked, suppressed or, if configured, supplemented with new evidence in a draft reply. Rendering is separate from the finding; an optional editorial agent rewrites prose, protected facts are checked and a second agent checks meaning. Eligible Azure Repos right-side replacements become suggestion blocks. Drafts are bounded to 100 per delivery.
 6. PowerReview checks both the comparison and the reconciled session revision inside the save lock. A concurrent feedback edit requires reconciliation on resume. Uncertain delivery retries use the frozen payload and execution identity. A moved comparison requires a new run.
 
+## Continuous review across iterations
+
+```sh
+powerreviewer review <url> --workspace team --drafts
+powerreviewer rereview RUN --workspace team --report-only
+powerreviewer history NEW_RUN --workspace team
+powerreviewer workbench NEW_RUN --workspace team
+powerreviewer rereview NEW_RUN --workspace team --full --drafts
+```
+
+`rereview` refreshes the original local comparison or hosted PR and uses the earlier snapshot as an incremental baseline. `--full` reruns discovery across the entire current comparison. A normal `review` can also follow up automatically. Use the same workspace, reviewer and config. Choose an original non-independent run, not a replay, question or plan. The provider exposes previous reports for the same resource, workspace and reviewer. An independent evaluation omits that history, peer drafts and discussions. `--report-only` still permits follow-up analysis without delivery.
+
+After independent discovery and verification, the `followup` role receives the previous claim, prior assessment and rating, current anchor mapping, source-to-source delta when available, edited draft and published IDs, observed thread status, conversation and relevant experiments. It can consult `review_history` and `prior_finding` by key. `history` shows the captured state used by the run. The original report is immutable. A resolved, declined or deleted discussion and the physical movement of a line are facts distinct from the judgment that an issue was addressed.
+
+Judgments: `addressed`, `partially_addressed`, `still_applies`, `regressed`, `obsolete`, `needs_human`. Without sufficient **current** evidence a follow-up becomes `needs_human`. For an unresolved problem, recommendations can include a new comment tied to a verified current finding, an additional reply on an active discussion, or a proposed transition back to Active on a resolved discussion belonging to the same reviewer. A reopen is an approval-gated `ThreadStatusChange` with a reason. Existing pending actions prevent duplicate proposals. With `--drafts`, proposals and the assessment are saved together; a person must still approve and submit. Private, low-confidence and dismissed issues cannot create a follow-up operation.
+
+Strategy settings: `follow_up` defaults to true. `reproduce_previous_experiments: true` repeats eligible recorded experiments on a changed comparison when the original configuration still matches. The `followup` role must have experiment access. Changed recipes, unavailable inputs, nonzero exits and unsupported replays are distinguished from successful reproduction. Inspect `follow_ups[].experiments` and `evidence RUN` for the new observation IDs. Reproduction does not automatically prove a fix.
+
 ## Run lifecycle, investigation and evaluation
 
 ```sh
@@ -64,6 +82,10 @@ powerreviewer replay RUN --from verify --profile quick
 powerreviewer replay RUN --from render
 powerreviewer compare RUN OTHER_RUN
 powerreviewer grade RUN --labels labels.json
+powerreviewer rate RUN --finding f1 --rating useful --issue expiry-units
+powerreviewer ratings RUN
+powerreviewer grade RUN
+powerreviewer baseline --workspace trial --format markdown
 ```
 
 Use the same `--workspace` on every command (or `POWERREVIEW_WORKSPACE`). `ask` and `investigate` can receive proposed code via `--overlay-stdin`. Follow-ups are separate report-only runs with the original pinned subject. `explain` retrieves the original evidence without a model. `resume` restores completed steps under the original configuration. Replay creates a new report-only run: `investigate` reruns on the stored subject, `verify` reuses observations and recorded evidence, and `render` keeps judgments. Additional retrieval and execution can still require available Git objects, external services or tools. Replay is not a guarantee of deterministic model output.
@@ -71,6 +93,8 @@ Use the same `--workspace` on every command (or `POWERREVIEW_WORKSPACE`). `ask` 
 Run files live under the workspace's `powerreviewer/runs/RUN` directory, including the pinned subject, tool evidence, checkpoints, event sequence and report. They can contain source, private references, overlays and experiment output. Keep them on appropriate local storage. `private` is a draft-publication constraint; trusted local clients including the reviewer MCP can inspect private data. Source retrieval through PowerReview reuses its configured Git cache. Model conversations use fresh temporary sessions.
 
 `compare` compares runs on one version. For `grade`, supply human labels with stable issue keys. An explicit `null` issue means a false positive. Omit unrated findings. Recall is reported only for fully rated results with known issues. Optional cost uses your own unit.
+
+Without a labels file, `grade` uses the local rating overlay. `rate` accepts `excellent`, `useful`, `valid_but_unnecessary`, `incorrect`, `duplicate`, `needs_investigation`, plus optional `--note` and `--issue`. Re-rating replaces the previous label on that finding. Ratings are separate from approvals. `baseline` includes completed original independent runs, excluding plans, questions and replays. Use `--profile` or `--url` to narrow it. Incomplete reports are counted explicitly. Confirmed means model-verified; human-rated precision excludes ungraded, duplicate and undecided findings. No ratings means no estimate. A clean report alone cannot establish recall.
 
 ```json
 {"run_id":"RUN","known_issues":["expiry-units"],"cost":0.5,"labels":[{"finding":"f1","issue":"expiry-units","useful":true}]}
@@ -80,7 +104,7 @@ Run files live under the workspace's `powerreviewer/runs/RUN` directory, includi
 
 See [examples/powerreviewer.json](examples/powerreviewer.json) and [orders.md](examples/orders.md). Supply `--config FILE` or put `powerreviewer.json` alongside `powerreview.json`. `--profile` wins over the first matching binding, then `default_profile`, then `default`. Matching uses exact, case-insensitive values of `module`, `workspace`, PR `organization`, `project`, `repository`, `provider`, `target_branch`, `path` or article `host`. Config paths and `file:` agent instructions resolve relative to the config file. Profiles are selected as a whole. A missing role uses the `default` agent, then Copilot `auto`. An explicit role defines its own settings. Use model and reasoning effort combinations supported by your runtime.
 
-* `strategy.planning`: `adaptive`, `related` (deterministic grouping), `whole_only` (bounded whole pass). Other switches: `article_review`, `integration_pass`, `semantic_reconciliation`, `reply_with_evidence`, `slice_chars`, `minimum_confidence`, `minimum_severity`, `specialists`, `editorial`. Reviewer roles include `planner`, `whole`, `investigator`, `article`, `integrator`, `reconciler`, `verifier`, `fidelity`, `ask` and configured specialists/editors.
+* `strategy.planning`: `adaptive`, `related` (deterministic grouping), `whole_only` (bounded whole pass). Other switches: `article_review`, `integration_pass`, `semantic_reconciliation`, `reply_with_evidence`, `slice_chars`, `minimum_confidence`, `minimum_severity`, `specialists`, `editorial`. Reviewer roles include `planner`, `whole`, `investigator`, `article`, `integrator`, `reconciler`, `verifier`, `coverage`, `followup`, `fidelity`, `ask` and configured specialists/editors. `max_recovery_slices` (default 4; 0 disables) bounds one second pass over unacknowledged parts. Output consolidation can suppress redundant prose with a `covered_by` link while keeping both assessments. A timed-out tool-enabled assignment can retry once without tools within the retry budget. `usage.recovered_without_tools` reports this fallback.
 * `budget`: `max_agents`, `parallelism`, `max_tools`, `max_tools_per_agent` (default 12 calls, including parallel tool calls), `max_experiments`, `max_delegation_depth`, `seconds`, `agent_seconds`, `max_input_chars`, `max_evidence_chars`. The planner and slice workers receive smaller allowances to preserve room for verification. Run-wide agent/tool counts persist across resume; timeouts apply per invocation. `retries` bounds invalid-output/HTTP retries. `max_tool_turns` bounds Copilot turns. `delegate_to` allows selected nested roles; children use their own model and capabilities within the run budget.
 * Profile `guidance` adds repository-relative files to `.powerreview/review.md`, `.powerreview/conventions.md`, `.powerreview/config.json`. Guidance is read from the pinned **target**, avoiding both an edited checkout and changes authored in the PR. Guidance is advisory. Repository text cannot install tools. `peer_workspaces` names optional same-comparison draft sources.
 * `references` adds named local files (private by default). Built-in tools include `part_list`, `part_read`, `context_list`, `context_search`, `context_read`, PR `source_read` and `source_search`. `source_read` supports unchanged paths on the right, left or target. `documentation_hosts` enables `documentation_read` on exact public HTTPS hosts. Set `agents.ROLE.tools` to a smaller allow-list; `[]` disables tools for that role.
@@ -108,7 +132,7 @@ Experiments are optional. To allow generated C# samples on your machine with the
 dotnet run --project harness/src/PowerReviewer -c Release -- review --staged --independent --config harness/examples/local-csharp.json --temp-dir D:\ReviewScratch
 ```
 
-`temp_directory` can be set globally or per profile. `--temp-dir` overrides `POWERREVIEWER_TEMP_DIR`, then the profile, then the global setting. Config paths are relative to the config file; `~/` is supported. The default is the OS temporary directory. Copilot runtime state, trial files and editable playgrounds each use a unique child directory. Automatic trials clean up just their own child, including on failure. Persistent reports, experiment inputs and results stay in the review workspace.
+`temp_directory` can be set globally or per profile. `--temp-dir` overrides `POWERREVIEWER_TEMP_DIR`, then the profile, then the global setting. Config paths are relative to the config file; `~/` is supported. Copilot runtime state, trial files and editable playgrounds each use a unique child directory. Automatic trials remove disposable build output, including on failure. PowerReview retains a copy of generated inputs and measurements by workspace, session, comparison and execution until cleanup. See [managed artifacts](../doc/independent-reviews.md#managed-review-artifacts) for retention policies and the `powerreview artifacts` commands.
 
 `scratch_recipes` start in an empty directory, even without Git or when reviewing an article. The agent supplies new files as `edits` and the host executes the configured command once. For example the `csharp` recipe can run a generated `Program.cs` with `dotnet run --file Program.cs`. `powerreviewer playground RUN --experiment ID --file Program.cs` recreates the editable snippet. The `local` runner executes with your OS permissions, so configure only recipes and inputs you trust. A temp path alone never enables execution.
 
@@ -136,11 +160,14 @@ powerreviewer playground RUN --file Orders.cs
 powerreviewer playground RUN --experiment EVIDENCE_ID --file Orders.cs
 ```
 
-The editable playground persists at the returned `directory` until you remove it. `--variant base|source|variant|scratch` selects the version. Repository export requires local Git objects, regular files, no links/submodules, and a tree up to 512 MiB. A trial does not become an author-facing fix automatically.
+The editable playground persists at `directory` across submissions and iterations. Closing the review cleans up unchanged managed copies by default. Edited playgrounds are preserved; standalone article scratch playgrounds are outside the PowerReview session lifecycle. `--variant base|source|variant|scratch` selects the version. Repository export requires local Git objects, regular files, no links/submodules, and a tree up to 512 MiB. A trial does not become an author-facing fix automatically.
 
 ## Neovim, MCP and RPC
 
 With the PowerReview plugin, set `reviewer = { executable = "powerreviewer", profile = "standard" }` or use an argv prefix such as `{ "dotnet", "/absolute/path/PowerReviewer.dll" }`. Omit `profile` for binding-based selection. Optional `reviewer.config` specifies the config file.
+
+* `:PowerReview workbench [run]` displays findings, leads, experiments, coverage and history. Enter/e inspects evidence and prior discussion details. `o` opens code, `g` grades, `d` opens the draft editor or existing drafts, `a` asks, `c` challenges, `p` opens the playground, `r` reproduces, `R` refreshes. `:PowerReview reviewer rereview [drafts]`, `history`, `independent`, `baseline`, `rate f1` and `:PowerReview artifacts [clean]` expose the same workflows. Use `:PowerReview workspace NAME` for a separate evaluation store.
+* Additional trusted `serve` methods: `history`, `rereview`, `workbench`, `ratings`, `rate`, `baseline`. The MCP `review_history` tool exposes previously captured history by run ID. Grading and publication are reserved for trusted clients.
 
 * `:PowerReview reviewer plan`, `review [profile]`, `drafts [profile]`, `runs`, `status`, `cancel`, `resume`, `report`, `findings`, `leads`, `evidence [id]`, `explain f1`, `challenge f1`, `replay [stage]`. `:PowerReview assessments` shows recorded assessments.
 * Select lines, then `:PowerReview playground`. This pins context on demand and opens an editable real project in a linked tab with its own working directory. `:PowerReview reviewer ask <question>` includes selected playground lines as an alternative. `:PowerReview reviewer suggest` opens the existing suggestion editor at the original right-side selection. `:PowerReview reviewer sidekick <question>` sends the workspace, URL, run ID and selection to Sidekick.

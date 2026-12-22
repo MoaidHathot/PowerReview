@@ -191,11 +191,24 @@ CLI Configuration File ~
 :PowerReview assessments                            *:PowerReview-assessments*
     Show reviewer conclusions, coverage and execution identities.
 
+:PowerReview workbench [run]                          *:PowerReview-workbench*
+    Inspect findings, leads, previous assessments, recommendations, trials
+    and coverage for the active review. With no selected run, pick one.
+    Enter/e detail, o code, g grade, d draft, a ask, c challenge, p play,
+    r reproduce, R refresh, q close. Only current locations can be drafted.
+
+:PowerReview artifacts [clean] [id]                   *:PowerReview-artifacts*
+    List managed review files or preview and clean eligible artifacts.
+    Modified playgrounds are preserved by default. Explicit review close
+    releases temporary files; submitting feedback keeps them available.
+
 :PowerReview reviewer [action]                          *:PowerReview-reviewer*
     Requires the separate powerreviewer tool. plan pins the current review
     without calling a model. review [profile] records an assessment; drafts
     [profile] also creates verified AI drafts. runs picks a previous run.
     Other actions: status, cancel, resume, report, findings, leads, evidence,
+    workbench, runs, rereview [drafts], history, independent, rate <finding>,
+    baseline,
     explain <id>, challenge <id>, ask [question], investigate [question],
     sidekick [question], reproduce <evidence-id>, replay [stage], suggest.
 
@@ -203,8 +216,8 @@ CLI Configuration File ~
     Open a separate editable project copy at the pinned revision or trial
     variant. Select replacement lines and use :PowerReview reviewer suggest
     to open a comment editor anchored at the original selection. Use reviewer
-    ask to include a selection as an uncommitted alternative. Remove the
-    temporary copy yourself when finished. See harness/README.md.
+    ask to include a selection as an uncommitted alternative. Managed copies
+    belong to the review until cleanup. See harness/README.md.
 
 :PowerReview track [draft-id]                             *:PowerReview-track*
     Compare an original draft position to the current revision.

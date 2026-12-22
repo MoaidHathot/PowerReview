@@ -4,6 +4,8 @@ A review engine for humans and AI agents. Review a local Git snapshot, an Azure 
 
 **Optional AI reviewer:** [PowerReviewer and the PowerReview.Harness SDK](harness/README.md) can investigate a change as a whole and in cross-file slices, gather evidence, run experiments, check findings independently, and create attributed local drafts. Start with `powerreviewer plan --staged` (no model required), then `powerreviewer review --staged --drafts`. In Neovim, try `:PowerReview reviewer review` or `:PowerReview playground`.
 
+For a later push, `powerreviewer rereview RUN --drafts` checks earlier findings against the updated code and discussion state. Use `:PowerReview workbench` to inspect the evidence, proposed follow-ups, experiments and human ratings. [Managed artifacts](doc/independent-reviews.md#managed-review-artifacts) stay available across submissions and iterations until explicit cleanup or close.
+
 **Start here:** [independent workspaces, snapshots and discussions](doc/independent-reviews.md) · [review workflows and client protocol](doc/workspace.md) · [PR discovery and automation](doc/discovery.md) · [session schema](doc/session-schema.md) · [trusted publishing](#release-and-trusted-publishing)
 
 ```sh
@@ -353,6 +355,8 @@ All commands are under `:PowerReview`:
 | `:PowerReview pr` / `commits` / `readiness` | Manage the hosted PR, review a specific commit, or inspect cached blockers |
 | `:PowerReview preview` / `transfer <url>` | Preview pending operations or copy local drafts to an opened PR |
 | `:PowerReview proposals` / `findings [filter]` | Inspect and act on AI suggestions |
+| `:PowerReview workbench [run]` / `reviewer rereview [drafts]` | Inspect the reviewer report or follow up on the next comparison |
+| `:PowerReview artifacts [clean]` | Inspect or clean the current session's managed files |
 | `:PowerReview search [text]` / `unresolved` / `replies [scope]` / `ack [thread]` | Find discussions and manage unread replies |
 | `:PowerReview history` / `iterations` / `compare <from> [to] [file]` | Inspect local events and compare revisions |
 | `:PowerReview unreviewed` / `hunks` | Jump to a file or hunk |

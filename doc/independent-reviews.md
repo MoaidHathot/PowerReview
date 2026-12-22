@@ -120,6 +120,36 @@ Timeline results represent recorded lifecycle actions. Older sessions can lack e
 - `:PowerReview cockpit` or `:PowerReview discussions [grouping] [comma-separated-workspaces]` (`<leader>pG`): Enter inspects original threads and code, `o` opens a diff, `]c`/`[c` move between locations, `]p`/`[p` change page, `/` filters the page, `R` refreshes. Individual drafts support approve, unapprove, edit and delete. `s` previews the submission. Combined views are read-only.
 - `:PowerReview timeline [draft-id]` (`<leader>pH`), `:PowerReview snapshot` and `:PowerReview track [draft-id]` expose history, pinning and physical relocation. Set `cli.workspace` or `cli.reviewer_id` for explicit launch defaults.
 
+## Managed review artifacts
+
+`PowerReview.Core.Store.ReviewArtifacts` manages optional temporary resources for any client. The owning workspace has an `artifact-index` beside its session store. Each artifact has its own generated directory under a workspace, resource, iteration/comparison and execution path, an exact ID and an ownership marker. The catalog includes its original directory root, kind, assignment and editable baseline. An `IReviewArtifactStore` adapter connects PowerReviewer to these leases.
+
+Example `powerreview.json` (the directory is optional; the flags below are defaults):
+
+```json
+{
+  "artifacts": {
+    "directory": "D:/Reviews/Artifacts",
+    "cleanup_on_close": true,
+    "cleanup_on_delete": true,
+    "preserve_experiment_sources": true,
+    "preserve_modified_playgrounds": true
+  }
+}
+```
+
+Use an absolute directory. A PowerReviewer temp-directory override takes precedence; otherwise retained files default to `artifacts` under the workspace data directory. Submitted feedback, new iterations, closing a diff tab or exiting the editor don't end the session. `powerreview close` and `:PowerReview close` clean managed artifacts by default, independently of Git worktree settings. The review and its run history remain available. `sessions delete`, `sessions clean` and actual session pruning apply `cleanup_on_delete`. Neither closing nor deleting a session erases the separate reviewer report/evidence archive. Turn off `preserve_experiment_sources` to skip exporting a separate copy of generated sources. The original input remains in the private experiment evidence for replay.
+
+```sh
+powerreview artifacts list --pr-url <url> --workspace team
+powerreview artifacts clean --pr-url <url> --workspace team --dry-run
+powerreview artifacts clean --session-id <id> --workspace team
+powerreview artifacts list --all --workspace team
+powerreview artifacts clean --all --workspace team --id <artifact-id> --discard-modified
+```
+
+Cleanup is limited to registered directories in this workspace. `--all` includes retained artifacts even when a session is no longer open. `--dry-run` previews eligible removals. Active writes are deferred until their lease is released. Content changes preserve the whole editable playground by default. Discarding such a copy requires a specific ID. Missing ownership markers, links and I/O failures are reported and preserved. Other directories under the same root are never adopted. For a third-party client, use `ReviewArtifacts.Create`, write only beneath the leased directory, call `Retain()` on success and dispose the lease. Unretained writes are discarded.
+
 ## Implementation references
 
 [Git diff ranges and renames](https://git-scm.com/docs/git-diff) · [Azure tracked discussions](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-threads/list?view=azure-devops-rest-7.1) · [Azure iteration comparisons](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-iteration-changes/get?view=azure-devops-rest-6.0) · [SQLite WAL](https://sqlite.org/wal.html) · [Scheduler and worker recovery](https://learn.microsoft.com/en-us/azure/architecture/patterns/scheduler-agent-supervisor)
