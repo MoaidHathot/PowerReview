@@ -12,6 +12,45 @@ permissions:
   actions: read
 
 jobs:
+  studio:
+    name: Windows desktop, browser contract and installer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Restore pinned desktop web dependencies
+        working-directory: studio/web
+        run: npm ci --no-audit --no-fund
+      - name: Build Studio
+        run: dotnet build studio/PowerReviewer.Studio.slnx -c Release -warnaserror
+      - name: Install Playwright driver for the system Edge browser
+        run: python -m pip install playwright==1.58.0
+      - name: Exercise the UI and .NET bridge on disposable data
+        timeout-minutes: 5
+        run: python tests/studio_contract.py --browser
+      - name: Package and smoke test MSI and ZIP
+        shell: pwsh
+        run: ./studio/Publish.ps1 -SmokeTest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PowerReviewer-Studio-win-x64
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            studio/artifacts/PowerReviewer-Studio-win-x64.msi
+            studio/artifacts/PowerReviewer-Studio-win-x64.zip
+      - name: Archive fixture screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Studio-UI
+          path: |
+            studio/artifacts/screens/*.png
+            studio/artifacts/desktop-*.png
+
   build-and-test:
     name: Build & Test
     strategy:

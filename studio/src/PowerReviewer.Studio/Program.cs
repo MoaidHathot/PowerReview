@@ -16,11 +16,13 @@ public sealed class Program : Window
     private readonly WebView2 _web = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly Dictionary<string, StudioDesk> _desks = [];
+    private readonly HashSet<Task<string>> _active = [];
     private StudioDesk _desk = null!;
     private bool _closing;
     private readonly string? _capture;
     private readonly string? _config;
     private int _exitCode;
+    private int _publishing;
 
     [STAThread]
     public static int Main(string[] args)
@@ -57,18 +59,30 @@ public sealed class Program : Window
             {
                 _exitCode = 1;
                 if (_capture != null) await File.WriteAllTextAsync(_capture + ".error", ex.ToString());
+                else if (ex is WebView2RuntimeNotFoundException)
+                {
+                    if (MessageBox.Show("Studio requires Microsoft Edge WebView2. Open the runtime download page?", Title,
+                        MessageBoxButton.YesNo) == MessageBoxResult.Yes) OpenExternal("https://developer.microsoft.com/microsoft-edge/webview2/");
+                }
                 else MessageBox.Show(ex.Message, "Studio could not start");
                 Close();
             }
         };
         Closing += async (_, e) =>
         {
-            if (_closing) return;
+            if (_closing) { e.Cancel = !_stop.IsCancellationRequested || _active.Count != 0; return; }
             e.Cancel = true;
+            if (_publishing != 0)
+            {
+                MessageBox.Show("Waiting for Azure DevOps to confirm your submission. Close Studio after it finishes.", Title);
+                return;
+            }
             if (_desks.Values.Any(d => d.Busy) && MessageBox.Show("There are active reviews. Exit and interrupt them?", Title,
                 MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
             _closing = true;
             await _stop.CancelAsync();
+            await Task.WhenAll(_active.ToArray());
+            _active.Clear();
             foreach (var d in _desks.Values) await d.DisposeAsync();
             _web.Dispose();
             _ = Dispatcher.BeginInvoke(Close);
@@ -92,9 +106,12 @@ public sealed class Program : Window
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.IsPasswordAutosaveEnabled = false;
+        core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        core.Settings.AreDefaultContextMenusEnabled = false;
+        core.Settings.IsGeneralAutofillEnabled = false;
         core.SetVirtualHostNameToFolderMapping("studio.powerreview.local", assets, CoreWebView2HostResourceAccessKind.DenyCors);
-        core.NavigationStarting += (_, e) => e.Cancel = !e.Uri.StartsWith(Origin + "/", StringComparison.Ordinal);
-        core.NewWindowRequested += (_, e) => { e.Handled = true; OpenExternal(e.Uri); };
+        core.NavigationStarting += (_, e) => e.Cancel = e.Uri != Origin + "/index.html";
+        core.NewWindowRequested += (_, e) => { e.Handled = true; if (e.IsUserInitiated) OpenExternal(e.Uri); };
         core.DownloadStarting += (_, e) => e.Cancel = true;
         core.WebMessageReceived += Receive;
         _web.Source = new Uri(Origin + "/index.html");
@@ -119,7 +136,8 @@ public sealed class Program : Window
             var p = root.GetProperty("params");
             object? data = true;
             var desk = _desk;
-            switch (root.Required("method"))
+            string method = root.Required("method");
+            switch (method)
             {
                 case "window":
                     switch (p.Required("action"))
@@ -148,8 +166,16 @@ public sealed class Program : Window
                 case "external": OpenExternal(p.Required("url")); break;
                 case "switch": Select(p.Required("workspace")); break;
                 default:
-                    var result = await Task.Run(() => Bridge.DispatchAsync(desk, message, _stop.Token));
-                    if (!_closing) _web.CoreWebView2.PostWebMessageAsJson(result);
+                    bool publishing = method is "vote" or "submit";
+                    if (publishing) _publishing++;
+                    var task = Task.Run(() => Bridge.DispatchAsync(desk, message, _stop.Token));
+                    _active.Add(task);
+                    try
+                    {
+                        var result = await task;
+                        if (!_closing) _web.CoreWebView2.PostWebMessageAsJson(result);
+                    }
+                    finally { _active.Remove(task); if (publishing) _publishing--; }
                     return;
             }
             if (!_closing) _web.CoreWebView2.PostWebMessageAsJson(ReviewJson.Write(new { id, data }));

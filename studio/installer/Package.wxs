@@ -1,0 +1,26 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="PowerReviewer Studio" Manufacturer="PowerReview" Version="$(StudioVersion)"
+           UpgradeCode="3485CB31-08A2-42F8-8D94-F765C86E46E4" Scope="perUser" InstallerVersion="500">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of PowerReviewer Studio is installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="StudioIcon.exe" SourceFile="$(Payload)\PowerReviewer.Studio.exe" />
+    <Property Id="ARPPRODUCTICON" Value="StudioIcon.exe" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="PowerReviewer Studio" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StudioShortcut" Guid="C7616185-551F-490E-99A1-C1DCCFE7629D">
+        <Shortcut Id="Studio" Name="PowerReviewer Studio" Target="[INSTALLFOLDER]PowerReviewer.Studio.exe"
+                  Description="Review pull requests and documents with PowerReviewer" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\PowerReview\Studio" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFolder Id="RemoveEmptyProgramsFolder" Directory="UserPrograms" On="uninstall" />
+      </Component>
+    </StandardDirectory>
+    <Feature Id="StudioApp" Title="PowerReviewer Studio" Level="1">
+      <ComponentGroupRef Id="StudioPayload" />
+      <ComponentRef Id="StudioShortcut" />
+    </Feature>
+  </Package>
+</Wix>

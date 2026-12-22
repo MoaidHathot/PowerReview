@@ -162,6 +162,16 @@ powerreviewer playground RUN --experiment EVIDENCE_ID --file Orders.cs
 
 The editable playground persists at `directory` across submissions and iterations. Closing the review cleans up unchanged managed copies by default. Edited playgrounds are preserved; standalone article scratch playgrounds are outside the PowerReview session lifecycle. `--variant base|source|variant|scratch` selects the version. Repository export requires local Git objects, regular files, no links/submodules, and a tree up to 512 MiB. A trial does not become an author-facing fix automatically.
 
+## Studio conversations and OpenCode sources
+
+[PowerReviewer Studio](../studio/README.md) hosts the same harness. Private turns can target the current PR, a historical comparison, a local article, a selection, a published discussion or a finding's original run and reviewer role. Results include the answer, optional proposed wording, consultations, citations and table/bar exhibits tied to observed evidence or part IDs. Edits require an explicit application in the client. A private question has report-only delivery. Studio's per-workspace queue limits concurrent subjects separately from each run's agent budget.
+
+`powerreviewer connections` lists available global OpenCode V2 `mcp.servers` definitions. `powerreviewer connections --server zakira-recall` tests a single catalog. To authorize a Microsoft source use Studio **Connections → Sign in** or `powerreviewer connections --server enghub --connect` from an interactive terminal. The reviewer has its own Entra public client flow and user cache. It doesn't edit OpenCode or import its tokens. Disabled Microsoft definitions in OpenCode are available for independent sign-in. A definition in this list isn't proof of authorization.
+
+Set top-level `open_code_config` in `powerreviewer.json` or `POWERREVIEWER_OPENCODE_CONFIG` for an explicit file. The default is `opencode/opencode.json` or `.jsonc` under `XDG_CONFIG_HOME` (otherwise `~/.config`). `open_code_servers` at the root or within a profile chooses a subset; an empty list disables import. Studio also intersects the selected profile with its workspace connection list. Without a selection the known sources are `calendar`, `enghub`, `m365-copilot`, `mail`, `me`, `teams`, `workiq-remote`, `zakira-recall` and `zakira-replay`.
+
+The two agent capabilities are `mcp_catalog` (`server`, optional `query`) and `mcp_research` (`server`, `tool`, `arguments`). They connect on demand and filter the advertised operations for research. Neither starts an interactive login. The local Replay adapter supports analysis, transcripts, timestamps, and bounded recording frames. The standard Windows `dnx Zakira.Replay` definition uses the same package's one-shot `frames` command with closed stdin for synchronous capture. Binary image data stays in the private evidence record; the tool result sent to the model contains text and asset descriptors. Keep the definitions global and trusted. A global local-server command runs with your account's access.
+
 ## Neovim, MCP and RPC
 
 With the PowerReview plugin, set `reviewer = { executable = "powerreviewer", profile = "standard" }` or use an argv prefix such as `{ "dotnet", "/absolute/path/PowerReviewer.dll" }`. Omit `profile` for binding-based selection. Optional `reviewer.config` specifies the config file.

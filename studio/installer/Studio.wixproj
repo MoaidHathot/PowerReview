@@ -1,0 +1,18 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <OutputName>PowerReviewer-Studio-win-x64</OutputName>
+    <OutputType>Package</OutputType>
+    <StudioVersion Condition="'$(StudioVersion)'==''">0.1.0</StudioVersion>
+    <StudioPayload>$(MSBuildThisFileDirectory)..\artifacts\win-x64</StudioPayload>
+    <DefineConstants>StudioVersion=$(StudioVersion);Payload=$(StudioPayload)</DefineConstants>
+    <OutputPath>$(MSBuildThisFileDirectory)..\artifacts\</OutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(IntermediateOutputPath)StudioPayload.wxs" />
+  </ItemGroup>
+  <Target Name="CollectStudioFiles" BeforeTargets="CoreCompile">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildThisFileDirectory)Write-Components.ps1&quot; -Payload &quot;$(StudioPayload)&quot; -Output &quot;$(IntermediateOutputPath)StudioPayload.wxs&quot;" />
+  </Target>
+</Project>

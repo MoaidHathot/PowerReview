@@ -1,0 +1,19 @@
+{
+  "workspace": "default",
+  "projects": [],
+  "refresh_minutes": 5,
+  "concurrency": 2,
+  "theme": "light",
+  "repositories": {},
+  "connections": [
+    "calendar",
+    "enghub",
+    "m365-copilot",
+    "mail",
+    "me",
+    "teams",
+    "workiq-remote",
+    "zakira-recall",
+    "zakira-replay"
+  ]
+}

@@ -1,6 +1,8 @@
 # PowerReview
 
-A review engine for humans and AI agents. Review a local Git snapshot, an Azure DevOps Services PR or an Azure DevOps Server PR from the terminal, Neovim, or another client.
+A review engine for humans and AI agents. Review a local Git snapshot, an Azure DevOps Services PR or an Azure DevOps Server PR from the terminal, Neovim, or the Windows desktop.
+
+**[PowerReviewer Studio](studio/README.md)** combines the review inbox, iteration comparisons, Markdown annotations, discussions, private AI conversations and a background review queue. Use the Windows x64 MSI or portable ZIP from the Studio CI artifact, or build both with `pwsh -File studio/Publish.ps1 -SmokeTest`. Studio opens your existing PowerReview workspaces and PowerReviewer reports.
 
 **Optional AI reviewer:** [PowerReviewer and the PowerReview.Harness SDK](harness/README.md) can investigate a change as a whole and in cross-file slices, gather evidence, run experiments, check findings independently, and create attributed local drafts. Start with `powerreviewer plan --staged` (no model required), then `powerreviewer review --staged --drafts`. In Neovim, try `:PowerReview reviewer review` or `:PowerReview playground`.
 
@@ -17,11 +19,12 @@ powerreview contract                            # machine-readable schemas and c
 
 ## Components
 
-PowerReview has three layers:
+PowerReview has a shared engine and multiple clients:
 
 1. **PowerReview.Core** (.NET 10) owns providers, snapshots, drafts, approvals, progress, proposals, checks, persistence and read models.
 2. **PowerReview CLI** exposes the engine as JSON commands and a persistent `serve` JSON-RPC transport. `mcp` exposes the agent tool set. Published as a [NuGet global tool](https://www.nuget.org/packages/PowerReview).
 3. **Neovim client** (Lua) renders results as panels, diffs, pickers, signs and diagnostics. The engine and transports run independently of the editor.
+4. **PowerReviewer Studio** (.NET, WPF, WebView2) calls the engine and AI reviewer in-process, with a bundled TypeScript UI and Monaco editor. See the [desktop guide](studio/README.md) and [design notes](doc/studio-design.md).
 
 PowerReviewer is a separate participant. The [harness solution](harness/PowerReviewer.slnx) contains the reusable .NET SDK, domain modules, evidence providers, agent runtimes and the first-party reviewer. `powerreview assessments` lists advisory verdicts and draft IDs for the selected review.
 
