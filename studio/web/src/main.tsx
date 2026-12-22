@@ -309,8 +309,9 @@ function App() {
   return (
     <div className="studio">
       <div className="titlebar">
-        <div className="brand">
+        <div className="brand" title={`PowerReviewer Studio ${setup.build}`}>
           <Mark size={24} /> PowerReviewer <em>Studio</em>
+          <span className="version-tag">v{setup.version}</span>
         </div>
         <span className="drag"></span>
         <button className="command" onClick={() => modal('open')}>
@@ -799,6 +800,13 @@ function App() {
           refresh={loadJobs}
           close={() => track('')}
           retry={() => configure(tracked)}
+          fresh={() => {
+            track('')
+            const { address, title } = tracked.assignment
+            run([
+              { url: address, title, file: address.startsWith('doc:'), local: /^(doc:|local:)/.test(address) },
+            ])
+          }}
           connections={() => {
             track('')
             modal('sources')
@@ -856,7 +864,9 @@ function Queue({
               <button className="vertical" onClick={() => open(job.assignment.address)}>
                 <b>{job.assignment.title}</b>
                 <small>
-                  {job.assignment.model || job.profile} · {job.assignment.effort || 'default'} reasoning
+                  {job.model || job.assignment.model || job.profile} ·{' '}
+                  {job.effort || job.assignment.effort || 'default'} reasoning
+                  {job.attempt > 1 && ` · Attempt ${job.attempt}`}
                 </small>
               </button>
               <JobSummary job={job} open={() => track(job.id)} />
@@ -865,7 +875,11 @@ function Queue({
             <button
               className="outline"
               onClick={() =>
-                active(job) ? api('cancel', { id: job.id }).then(refresh).catch(report) : configure(job)
+                active(job)
+                  ? api('cancel', { id: job.id }).then(refresh).catch(report)
+                  : job.error && job.run
+                    ? track(job.id)
+                    : configure(job)
               }
             >
               {active(job) ? (
@@ -876,7 +890,7 @@ function Queue({
               ) : (
                 <>
                   <Play />
-                  {job.error ? 'Retry…' : 'Run again'}
+                  {job.error ? (job.run ? 'Resume / retry…' : 'Retry…') : 'Run again'}
                 </>
               )}
             </button>

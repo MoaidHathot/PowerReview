@@ -82,6 +82,8 @@ public sealed partial class StudioDesk
                 var url = await ResolveAsync(job.Address, p.Optional("organization"), ct);
                 return _queue.Enqueue(job with { Address = url, Mode = IsDocument(url) ? "report" : job.Mode });
             case "cancel": _queue.Cancel(Id()); return QueueViews();
+            case "recovery": return RecoveryInfo(Id());
+            case "resume": return ResumeJob(Id(),p);
             case "retry": return _queue.Enqueue(_queue.Items.Single(i => i.Id == Id()).Assignment);
             case "runs": return Runs(Url());
             case "report": return _api.Workbench(RunFor(Url(), Id()).Header.Id);

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using PowerReview.Core.Auth;
 using PowerReview.Core.Models;
 using PowerReview.Harness.Articles;
@@ -12,6 +13,8 @@ namespace PowerReviewer.Studio;
 /// global current PR for a worker or an agent to accidentally change.</summary>
 public sealed partial class StudioDesk : IAsyncDisposable
 {
+    public static string Version => typeof(StudioDesk).Assembly.GetName().Version!.ToString(3);
+    public static string Build => typeof(StudioDesk).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? Version;
     private readonly StudioFiles _files;
     private readonly SessionStore _sessions;
     private readonly SessionService _drafts;
@@ -67,7 +70,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
         });
         return new { _files.Workspace, settings = Settings, workspaces = ConfigLoader.Workspaces(Platform),
             projects = Projects(), _files.ConfigPath, _files.OpenCodeFile, _files.Reviewer.DefaultProfile,
-            defaults = _files.Defaults, profiles, sources = personal.Connections, connectionWarning = personal.Warning, version = "0.2" };
+            defaults = _files.Defaults, profiles, sources = personal.Connections, connectionWarning = personal.Warning, Version, Build };
     }
 
     private async Task<object> InboxAsync(bool refresh, CancellationToken ct)

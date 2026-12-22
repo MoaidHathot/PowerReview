@@ -40,7 +40,7 @@ public sealed partial class StudioDesk
         return request with { Independent = item.Mode == "independent" };
     }
 
-    private ReviewerHost Host(ReviewRequest request, Assignment item, Action<string>? progress = null)
+    private ReviewerProfile ComposeProfile(ReviewRequest request, Assignment item, bool legacyPlanning = false)
     {
         var cfg = _files.Reviewer;
         var profile = cfg.Resolve(request.Profile);
@@ -51,7 +51,12 @@ public sealed partial class StudioDesk
         if (!string.IsNullOrWhiteSpace(item.Strategy))
             strategy = strategy with { Planning = ReviewJson.Read<PlanningMode>(ReviewJson.Write(item.Strategy)) };
         var requested = SelectedRoles(item);
-        if (request.Question == null)
+        if (legacyPlanning && item.Agent is { Length: > 0 } agent)
+        {
+            if (!agents.TryGetValue(agent, out var original)) throw new ArgumentException("Unknown configured agent.");
+            strategy = strategy with { Specialists = [new(agent, original.Instructions ?? "Investigate the entire change from your specialty.")] };
+        }
+        else if (request.Question == null && !legacyPlanning)
         {
             Specialist Offer(string role) => new(role, Specialists.GetValueOrDefault(role) ?? $"Investigate the change as the {role} specialist.");
             if (requested.Any(role => !agents.ContainsKey(role))) throw new ArgumentException("Unknown configured agent.");
@@ -72,24 +77,40 @@ public sealed partial class StudioDesk
         var allowed = (profile.OpenCodeServers ?? Settings.Connections).Intersect(Settings.Connections).ToArray();
         if (request.Agent != null && !agents.ContainsKey(request.Agent) && request.Agent is not ("whole" or "investigator" or "integrator" or "article" or "verifier"))
             throw new ArgumentException("Unknown agent. Select PowerReviewer or a configured role.");
-        var budget = Limits(profile, item);
-        profile = profile with { Agents = agents, Strategy = strategy, OpenCodeServers = allowed, Budget = budget };
+        return profile with { Agents = agents, Strategy = strategy, OpenCodeServers = allowed,
+            Budget = legacyPlanning ? profile.Budget : Limits(profile, item) };
+    }
+
+    private ReviewerHost Host(ReviewRequest request, ReviewerProfile profile, Action<string>? progress = null, bool legacyPlanning = false)
+    {
         return new(Platform, _api.Store, profile, request, hooks: [e =>
         {
             if (e.Kind == "connection_issue") progress?.Invoke("warning:" + e.Step);
             if (e.Kind is "agent" or "planned" or "experiment" or "recovering" or "retry_without_tools") progress?.Invoke(e.Step);
-        }], openCodeConfig: cfg.OpenCodeConfig);
+        }], openCodeConfig: _files.Reviewer.OpenCodeConfig, legacyPlanning: legacyPlanning);
     }
 
-    private async Task<ReviewReport> ExecuteAsync(Assignment item, Action<string> started, Action<string> progress, CancellationToken ct)
+    private async Task<ReviewReport> ExecuteAsync(QueueItem job, Action<string> started, Action<string> progress, CancellationToken ct)
     {
-        var request = await PrepareAsync(item, ct);
-        var profile = _files.Reviewer.Resolve(request.Profile);
-        await ValidateModelAsync(profile, item, ct);
-        progress("Checking research connections");
-        var sources = await ConnectionsAsync(profile, ct);
-        foreach (var message in sources) progress("warning:" + message);
-        await using var host = Host(request, item, progress);
+        var item = job.Assignment;
+        var recovery = job.Run == null ? null : ResolveRecovery(job);
+        var request = recovery?.Request ?? await PrepareAsync(item, ct);
+        var profile = recovery?.Profile ?? ComposeProfile(request, item);
+        if (recovery?.DeliveryOnly != true)
+        {
+            if (recovery != null && !IsDocument(item.Address))
+            {
+                await Reviews.RefreshAsync(item.Address, ct);
+                ValidateSnapshot(item.Address, recovery.Run);
+            }
+            await ValidateModelAsync(profile, item, ct);
+            progress("Checking research connections");
+            var sources = await ConnectionsAsync(_files.Reviewer.Resolve(request.Profile), ct);
+            foreach (var message in sources) progress("warning:" + message);
+        }
+        await using var host = Host(request, profile, progress, recovery?.LegacyPlanning == true);
+        if (recovery != null)
+            return await host.Harness.ResumeAsync(recovery.Run.Header.Id, recovery.Seconds, recovery.AgentSeconds, ct);
         var handle = host.Harness.Start(request, ct);
         started(handle.Id);
         return await handle.Completion;
@@ -229,7 +250,7 @@ public sealed partial class StudioDesk
             };
             var agentName = role ?? "PowerReviewer";
             _files.Append(url, topic, new(Guid.NewGuid().ToString("N"), "You", question, DateTimeOffset.UtcNow, Source: request.Target.Snapshot));
-            await using var host = Host(request, new(url, s.PullRequest.Title, reviewer, role, Model: args.Optional("model")));
+            await using var host = Host(request, ComposeProfile(request, new(url, s.PullRequest.Title, reviewer, role, Model: args.Optional("model"))));
             var answer = await host.Harness.Start(request, turn.Token).Completion;
             _files.Append(url, topic, new(Guid.NewGuid().ToString("N"), agentName, answer.Summary, DateTimeOffset.UtcNow,
                 answer.RunId, answer.Answer, answer.Snapshot));

@@ -5,13 +5,14 @@ public sealed record Assignment(string Address, string Title, string? Profile = 
     string[]? Specialists = null, int? Seconds = null, int? AgentSeconds = null);
 public sealed record QueueItem(string Id, Assignment Assignment, DateTimeOffset Created, string State = "queued",
     string? Run = null, string? Activity = null, string? Error = null, DateTimeOffset? Ended = null,
-    DateTimeOffset? Started = null, string[]? Warnings = null, string? Outcome = null);
+    DateTimeOffset? Started = null, string[]? Warnings = null, string? Outcome = null,
+    int Attempt = 1, int? ResumeSeconds = null, int? ResumeAgentSeconds = null);
 
 /// <summary>One machine-local queue per workspace. Different PRs can run concurrently;
 /// one PR cannot race itself. A lost running job requires an explicit retry.</summary>
 public sealed class ReviewQueue : IAsyncDisposable
 {
-    public delegate Task<ReviewReport> Handler(Assignment job, Action<string> started, Action<string> progress, CancellationToken ct);
+    public delegate Task<ReviewReport> Handler(QueueItem job, Action<string> started, Action<string> progress, CancellationToken ct);
     private readonly Handler _execute;
     private readonly StudioFiles _files;
     private readonly Lock _gate = new();
@@ -44,6 +45,29 @@ public sealed class ReviewQueue : IAsyncDisposable
             return result;
         }
     }
+
+    public QueueItem Resume(QueueItem prior, int seconds, int agentSeconds)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            int index = _rows.FindIndex(r => r.Id == prior.Id);
+            if (index < 0 || _rows[index] != prior || prior.State is not ("failed" or "cancelled" or "interrupted" or "timed_out") ||
+                prior.Run == null || _active.ContainsKey(prior.Id) || _rows.Any(r => r.Run == prior.Run && r.State is "running" or "queued"))
+                throw new InvalidOperationException("This review has already resumed or is no longer available.");
+            var next = prior with
+            {
+                State = "queued", Created = DateTimeOffset.UtcNow, Started = null, Ended = null, Warnings = null,
+                Error = null, Activity = "Waiting to resume", Attempt = prior.Attempt + 1,
+                ResumeSeconds = seconds, ResumeAgentSeconds = agentSeconds
+            };
+            _rows.RemoveAt(index);
+            _rows.Add(next);
+            Save();
+            Pump();
+            return next;
+        }
+    }
     public void Pump()
     {
         lock (_gate)
@@ -55,7 +79,7 @@ public sealed class ReviewQueue : IAsyncDisposable
                     string.Equals(a.Assignment.Address, r.Assignment.Address, StringComparison.OrdinalIgnoreCase)));
                 if (next == null) return;
                 var source = _active[next.Id] = new();
-                Update(next.Id, r => r with { State = "running", Activity = "Preparing review", Started = DateTimeOffset.UtcNow });
+                Update(next.Id, r => r with { State = "running", Activity = next.Run == null ? "Preparing review" : "Restoring review", Started = DateTimeOffset.UtcNow });
                 _jobs.Add(Task.Run(() => RunAsync(next, source)));
             }
         }
@@ -64,7 +88,7 @@ public sealed class ReviewQueue : IAsyncDisposable
     {
         try
         {
-            var report = await _execute(job.Assignment, id => Update(job.Id, r => r with { Run = id }),
+            var report = await _execute(job, id => Update(job.Id, r => r with { Run = id }),
                 text =>
                 {
                     if (text.StartsWith("warning:", StringComparison.Ordinal))

@@ -49,6 +49,16 @@ def fixture_agent():
 
     job = json.loads(input())
     role, data = job['role'], job['input']
+    if 'STUDIO_RECOVERY_TEST' in os.environ:
+        work=Path(os.environ['STUDIO_RECOVERY_TEST'])
+        with (work/'calls.txt').open('a',encoding='utf-8') as calls:
+            print(job['id'],file=calls)
+        if job['id']=='whole' and (work/'block').exists():
+            # Simulate a hung provider after planning. Cancellation kills this worker.
+            sys.stdin.readline()
+            raise SystemExit(2)
+        if job['id']=='whole' and (work/'unavailable').exists():
+            raise SystemExit(3)
     if job['id'] == 'ask' and data['question'].startswith('Check recording'):
         media = use('mcp_research', server='zakira-replay', tool='frames', arguments={
             'source':os.environ.get('STUDIO_TEST_VIDEO','https://example.org/video'), 'at':'00:00:01', 'maxLongEdgePixels':480})
@@ -152,7 +162,7 @@ def seed_azure(s,folder):
     return url
 
 
-def browser(desk, url, doc, output, after=False):
+def browser(desk, url, doc, output, after=False, recovery=False):
     from playwright.sync_api import sync_playwright
     remote=[]
     def call(msg):
@@ -160,7 +170,8 @@ def browser(desk, url, doc, output, after=False):
         try:
             if method in ['ready','window','external']: data=True
             elif method=='browse': data=str(doc)
-            elif method=='models':data=[dict(id='auto', name='Auto', efforts=[]),dict(id='test-large',name='Example Large',
+            elif method=='models':data=[dict(id='auto', name='Auto', efforts=[]),
+                dict(id='gpt-6.3-astra',name='GPT-6.3 Astra',efforts=['medium','xhigh','max'],default_effort='medium'),dict(id='test-large',name='Example Large',
                 vendor='Example',context=1050000,max_output=128000,default_effort='medium',efforts=['medium','max'],vision=True)]
             elif method in ['vote','submit']:
                 p=msg['params']
@@ -192,6 +203,16 @@ def browser(desk, url, doc, output, after=False):
         try:
             page.goto('https://studio.powerreview.local/index.html')
             page.locator('.sidebar').wait_for()
+            assert page.locator('.version-tag').inner_text()=='v'+desk.request('init')['version']
+            if recovery:
+                page.locator('.sidebar button',has_text='Review queue').click()
+                click('Resume / retry…');page.get_by_text('2 saved steps available',exact=True).wait_for()
+                assert '120 min total' in page.locator('.recovery-card').inner_text()
+                screen('resume');click('Resume review')
+                page.get_by_text('2 steps restored',exact=True).wait_for()
+                page.get_by_role('button',name='Run again',exact=True).last.wait_for()
+                screen('restored');assert not errors,errors
+                return
             if after:
                 click('Review history')
                 page.locator('.subject').filter(has_text='Orders').first.click()
@@ -211,6 +232,9 @@ def browser(desk, url, doc, output, after=False):
                 click('Open review');page.get_by_placeholder('Paste a link or type #12345').fill('#4242')
                 click('Queue instead');page.get_by_text('Run PowerReviewer',exact=True).wait_for()
                 page.get_by_text('calendar: Set STUDIO_FAKE_TENANT first.',exact=False).first.wait_for()
+                assert 'gpt-6.3-astra' in page.get_by_label('Review model').input_value()
+                page.get_by_label('Review model').fill('auto')
+                page.locator('.model-list').get_by_role('option',name='Auto',exact=False).first.click()
                 assert page.get_by_label('Reasoning',exact=True).is_disabled()
                 page.get_by_label('Review model').fill('Large')
                 page.get_by_role('option',name='Example Large',exact=False).wait_for();screen('models')
@@ -218,11 +242,12 @@ def browser(desk, url, doc, output, after=False):
                 assert page.get_by_label('Reasoning',exact=True).is_enabled()
                 page.get_by_label('Reasoning',exact=True).select_option('max')
                 page.get_by_label('Specialist').select_option('performance');page.get_by_label('Specialist').select_option('tests')
-                page.get_by_text('Allow at least',exact=False).click()
-                assert page.get_by_label('Review limit · minutes').input_value()=='60'
+                assert page.get_by_label('Review limit · minutes').input_value()=='120'
+                assert page.get_by_label('Per assignment · minutes').input_value()=='20'
+                page.get_by_label('Review limit · minutes').fill('150')
                 click('Manage connections');page.locator('dialog').last.get_by_role('button',name='Cancel',exact=True).click()
                 assert page.get_by_label('Reasoning',exact=True).input_value()=='max'
-                assert page.get_by_label('Review limit · minutes').input_value()=='60'
+                assert page.get_by_label('Review limit · minutes').input_value()=='150'
                 screen('options');click('Cancel')
                 click('Local files');page.locator('.pr-row').filter(has_text=doc.name).get_by_title('Queue AI review').click()
                 page.get_by_label('Specialist').select_option('performance');click('Queue review')
@@ -332,6 +357,76 @@ def browser(desk, url, doc, output, after=False):
         except Exception:
             print('Errors:',errors); print(ascii(page.locator('body').inner_text()[-1100:]));screen('failure');raise
         finally: engine.close()
+
+
+def wait_job(desk, key, timeout=30):
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        job=next(j for j in desk.request('queue') if j['id']==key)
+        if job['state'] not in ('queued','running'):return job
+        time.sleep(.1)
+    raise AssertionError('Job did not finish: '+key)
+
+
+def recovery_contract(root, env):
+    work=root/'resume-test';work.mkdir()
+    cfg=work/'PowerReview';cfg.mkdir()
+    (cfg/'studio.json').write_text(json.dumps(dict(refresh_minutes=0,connections=[])))
+    profile=dict(agents={'default':dict(runtime='test',effort='xhigh')},
+                 processes={'test':[sys.executable,str(Path(__file__).resolve()),'--agent']})
+    config=cfg/'powerreviewer.json'
+    def configure(value):config.write_text(json.dumps(dict(profiles={'default':value})))
+    configure(profile)
+    env=dict(env,XDG_DATA_HOME=str(work),XDG_CONFIG_HOME=str(work),STUDIO_RECOVERY_TEST=str(work))
+    doc=work/'Resume.md';original='# First\nRead the source\n\n# Second\nCheck results.\n'
+    doc.write_text(original)
+    d=Desk(env)
+    try:
+        info=d.request('init');defaults=next(p for p in info['profiles'] if p['name']=='default')
+        assert (defaults['model'],defaults['effort'],defaults['seconds'],defaults['agent_seconds'])==('gpt-6.3-astra','xhigh',7200,1200)
+        address=d.request('document',path=str(doc))['address']
+        (work/'block').touch()
+        queued=d.request('enqueue',assignment=dict(address=address,title='Check the guide',mode='report',seconds=4))
+        key=queued['id'];first=wait_job(d,key)
+        assert first['state']=='timed_out' and first['progress']['completed']==1,first
+        assert first['seconds']==4 and first['progress']['restored']==0
+        (work/'block').unlink()
+    finally:d.close()
+    configure({**profile,'agents':{'default':dict(runtime='test',model='different-model')}})
+    d=Desk(env)
+    try:
+        assert not d.request('recovery',id=key)['available']
+        try:d.request('resume',id=key);assert False
+        except ValueError as e:assert 'settings' in str(e)
+    finally:d.close()
+    configure(profile)
+    d=Desk(env)
+    try:
+        doc.write_text('Changed');d.request('refresh',url=address)
+        assert not d.request('recovery',id=key)['available']
+        doc.write_text(original);d.request('refresh',url=address)
+        saved=d.request('recovery',id=key)
+        assert saved['available'] and saved['checkpoints']==2 and saved['seconds']==7200,saved
+        if '--browser' in sys.argv:browser(d,address,doc,CAPTURES,recovery=True)
+        else:d.request('resume',id=key)
+        second=wait_job(d,key)
+        assert second['state']=='complete' and second['attempt']==2 and second['run']==first['run'],second
+        assert second['progress']['restored']==2 and second['seconds']==7200,second
+        assert len(d.request('runs',url=address))==1
+        calls=(work/'calls.txt').read_text().splitlines()
+        assert calls.count('plan')==calls.count('slice-1')==1 and calls.count('whole')==2,calls
+        try:d.request('resume',id=key);assert False
+        except ValueError:pass
+        (work/'unavailable').touch()
+        interrupted=d.request('enqueue',assignment=dict(address=address,title='Transient failure',mode='report'))
+        failed=wait_job(d,interrupted['id'])
+        assert failed['state']=='failed' and d.request('recovery',id=interrupted['id'])['available'],failed
+        (work/'unavailable').unlink()
+        d.request('resume',id=interrupted['id'],seconds=8000,agent_seconds=1600)
+        recovered=wait_job(d,interrupted['id'])
+        assert recovered['state']=='complete' and recovered['progress']['restored']==2,recovered
+        assert recovered['run']==failed['run'] and recovered['seconds']==8000 and recovered['agent_seconds']==1600
+    finally:d.close()
 
 
 def main():
@@ -473,7 +568,8 @@ def main():
             d.request('discard',url=doc['address']);assert document.exists()
             assert not d.request('conversation',url=doc['address'],topic='selection')
         finally:d.close()
-        print('Studio contract passed: real Git, pinned iterations, local notes, delegates, evidence, C# experiment, concurrent queue, restart and discard.')
+        recovery_contract(root,env)
+        print('Studio contract passed: real Git, pinned iterations, local notes, delegates, evidence, C# experiment, concurrent queue, restart, discard and checkpoint recovery.')
 
 
 if __name__=='__main__':

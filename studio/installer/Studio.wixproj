@@ -1,9 +1,10 @@
 <Project Sdk="WixToolset.Sdk/5.0.2">
+  <Import Project="../src/Directory.Build.props" />
   <PropertyGroup>
     <InstallerPlatform>x64</InstallerPlatform>
     <OutputName>PowerReviewer-Studio-win-x64</OutputName>
     <OutputType>Package</OutputType>
-    <StudioVersion Condition="'$(StudioVersion)'==''">0.2.0</StudioVersion>
+    <StudioVersion Condition="'$(StudioVersion)'==''">$(Version)</StudioVersion>
     <StudioPayload>$(MSBuildThisFileDirectory)..\artifacts\win-x64-$(StudioVersion)</StudioPayload>
     <DefineConstants>StudioVersion=$(StudioVersion);Payload=$(StudioPayload)</DefineConstants>
     <OutputPath>$(MSBuildThisFileDirectory)..\artifacts\</OutputPath>

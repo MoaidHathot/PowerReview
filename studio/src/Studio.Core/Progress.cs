@@ -14,7 +14,7 @@ public sealed partial class StudioDesk
         private readonly Dictionary<string, string> _tasks = [];
         private readonly Dictionary<string, string> _roles = [];
         private readonly HashSet<string> _recovering = [];
-        private int _sequence, _planned, _tools, _agents, _experiments, _retries;
+        private int _sequence, _planned, _tools, _agents, _experiments, _retries, _restored;
         private string _phase = "Preparing snapshot";
         private ReviewPlan? _plan;
         private Dictionary<string, string>? _locations;
@@ -26,13 +26,22 @@ public sealed partial class StudioDesk
         {
             lock (_gate)
             {
-                if (_finished != null) return (_finished, _terminal, _last);
+                if (finished && _finished != null) return (_finished, _terminal, _last);
+                _finished = null;
                 foreach (var e in run.Events(_sequence))
                 {
                     _sequence = e.Sequence;
                     _last = e.At;
                     switch (e.Kind)
                     {
+                        case "started":
+                            _tasks.Clear();
+                            _recovering.Clear();
+                            _roles.Clear();
+                            _terminal = null;
+                            _restored = 0;
+                            _phase = _planned > 0 ? "Restoring saved work" : "Preparing snapshot";
+                            break;
                         case "planned":
                             _plan = run.Plan;
                             _planned = int.TryParse(e.Step.Split(' ')[0],out var n) ? n : 0;
@@ -62,7 +71,8 @@ public sealed partial class StudioDesk
                             break;
                         case "tool": _tools++; break;
                         case "experiment": _experiments++; break;
-                        case "end": case "restored": _tasks[e.Step] = "done"; break;
+                        case "restored": _restored++; _tasks[e.Step] = "done"; break;
+                        case "end": _tasks[e.Step] = "done"; break;
                         case "interrupted": _tasks[e.Step] = "interrupted"; break;
                         case "delivering": _phase = "Saving assessment and drafts"; break;
                         case "completed": case "failed": case "cancelled": case "timed_out":
@@ -89,7 +99,7 @@ public sealed partial class StudioDesk
                         parts = slice?.Parts.Where(p=>p!=null).Select(p=>_locations?.GetValueOrDefault(p)??p).Distinct().Take(16),
                         state = _tasks.GetValueOrDefault(id) ?? (finished ? "skipped" : "waiting") };
                 }).ToArray();
-                var detail = new { phase = _phase, last = _last, planned = _planned, completed = slices.Count(s => s.state == "done"),
+                var detail = new { phase = _phase, last = _last, planned = _planned, restored = _restored, completed = slices.Count(s => s.state == "done"),
                     active = _tasks.Where(k => k.Value is "running" or "retrying").Select(k => k.Key).ToArray(),
                     whole = _tasks.GetValueOrDefault("whole"), agents = _agents, tools = _tools, experiments = _experiments, retries = _retries,
                     intent = _plan?.Intent, slices };
@@ -125,6 +135,10 @@ public sealed partial class StudioDesk
         var started = job.Started;
         var profile = job.Assignment.Profile ?? _files.Reviewer.DefaultProfile;
         var limits = _files.Reviewer.Profiles?.GetValueOrDefault(profile)?.Budget ?? new();
+        var seconds = job.Assignment.Seconds ?? limits.Seconds;
+        var agentSeconds = job.Assignment.AgentSeconds ?? limits.AgentSeconds;
+        var model = job.Assignment.Model;
+        var effort = job.Assignment.Effort;
         if (job.Run is { } id)
         {
             try
@@ -132,17 +146,20 @@ public sealed partial class StudioDesk
                 var run = _api.Store.Open(id);
                 var header = run.Header;
                 profile = header.Request.Profile;
-                started = header.Started;
-                limits = _files.Reviewer.Profiles?.GetValueOrDefault(profile)?.Budget ?? new();
+                if (job.Attempt == 1) started = header.Started;
+                seconds = job.ResumeSeconds ?? header.Execution?.Seconds ?? job.Assignment.Seconds ?? PreviousReviewSeconds;
+                agentSeconds = job.ResumeAgentSeconds ?? header.Execution?.AgentSeconds ?? job.Assignment.AgentSeconds ?? PreviousAgentSeconds;
+                model ??= header.Execution?.Model ?? "auto";
+                effort ??= header.Execution?.Effort;
                 var trace = _traces.GetOrAdd(id, _ => new()).Snapshot(run, state != "running");
                 progress = trace.Detail;
                 // Legacy versions stored deadlines as generic task cancellations.
                 // Only reinterpret failures at the deadline, never an operator cancellation.
                 if (state == "failed" && trace.Terminal == "cancelled" && job.Started == null &&
-                    Math.Abs((trace.Last - header.Started).TotalSeconds - limits.Seconds) < 3)
+                    Math.Abs((trace.Last - header.Started).TotalSeconds - seconds) < 3)
                 {
                     state = "timed_out";
-                    error = $"Review hit the {TimeSpan.FromSeconds(limits.Seconds):g} time limit. Choose a longer budget or lower reasoning to retry.";
+                    error = $"Review hit the {TimeSpan.FromSeconds(seconds):g} time limit. Check for saved steps to resume.";
                 }
             }
             catch (Exception e) when (e is IOException or JsonException or ArgumentException) { /* Older run removed. */ }
@@ -150,6 +167,6 @@ public sealed partial class StudioDesk
         if (error?.Contains("Reasoning effort is not supported when using the", StringComparison.OrdinalIgnoreCase) == true)
             error = "Copilot Auto chooses its own reasoning. Choose a specific model before overriding effort.";
         return new { job.Id, job.Assignment, job.Run, job.Created, job.Ended, job.Activity, job.Warnings, job.Outcome, state, error, started,
-            profile, seconds = job.Assignment.Seconds ?? limits.Seconds, agentSeconds = job.Assignment.AgentSeconds ?? limits.AgentSeconds, progress };
+            job.Attempt, profile, seconds, agentSeconds, model, effort, progress };
     }
 }

@@ -72,11 +72,13 @@
   background: #5d2c3a;
 }
 .dialog-content:has(.review-options),
+.dialog-content:has(.run-body),
 .dialog-content:has(.settings-body) {
   max-height: 88vh;
   gap: 12px;
 }
 .dialog-content > .review-options,
+.run-body,
 .settings-body {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -84,6 +86,7 @@
   min-height: 0;
   padding: 3px 7px 3px 3px;
 }
+.run-body,
 .settings-body {
   display: flex;
   flex-direction: column;
@@ -145,6 +148,7 @@
   padding: 1px;
 }
 .review-options > *,
+.run-body > *,
 .settings-body > * {
   flex-shrink: 0;
 }
@@ -474,4 +478,38 @@ progress::-webkit-progress-value {
   .job-summary .active-count {
     display: none;
   }
+}
+.titlebar .brand {
+  width: auto;
+  flex: none;
+}
+.brand .version-tag {
+  background: #ffffff10;
+  color: #d5d3ed;
+  font: 11px var(--mono);
+  letter-spacing: 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.recovery-card {
+  display: grid;
+  gap: 7px;
+  padding: 13px;
+  color: var(--soft);
+  border-radius: 10px;
+  background: var(--tint);
+  font-size: 13px;
+}
+.recovery-card b {
+  color: var(--accent);
+}
+.recovery-card small {
+  color: var(--soft);
+}
+.recovery-card summary {
+  font-size: 12px;
+  cursor: pointer;
+}
+.recovery-card .fields {
+  margin-top: 8px;
 }

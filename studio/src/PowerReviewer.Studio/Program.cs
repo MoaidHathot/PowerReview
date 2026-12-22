@@ -44,7 +44,7 @@ public sealed class Program : Window
         string? Arg(string name) => Array.IndexOf(args, name) is var ix && ix >= 0 ? args.ElementAtOrDefault(ix + 1) : null;
         _capture = Arg("--capture");
         _config = Arg("--config");
-        Title = "PowerReviewer Studio";
+        Title = $"PowerReviewer Studio v{StudioDesk.Version}";
         Width = Math.Min(1560, SystemParameters.WorkArea.Width * .94);
         Height = Math.Min(980, SystemParameters.WorkArea.Height * .94);
         MinWidth = 940; MinHeight = 610;

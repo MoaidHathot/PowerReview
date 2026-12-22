@@ -10,7 +10,7 @@ import {
   Plug,
   Square,
 } from 'lucide-react'
-import { active, api, pretty, report, type Job } from './api'
+import { active, api, pretty, report, useLoad, type Job, type Recovery } from './api'
 import { Modal } from './ui'
 
 export function jobTitle(job: Job) {
@@ -24,7 +24,11 @@ export function jobTitle(job: Job) {
 }
 function clock(sec: number) {
   const s = Math.max(0, Math.floor(sec))
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  const mins = Math.floor(s / 60)
+  return (
+    (mins >= 60 ? `${Math.floor(mins / 60)}:${String(mins % 60).padStart(2, '0')}` : mins) +
+    `:${String(s % 60).padStart(2, '0')}`
+  )
 }
 function Elapsed({ job }: { job: Job }) {
   const [now, set] = useState(Date.now())
@@ -58,6 +62,7 @@ export function JobSummary({ job, open }: { job: Job; open: () => void }) {
         <AlertCircle />
       )}
       <b>{jobTitle(job)}</b>
+      {!!p?.restored && <span className="badge violet">{p.restored} restored</span>}
       {!!p?.planned && (
         <>
           <progress aria-label="Completed investigations" max={p.planned} value={p.completed} />
@@ -79,99 +84,182 @@ export function ProgressDialog({
   close,
   refresh,
   retry,
+  fresh,
   connections,
 }: {
   job: Job
   close: () => void
   refresh: () => void
   retry: () => void
+  fresh: () => void
   connections: () => void
 }) {
   const p = job.progress,
     a = job.assignment
+  const stopped = !active(job) && job.state !== 'complete'
+  const [busy, wait] = useState(false),
+    [error, fail] = useState('')
+  const [seconds, limit] = useState<number>(),
+    [agentSeconds, perAgent] = useState<number>()
+  const status = useLoad<Recovery | null>(
+    () => (stopped && job.run ? api('recovery', { id: job.id }) : Promise.resolve(null)),
+    [job.id, job.state, job.attempt],
+  )
+  const recovery = stopped ? status.value : null
+  const total = seconds ?? recovery?.seconds ?? job.seconds,
+    individual = agentSeconds ?? recovery?.agent_seconds ?? job.agent_seconds
+  async function resume() {
+    if (!recovery?.available || busy) return
+    wait(true)
+    fail('')
+    try {
+      await api('resume', { id: job.id, seconds: total, agent_seconds: individual })
+      await refresh()
+      limit(undefined)
+      perAgent(undefined)
+    } catch (e: any) {
+      fail(e.message)
+    } finally {
+      wait(false)
+    }
+  }
   return (
     <Modal title="Review progress" close={close} wide>
-      <div className="run-overview">
-        <div>
-          <b>{a.title}</b>
-          <small>
-            {job.profile} · {a.model || 'Profile model'} · {a.effort || 'Default'} reasoning
-          </small>
-        </div>
-        <span className="badge violet">{jobTitle(job)}</span>
-      </div>
-      <div className="run-stats">
-        <span>
-          <Clock /> <Elapsed job={job} />
-        </span>
-        <span>{p?.agents || 0} agent calls</span>
-        <span>{p?.tools || 0} tools</span>
-        <span>{p?.retries || 0} retries</span>
-        <span>{p?.experiments || 0} experiments</span>
-      </div>
-      {job.error && (
-        <div className="warning">
-          <AlertCircle />
-          {job.error}
-        </div>
-      )}
-      {!!job.warnings?.length && (
-        <div className="connection-alert">
-          <b>Research connections</b>
-          <small>{job.warnings.join(' · ')}</small>
-          <button className="text-btn" onClick={connections}>
-            <Plug />
-            Connections
-          </button>
-        </div>
-      )}
-      {p?.intent && <p>{p.intent}</p>}
-      {p && (
-        <>
-          <div className="progress-title">
-            <Activity />
-            <strong>
-              Investigations · {p.completed} of {p.planned} finished
-            </strong>
-            <span className="grow" />
-            {p.whole && <small>Whole change: {pretty(p.whole)}</small>}
-          </div>
-          <small>
-            Each investigation (a “slice”) checks one question across related parts of the change. Several can
-            run in parallel. Integration and verification can still be working after the investigations finish.
-          </small>
-          {p.planned > 0 && <progress max={p.planned} value={p.completed} />}
-          {p.retries > 0 && (
+      <div className="run-body">
+        <div className="run-overview">
+          <div>
+            <b>{a.title}</b>
             <small>
-              Per-assignment limit: {clock(job.agent_seconds)}. A timed-out investigator can retry using the
-              pinned input without repeating external tools.
+              {job.profile} · {job.model || a.model || 'Profile model'} · {job.effort || a.effort || 'Default'}{' '}
+              reasoning
+              {job.attempt > 1 && ` · Attempt ${job.attempt}`}
             </small>
-          )}
-          <div className="slice-list">
-            {p.slices.map((s, i) => (
-              <div key={s.id} className="slice-row">
-                {s.state === 'done' ? (
-                  <CheckCircle2 className="green" />
-                ) : s.state === 'running' || s.state === 'retrying' ? (
-                  <LoaderCircle className="spin purple" />
-                ) : s.state === 'interrupted' ? (
-                  <AlertCircle className="red" />
-                ) : (
-                  <Circle />
-                )}
-                <div className="grow">
-                  <b>{s.topic}</b>
-                  <small>
-                    #{i + 1} · {s.role || 'Planner'} {s.parts?.length ? `· ${s.parts.join(', ')}` : ''}
-                  </small>
-                </div>
-                <span className="badge">{pretty(s.state)}</span>
-              </div>
-            ))}
           </div>
-        </>
-      )}
-      {job.state === 'complete' && <p>{job.activity}</p>}
+          <span className="badge violet">{jobTitle(job)}</span>
+        </div>
+        <div className="run-stats">
+          <span>
+            <Clock /> <Elapsed job={job} />
+          </span>
+          <span>{p?.agents || 0} agent calls</span>
+          <span>{p?.tools || 0} tools</span>
+          <span>{p?.retries || 0} retries</span>
+          {!!p?.restored && <span>{p.restored} steps restored</span>}
+          <span>{p?.experiments || 0} experiments</span>
+        </div>
+        {job.error && (
+          <div className="warning">
+            <AlertCircle />
+            {job.error}
+          </div>
+        )}
+        {stopped && job.run && (
+          <div className="recovery-card">
+            {recovery?.available ? (
+              <>
+                <b>
+                  {recovery.delivery_only
+                    ? 'Ready to finish saving feedback'
+                    : `${recovery.checkpoints} saved step${recovery.checkpoints === 1 ? '' : 's'} available`}
+                </b>
+                <small>
+                  {recovery.delivery_only
+                    ? 'Resume uses the saved feedback and the same run ID to avoid duplicate drafts.'
+                    : `Resume reuses matching steps on snapshot ${recovery.snapshot.slice(0, 8)} with ${recovery.model} · ${recovery.effort || 'default'} reasoning. Unfinished assignments restart. Start fresh to use your current defaults.`}
+                </small>
+                <details>
+                  <summary>
+                    New time allowance · {total / 60} min total · {individual / 60} min per assignment
+                  </summary>
+                  <div className="fields">
+                    <label>
+                      Resume limit · minutes
+                      <input
+                        type="number"
+                        min="1"
+                        max="1440"
+                        value={total / 60}
+                        onChange={(e) => limit(Math.round(+e.target.value * 60))}
+                      />
+                    </label>
+                    <label>
+                      Per assignment · minutes
+                      <input
+                        type="number"
+                        min="1"
+                        max="1440"
+                        value={individual / 60}
+                        onChange={(e) => perAgent(Math.round(+e.target.value * 60))}
+                      />
+                    </label>
+                  </div>
+                </details>
+              </>
+            ) : (
+              <small>{status.error || recovery?.reason || 'Checking saved work…'}</small>
+            )}
+          </div>
+        )}
+        {!!job.warnings?.length && (
+          <div className="connection-alert">
+            <b>Research connections</b>
+            <small>{job.warnings.join(' · ')}</small>
+            <button className="text-btn" onClick={connections}>
+              <Plug />
+              Connections
+            </button>
+          </div>
+        )}
+        {p?.intent && <p>{p.intent}</p>}
+        {p && (
+          <>
+            <div className="progress-title">
+              <Activity />
+              <strong>
+                Investigations · {p.completed} of {p.planned} finished
+              </strong>
+              <span className="grow" />
+              {p.whole && <small>Whole change: {pretty(p.whole)}</small>}
+            </div>
+            <small>
+              Each investigation (a “slice”) checks one question across related parts of the change. Several can
+              run in parallel. Integration and verification can still be working after the investigations
+              finish.
+            </small>
+            {p.planned > 0 && <progress max={p.planned} value={p.completed} />}
+            {p.retries > 0 && (
+              <small>
+                Per-assignment limit: {clock(job.agent_seconds)}. A timed-out investigator can retry using the
+                pinned input without repeating external tools.
+              </small>
+            )}
+            <div className="slice-list">
+              {p.slices.map((s, i) => (
+                <div key={s.id} className="slice-row">
+                  {s.state === 'done' ? (
+                    <CheckCircle2 className="green" />
+                  ) : s.state === 'running' || s.state === 'retrying' ? (
+                    <LoaderCircle className="spin purple" />
+                  ) : s.state === 'interrupted' ? (
+                    <AlertCircle className="red" />
+                  ) : (
+                    <Circle />
+                  )}
+                  <div className="grow">
+                    <b>{s.topic}</b>
+                    <small>
+                      #{i + 1} · {s.role || 'Planner'} {s.parts?.length ? `· ${s.parts.join(', ')}` : ''}
+                    </small>
+                  </div>
+                  <span className="badge">{pretty(s.state)}</span>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        {job.state === 'complete' && <p>{job.activity}</p>}
+      </div>
+      {error && <div className="warning">{error}</div>}
       <div className="footer">
         <button onClick={close}>Close</button>
         {active(job) ? (
@@ -183,10 +271,31 @@ export function ProgressDialog({
             Cancel review
           </button>
         ) : (
-          <button className="primary" onClick={retry}>
-            <Play />
-            {job.state === 'complete' ? 'Run again' : 'Retry with settings'}
-          </button>
+          <>
+            {stopped && (
+              <button onClick={fresh} disabled={busy} title="New review with your current profile defaults">
+                Start fresh
+              </button>
+            )}
+            <button
+              className={recovery?.available ? 'outline' : 'primary'}
+              disabled={busy}
+              onClick={retry}
+              title="Start a new run with the previous settings"
+            >
+              <Play />
+              {job.state === 'complete' ? 'Run again' : 'Retry with settings'}
+            </button>
+            {recovery?.available && (
+              <button
+                className="primary"
+                disabled={busy || total < 1 || total > 86400 || individual < 1 || individual > 86400}
+                onClick={resume}
+              >
+                {busy ? <LoaderCircle className="spin" /> : <Play />}Resume review
+              </button>
+            )}
+          </>
         )}
       </div>
     </Modal>

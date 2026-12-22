@@ -1,9 +1,13 @@
 #requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string[]] $Packages, [string] $Payload = (Join-Path $PSScriptRoot 'artifacts/win-x64-0.2.0'))
+param([Parameter(Mandatory)][string[]] $Packages, [string] $Payload)
 
 $ErrorActionPreference = 'Stop'
 $out = Join-Path $PSScriptRoot 'artifacts'
+if (!$Payload) {
+    $version = ([xml](Get-Content -Raw "$PSScriptRoot/src/Directory.Build.props")).Project.PropertyGroup.Version
+    $Payload = Join-Path $out "win-x64-$version"
+}
 
 function Assert-UserInstaller([string] $Path) {
     $installer = New-Object -ComObject WindowsInstaller.Installer

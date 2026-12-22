@@ -101,6 +101,8 @@ export type Model = {
   policy?: string
 }
 export type Setup = {
+  version: string
+  build: string
   workspace: string
   workspaces: string[]
   settings: Settings
@@ -181,6 +183,7 @@ export type Assignment = {
   since_run?: string
 }
 export type Progress = {
+  restored: number
   phase: string
   last: string
   planned: number
@@ -210,6 +213,20 @@ export type Job = {
   seconds: number
   agent_seconds: number
   profile: string
+  attempt: number
+  model?: string
+  effort?: string
+}
+export type Recovery = {
+  available: boolean
+  reason?: string
+  checkpoints: number
+  delivery_only: boolean
+  seconds: number
+  agent_seconds: number
+  model: string
+  effort?: string
+  snapshot: string
 }
 export type Anchor = {
   file: string

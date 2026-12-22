@@ -609,10 +609,24 @@ export default function Cockpit({
         <button
           className="outline accent"
           title={working ? 'View review progress' : latest?.error || 'Configure review'}
-          onClick={() => (working ? track(working.id) : latest?.error ? retry(latest) : start())}
+          onClick={() =>
+            working
+              ? track(working.id)
+              : latest?.error
+                ? latest.run
+                  ? track(latest.id)
+                  : retry(latest)
+                : start()
+          }
         >
           {working ? <LoaderCircle className="spin" /> : <Sparkles />}
-          {working ? pretty(working.state) + ' · Details' : latest?.error ? 'Retry review…' : 'Run review'}
+          {working
+            ? pretty(working.state) + ' · Details'
+            : latest?.error
+              ? latest.run
+                ? 'Resume / retry…'
+                : 'Retry review…'
+              : 'Run review'}
         </button>
         {!local && (
           <>
@@ -1200,13 +1214,21 @@ export default function Cockpit({
                         <button
                           className="outline"
                           onClick={() =>
-                            working ? track(working.id) : latest?.error ? retry(latest) : start()
+                            working
+                              ? track(working.id)
+                              : latest?.error
+                                ? latest.run
+                                  ? track(latest.id)
+                                  : retry(latest)
+                                : start()
                           }
                         >
                           {working
                             ? 'View progress'
                             : latest?.error
-                              ? 'Retry with settings'
+                              ? latest.run
+                                ? 'Resume / retry…'
+                                : 'Retry with settings'
                               : 'Run PowerReviewer'}
                         </button>
                       ) : (

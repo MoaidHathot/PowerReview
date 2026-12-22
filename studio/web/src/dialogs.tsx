@@ -234,7 +234,7 @@ export function ReviewDialog({
     [chosen.name, connecting],
   )
   const issues = connectionsState.error ? [connectionsState.error] : connectionsState.value
-  const long = effort === 'max' || effort === 'xhigh'
+  const long = ['max', 'xhigh'].includes(effort || (!model && chosen.effort) || '')
   const total = seconds ?? chosen.seconds,
     individual = agentSeconds ?? chosen.agent_seconds
   function resetOverrides() {
@@ -412,15 +412,15 @@ export function ReviewDialog({
             The total includes planning, parallel investigations, retries and verification. A slow assignment
             can retry once without tools.
           </small>
-          {(long || retry) && (total < 3600 || individual < 600) && (
+          {(total < 7200 || individual < 1200) && (
             <button
               className="text-btn"
               onClick={() => {
-                budget(Math.max(3600, total))
-                perAgent(Math.max(600, individual))
+                budget(Math.max(7200, total))
+                perAgent(Math.max(1200, individual))
               }}
             >
-              Allow at least 60 minutes total and 10 per assignment
+              Allow at least 2 hours total and 20 minutes per assignment
             </button>
           )}
         </details>
@@ -557,7 +557,7 @@ export function SettingsDialog({
     }
   }
   return (
-    <Modal title="Studio settings" close={close} wide>
+    <Modal title={`Studio settings · v${setup.version}`} close={close} wide>
       <div className="tabs">
         <button className={page === 'settings' ? 'selected' : ''} onClick={() => changePage('settings')}>
           Workspace

@@ -8,6 +8,12 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
+The title bar and **Settings** show the running version. From a local checkout with the published 0.3.0 payload, close any previous Studio window and run:
+
+```powershell
+.\studio\artifacts\win-x64-0.3.0\PowerReviewer.Studio.exe
+```
+
 | To use | Set up |
 | --- | --- |
 | Local text or Markdown notes | Open the app and press **Ctrl+K**. No login or Git checkout is needed. |
@@ -34,11 +40,19 @@ Choose **Run review** or the sparkle button in a list. Use repository rules or s
 
 - **Adaptive** uses a planner to group related changes and can choose multiple roles. **Related changes** groups by shared symbols without a model planning step. **Whole subject** omits planned groups. A whole-change pass and independent verification are part of normal reviews; coverage can be incomplete if a change exceeds input limits.
 - **Specialist** can request multiple additional focused passes. Automatic planning can choose correctness, performance, compatibility and tests without running every specialist. Each investigation (a “slice”) is a focused question about one or more parts of a change. A single file can have several investigations and a single investigation can span several files.
-- **Model** searches the model catalog from your configured Copilot CLI. The picker displays context, output and reasoning capabilities when the runtime advertises them. Auto decides its own reasoning; a named model uses its advertised default unless overridden. Context size is not the per-assignment time or input budget.
-- **Time limits** shows the total review deadline and the separate per-assignment timeout. Standard defaults are 20 minutes overall, 4 minutes per agent attempt and 3 parallel agents within a review. High effort can consume both limits. The longer-budget option sets a minimum of 60 and 10 minutes for this run. The queue concurrency preference separately controls simultaneous PRs.
+- **Model** searches the model catalog from your configured Copilot CLI. The default is `gpt-6.3-astra`. The picker displays context, output and reasoning capabilities when the runtime advertises them. The profile can set a default `effort`, such as `xhigh`. Selecting Auto explicitly lets Copilot decide its own reasoning. Context size is separate from execution time and the harness input budget.
+- **Time limits** shows the total review deadline and the separate per-assignment timeout. Standard defaults are 2 hours overall, 20 minutes per agent attempt and 3 parallel agents within a review. The queue concurrency preference separately controls simultaneous PRs.
 - **Assessment and drafts** records the outcome and creates local drafts for eligible findings. **Assessment only** records just the outcome. **Report only** retains a report in Agent and can reconcile with discussions. **Independent** excludes prior feedback. None of these posts comments or casts a vote.
 
-Click **Details** in the progress strip in a review or the queue to see the current stage, elapsed time, budget, investigation topics and locations, agent and tool counts, retries and connection issues. An explicit cancellation, a timeout and an interrupted run have separate labels. **Retry with settings** opens a configurable new attempt. The progress count describes investigations, not verification or delivery. A run without a report does not establish that the code has no issues.
+Click **Details** in the progress strip in a review or the queue to see the current stage, elapsed time, budget, investigation topics and locations, agent and tool counts, retries and connection issues. An explicit cancellation, a timeout and an interrupted run have separate labels. The progress count describes investigations, not verification or delivery. A run without a report does not establish that the code has no issues.
+
+### Recovering an interrupted review
+
+Open **Review queue → Resume / retry…** or the progress strip in the PR. Studio checks the workspace, saved snapshot, original reviewer configuration and completed steps before offering recovery.
+
+- **Resume review** keeps the run ID, original model, effort and pinned inputs. Completed matching steps are restored. Unfinished work restarts at the assignment boundary, not in the middle of a model response. If the only remaining step is saving feedback, the harness reuses the frozen payload and execution identity. The progress panel shows the attempt number and actual restored count.
+- Each resume starts a fresh clock. Expand **New time allowance** to adjust both deadlines. Time spent waiting between attempts is excluded. Agent, tool and experiment limits remain cumulative across the run.
+- **Retry with settings** opens a new review prefilled with the previous choices. **Start fresh** opens a new review with your current defaults. Use these if the PR changed, no work was saved, or you want to switch models. A resume never silently switches to a fresh run.
 
 Open **Agent** to select a run, inspect findings and evidence, and rate individual findings. To revisit a pre-existing evaluation, select its workspace, then **Review history → PR → Agent**. **Evidence** shows the relevant source passages, links and locators, tool results, screenshots, recorded experiments and any supplied tables or bar charts. A recording timestamp or page heading is shown when an exact deep link isn't available.
 
