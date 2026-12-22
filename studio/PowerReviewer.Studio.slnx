@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/platform/">
+    <Project Path="../cli/src/PowerReview.Core/PowerReview.Core.csproj" />
+    <Project Path="../harness/src/PowerReview.Harness/PowerReview.Harness.csproj" />
+    <Project Path="../harness/src/PowerReview.Harness.Articles/PowerReview.Harness.Articles.csproj" />
+    <Project Path="../harness/src/PowerReview.Harness.Sources/PowerReview.Harness.Sources.csproj" />
+    <Project Path="../harness/src/PowerReview.Harness.Copilot/PowerReview.Harness.Copilot.csproj" />
+    <Project Path="../harness/src/PowerReview.Harness.PullRequests/PowerReview.Harness.PullRequests.csproj" />
+    <Project Path="../harness/src/PowerReviewer.Strategies/PowerReviewer.Strategies.csproj" />
+    <Project Path="../harness/src/PowerReviewer/PowerReviewer.csproj" />
+  </Folder>
+  <Project Path="src/Studio.Core/Studio.Core.csproj" />
+  <Project Path="src/PowerReviewer.Studio/PowerReviewer.Studio.csproj" />
+</Solution>

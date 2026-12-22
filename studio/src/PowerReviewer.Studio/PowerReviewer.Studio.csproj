@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Product>PowerReviewer Studio</Product>
+    <Version>0.1.0</Version>
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+    <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
+    <WebDir>$(MSBuildThisFileDirectory)..\..\web</WebDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Studio.Core/Studio.Core.csproj" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+    <WebSource Include="$(WebDir)\src\**\*;$(WebDir)\index.html;$(WebDir)\tsconfig.json" />
+  </ItemGroup>
+  <Target Name="BuildWeb" BeforeTargets="PrepareForBuild" Inputs="$(WebDir)\package-lock.json;$(WebDir)\build.mjs;@(WebSource)" Outputs="$(WebDir)\dist\index.html">
+    <Exec WorkingDirectory="$(WebDir)" Command="npm ci --no-audit --no-fund" Condition="!Exists('$(WebDir)\node_modules\esbuild')" />
+    <Exec WorkingDirectory="$(WebDir)" Command="npm run build" />
+    <Touch Files="$(WebDir)\dist\index.html" />
+  </Target>
+  <Target Name="BundleWeb" AfterTargets="Build" DependsOnTargets="BuildWeb">
+    <ItemGroup><_StudioBundle Include="$(WebDir)\dist\*" /></ItemGroup>
+    <Copy SourceFiles="@(_StudioBundle)" DestinationFolder="$(TargetDir)wwwroot" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishWeb" AfterTargets="Publish" DependsOnTargets="BuildWeb">
+    <ItemGroup><_StudioPublish Include="$(WebDir)\dist\*" /></ItemGroup>
+    <Copy SourceFiles="@(_StudioPublish)" DestinationFolder="$(PublishDir)wwwroot" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

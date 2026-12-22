@@ -367,6 +367,11 @@ public sealed class SessionSummary
     public string Id { get; set; } = "";
     public int PrId { get; set; }
     public string PrTitle { get; set; } = "";
+    public string? Author { get; set; }
+    public int? Iteration { get; set; }
+    public string? Source { get; set; }
+    public bool Mine { get; set; }
+    public int Unread { get; set; }
     public string PrUrl { get; set; } = "";
     public PullRequestStatus PrStatus { get; set; }
     public ProviderType ProviderType { get; set; }

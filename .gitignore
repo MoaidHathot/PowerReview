@@ -58,4 +58,6 @@ project.lock.json
 .dotnet/
 TestResults/
 artifacts/
-
+studio/web/node_modules/
+studio/web/dist/
+studio/web/test-results/
