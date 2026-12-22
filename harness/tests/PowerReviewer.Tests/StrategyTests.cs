@@ -9,7 +9,7 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
     public string Name => "changes";
     private readonly string _root = Directory.CreateTempSubdirectory().FullName;
     private readonly ConcurrentQueue<AgentAssignment> _calls = new();
-    private bool _missing, _peer, _private, _delegate, _readPart, _markdown, _recover, _subset;
+    private bool _missing, _peer, _private, _delegate, _readPart, _markdown, _recover, _subset, _timeout;
     private FindingState _decision = FindingState.Confirmed;
     private string _citation = "order";
     private readonly Location _anchor = new("Orders.cs", 5, 5, "right");
@@ -32,6 +32,7 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
     public async Task<AgentResponse> ExecuteAsync(AgentAssignment assignment, CancellationToken ct)
     {
         _calls.Enqueue(assignment);
+        if (_timeout && assignment.Role == "whole" && assignment.Tools.Length > 0) throw new TimeoutException();
         object result;
         switch (assignment.Role)
         {
@@ -123,6 +124,17 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
         Assert.Equal("whole", Assert.Single(result.Plan.Slices, s => s.Role == "extra").Parent);
         Assert.Single(_calls, a => a.Role == "extra");
         Assert.DoesNotContain(_calls, a => a.Role == "forbidden");
+    }
+
+    [Fact]
+    public async Task TimeoutRecoveryDoesNotReissueToolsOrSilentlyCountUnacknowledgedInputs()
+    {
+        _timeout = _missing = true;
+        var report = await Harness(PlanningMode.WholeOnly).Start(Request).Completion;
+        Assert.Equal(1, report.Usage!.RecoveredWithoutTools);
+        Assert.Empty(_calls.Last(c => c.Role == "whole").Tools);
+        Assert.Contains(report.Coverage, p => p.Part == "docs" && p.State == CoverageState.Outstanding);
+        Assert.Contains("incomplete", report.Summary);
     }
 
     [Fact]

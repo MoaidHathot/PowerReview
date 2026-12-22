@@ -136,6 +136,7 @@ internal static class Program
                 "end" => $"Completed {item.Step}",
                 "restored" => $"Restored {item.Step} from checkpoint",
                 "retry" => $"Retrying {item.Step}",
+                "retry_without_tools" => $"Timed out: retrying {item.Step} on pinned input only",
                 "interrupted" => $"Interrupted {item.Step}",
                 "tool_limit" => $"Tool allowance reached for {item.Step}",
                 "experiment" => $"Running experiment: {item.Step}",

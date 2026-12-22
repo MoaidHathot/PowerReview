@@ -79,7 +79,7 @@ public sealed class ReviewContext : IDisposable
         var events = Run.Events().ToArray();
         int Count(string kind) => events.Count(e => e.Kind == kind);
         return new(Count("agent"), Count("tool"), Count("experiment"), events.Sum(e => e.InputTokens),
-            events.Sum(e => e.OutputTokens), (DateTimeOffset.UtcNow - Header.Started).TotalSeconds);
+            events.Sum(e => e.OutputTokens), (DateTimeOffset.UtcNow - Header.Started).TotalSeconds, Count("recovered_without_tools"));
     }
 
     public Task<TOut> StepAsync<TIn, TOut>(string key, TIn input, IReviewStep<TIn, TOut> step, CancellationToken ct) =>
@@ -133,6 +133,7 @@ public sealed class ReviewContext : IDisposable
             {
                 int used = 0;
                 string? repair = null;
+                bool inputOnly = false;
                 int allowance = Math.Min(Budget.MaxToolsPerAgent, toolLimit ?? Budget.MaxToolsPerAgent);
                 for (int attempt = 0; ; attempt++)
                 {
@@ -143,7 +144,7 @@ public sealed class ReviewContext : IDisposable
                     timeout.CancelAfter(TimeSpan.FromSeconds(Budget.AgentSeconds));
                     var reads = new ConcurrentDictionary<string, bool>();
                     int remaining = Math.Min(allowance - used, Budget.MaxTools - Volatile.Read(ref _calls));
-                    var available = tools && remaining > 0 ? Allowed(role).Select(tool => new AgentTool(tool.Name, tool.Description,
+                    var available = tools && !inputOnly && remaining > 0 ? Allowed(role).Select(tool => new AgentTool(tool.Name, tool.Description,
                         async (args, callToken) =>
                         {
                             int count = Interlocked.Increment(ref used);
@@ -158,6 +159,8 @@ public sealed class ReviewContext : IDisposable
                             return ReviewJson.Write(new { evidence.Id, evidence.Result });
                         })).ToArray() : [];
                     var prompt = instructions + repair;
+                    if (inputOnly) prompt += "\nThe previous attempt timed out. Use only the supplied input. Explicitly report missing evidence, " +
+                        "do not count unexamined parts or confirm claims requiring external verification.";
                     if (available.Length > 0) prompt += $"\nYou have up to {remaining} individual tool calls, including parallel calls. Use the supplied inputs first.";
                     try
                     {
@@ -168,9 +171,18 @@ public sealed class ReviewContext : IDisposable
                             json = json[(line + 1)..^3].Trim();
                         var value = ReviewJson.Read<T>(json);
                         if (validate != null && !validate(value)) throw new JsonException("Invalid assignment result.");
+                        if (inputOnly) Emit("recovered_without_tools", id);
                         return new AgentResult<T>(value, reads.Keys.Order().ToArray(), reads.Values.Any(v => v));
                     }
                     catch (JsonException e) when (attempt >= Options.Retries) { throw new AgentOutputException($"Invalid JSON result from '{id}'.", e); }
+                    catch (Exception e) when (!token.IsCancellationRequested && attempt < Options.Retries && !inputOnly &&
+                        available.Length > 0 && e is OperationCanceledException or TimeoutException)
+                    {
+                        // Never repeat an uncertain external operation. A fresh, tool-free
+                        // assignment still has the pinned parts and must validate its output.
+                        inputOnly = true;
+                        Emit("retry_without_tools", id);
+                    }
                     catch (Exception e) when (attempt < Options.Retries && e is JsonException or HttpRequestException)
                     {
                         if (e is JsonException invalid)

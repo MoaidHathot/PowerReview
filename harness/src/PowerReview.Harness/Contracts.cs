@@ -36,7 +36,7 @@ public sealed record Discussions(long Revision, Feedback[] Items);
 public sealed record Draft(string Finding, string Body, string? ReplyTo = null, bool Reopen = false, string? Previous = null);
 public sealed record DeliveryReceipt(string[] DraftIds, string AssessmentId);
 public sealed record RunUsage(int AgentCalls, int ToolCalls, int Experiments, long InputTokens,
-    long OutputTokens, double ElapsedSeconds);
+    long OutputTokens, double ElapsedSeconds, int RecoveredWithoutTools = 0);
 public sealed record ReviewReport(string RunId, string Reviewer, string Version, string Snapshot, string Conclusion,
     string Summary, ReviewPlan Plan, Coverage[] Coverage, Observation[] Observations, Finding[] Findings,
     Draft[] Drafts, string[] Limitations, long? DiscussionRevision = null, RunUsage? Usage = null, DeliveryReceipt? Receipt = null,

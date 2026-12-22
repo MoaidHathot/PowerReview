@@ -19,7 +19,7 @@ public sealed record RunProgress(int PlannedSlices, int CompletedSlices, string[
             if (e.Kind == "started") active.Clear();
             if (e.Kind == "planned" && int.TryParse(e.Step.Split(' ')[0], out var n)) planned = n;
             if (e.Kind == "agent") active.Add(e.Step); // 'begin' also includes work queued for a slot.
-            if (e.Kind is "end" or "interrupted" or "restored" or "retry") active.Remove(e.Step);
+            if (e.Kind is "end" or "interrupted" or "restored" or "retry" or "retry_without_tools") active.Remove(e.Step);
             if (e.Step.StartsWith("slice-", StringComparison.Ordinal) && int.TryParse(e.Step.AsSpan(6), out _))
             {
                 slices.Add(e.Step);

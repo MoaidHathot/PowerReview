@@ -87,6 +87,8 @@ public static class ReportRenderer
         var body = new StringBuilder().AppendLine($"# {report.Reviewer}: {report.Conclusion}").AppendLine()
             .AppendLine(report.Summary).AppendLine().AppendLine($"Run: `{report.RunId}` · Snapshot: `{report.Snapshot}`").AppendLine();
         foreach (var item in report.Limitations) body.AppendLine("- " + item);
+        if (report.Usage?.RecoveredWithoutTools > 0)
+            body.AppendLine($"- {report.Usage.RecoveredWithoutTools} assignments recovered on pinned input only following a timeout.");
         if (report.FollowUps is { Length: > 0 })
         {
             body.AppendLine().AppendLine("## Previous findings");
