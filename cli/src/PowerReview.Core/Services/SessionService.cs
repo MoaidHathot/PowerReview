@@ -321,6 +321,9 @@ public sealed class SessionService
             }
         }
 
+        if (string.IsNullOrWhiteSpace(newBody)) throw new SessionServiceException("Comment body cannot be empty.");
+        operation.OriginalBody ??= operation.Body;
+        (operation.Edits ??= []).Add(new(Timestamp(), callerAuthor == DraftAuthor.Ai ? "ai" : "human", newBody, _store.Origin));
         operation.Body = newBody;
         operation.UpdatedAt = Timestamp();
         session.History.Add(new(operation.UpdatedAt, "edited", operation.FilePath, session.Iteration.SourceCommit, callerAuthor?.ToString() ?? "human", operationId));

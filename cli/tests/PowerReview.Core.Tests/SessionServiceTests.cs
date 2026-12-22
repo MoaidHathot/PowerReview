@@ -484,6 +484,11 @@ public class SessionServiceTests : IDisposable
         // Verify persisted
         var loaded = _store.Load(sessionId)!;
         Assert.Equal("updated body", loaded.DraftOperations[draftId].Body);
+        Assert.Equal("original", loaded.DraftOperations[draftId].OriginalBody);
+        Assert.Equal("human", Assert.Single(loaded.DraftOperations[draftId].Edits!).Actor);
+        var second = _service.EditDraft(sessionId, draftId, "another edit");
+        Assert.Equal("original", second.OriginalBody);
+        Assert.Equal(2, second.Edits!.Count);
     }
 
     [Fact]

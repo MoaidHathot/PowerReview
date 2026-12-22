@@ -1560,6 +1560,7 @@ internal static partial class CommandBuilder
         return value.ToLowerInvariant() switch
         {
             "like" => CommentReaction.Like,
+            "unlike" => CommentReaction.Unlike,
             _ => null,
         };
     }
@@ -1644,7 +1645,7 @@ internal static partial class CommandBuilder
         var prUrl = PrUrlOption();
         var threadId = new Option<int>("--thread-id") { Description = "Remote thread ID", Required = true };
         var commentId = new Option<int>("--comment-id") { Description = "Remote comment ID", Required = true };
-        var reaction = new Option<string>("--reaction") { Description = "Reaction to apply: like", Required = true };
+        var reaction = new Option<string>("--reaction") { Description = "Reaction to apply: like or unlike", Required = true };
         var note = new Option<string?>("--note") { Description = "Optional rationale shown to the user" };
         var author = new Option<string?>("--author") { Description = "Author type: user or ai" };
         var authorName = new Option<string?>("--author-name") { Description = "Display name for the operation author" };
@@ -1660,7 +1661,7 @@ internal static partial class CommandBuilder
             var url = parseResult.GetValue(prUrl)!;
             var parsedReaction = ParseCommentReaction(parseResult.GetValue(reaction)!);
             if (parsedReaction == null)
-                return CliOutput.WriteUsageError("Invalid reaction. Use: like");
+                return CliOutput.WriteUsageError("Invalid reaction. Use: like or unlike");
 
             try
             {

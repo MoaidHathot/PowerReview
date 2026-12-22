@@ -261,16 +261,33 @@ public sealed partial class ReviewService
         return Regex.IsMatch(path, "^" + glob + "$", RegexOptions.NonBacktracking, TimeSpan.FromMilliseconds(100));
     }
 
+    public async Task<ChangedFile[]> ComparisonFilesAsync(string url, int? from, int? to, CancellationToken ct = default)
+    {
+        var s = ResolveSession(url);
+        if (from == null && (to == null || to == s.Iteration.Id)) return s.Files.ToArray();
+        var end = to ?? s.Iteration.Id ?? throw new ReviewServiceException("Choose a destination iteration.");
+        if (end < 1 || from < 1 || from >= end) throw new ArgumentException("Choose an earlier base iteration.");
+        var history = s.Review.Iterations.Append(s.Iteration).ToList();
+        if (s.LocalReview == null && (history.All(i => i.Id != end) || from != null && history.All(i => i.Id != from)))
+            history = await IterationsAsync(url, ct);
+        var right = history.LastOrDefault(i => i.Id == end) ?? throw new ReviewServiceException("Unknown destination iteration.");
+        var left = from.HasValue ? history.LastOrDefault(i => i.Id == from)?.SourceCommit : right.CommonCommit;
+        if (s.LocalReview == null)
+        {
+            var (_, azure) = await RemoteAsync(url, ct, s);
+            return (await azure.GetIterationChangesAsync(s.PullRequest.Id, end, from ?? 0, ct)).ToArray();
+        }
+        if (left == null || right.SourceCommit == null || s.Git.RepoPath == null) throw new ReviewServiceException("Local iteration unavailable.");
+        return (await GitChangesAsync(s.Git.RepoPath, left, right.SourceCommit, ct)).ToArray();
+    }
+
     public async Task<DiffView> GetDiffViewAsync(string url, string path, bool sinceReview = false, int? from = null,
         int? to = null, string? agent = null, CancellationToken ct = default)
     {
         var s = ResolveSession(url);
         var file = FindChangedFile(s, path);
-        if (file == null && to.HasValue && s.LocalReview == null)
-        {
-            var (_, remote) = await RemoteAsync(url, ct, s);
-            file = (await remote.GetIterationChangesAsync(s.PullRequest.Id, to.Value, 0, ct)).Find(f => f.Path == path);
-        }
+        if (from.HasValue || to.HasValue && to != s.Iteration.Id)
+            file = (await ComparisonFilesAsync(url, from, to, ct)).FirstOrDefault(f => f.Path == path);
         if (file == null) throw new ReviewServiceException("File not found in this review.");
         var dir = s.Git.RepoPath ?? s.Git.WorktreePath;
         IterationMeta At(int id) => s.Review.Iterations.LastOrDefault(i => i.Id == id)

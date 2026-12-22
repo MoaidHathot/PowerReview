@@ -91,13 +91,13 @@ public sealed class ThreadTools
 
     [McpServerTool, Description(
         "Create a draft operation to react to a comment after user approval. " +
-        "This does not update the remote provider directly. Currently supported reaction: like.")]
+        "This does not update the remote provider directly. Supported reactions: like, unlike.")]
     public static string DraftCommentReaction(
         SessionService sessionService,
         [Description("The pull request URL")] string prUrl,
         [Description("The remote thread ID containing the comment")] int threadId,
         [Description("The remote comment ID to react to")] int commentId,
-        [Description("Reaction to apply after approval. Supported: like")] string reaction,
+        [Description("Reaction to apply after approval. Supported: like, unlike")] string reaction,
         [Description("Optional rationale shown to the user before approval")] string? reason = null,
         [Description("Optional name identifying this agent")] string? agentName = null, string? clientOperationId = null)
     {
@@ -106,7 +106,8 @@ public sealed class ThreadTools
             var parsedReaction = reaction.ToLowerInvariant() switch
             {
                 "like" => CommentReaction.Like,
-                _ => throw new ArgumentException($"Invalid reaction: '{reaction}'. Use: like"),
+                "unlike" => CommentReaction.Unlike,
+                _ => throw new ArgumentException($"Invalid reaction: '{reaction}'. Use: like, unlike"),
             };
 
             var sessionId = ToolHelpers.ResolveSessionId(prUrl);

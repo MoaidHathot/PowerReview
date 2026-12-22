@@ -50,6 +50,7 @@ public enum DraftOperationType
 public enum CommentReaction
 {
     Like,
+    Unlike,
 }
 
 /// <summary>

@@ -68,6 +68,12 @@ public class DraftOperation
     [JsonPropertyName("body")]
     public string? Body { get; set; }
 
+    [JsonPropertyName("original_body")]
+    public string? OriginalBody { get; set; }
+
+    [JsonPropertyName("edits")]
+    public List<DraftEdit>? Edits { get; set; }
+
     [JsonPropertyName("thread_id")]
     public int? ThreadId { get; set; }
 
@@ -129,3 +135,5 @@ public class DraftOperation
     [JsonIgnore]
     public bool IsAiAuthored => Author == DraftAuthor.Ai;
 }
+
+public sealed record DraftEdit(string At, string Actor, string Body, ReviewOrigin Origin);

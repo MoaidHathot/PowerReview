@@ -213,6 +213,11 @@ public class WorkspaceTests : IDisposable
         await File.WriteAllTextAsync(a, "a3\n");
         await File.WriteAllTextAsync(b, "b3\n");
         await _reviews.RefreshAsync(url);
+        var changedInSecond = await _reviews.ComparisonFilesAsync(url, initial.Iteration.Id, next.Iteration.Id);
+        Assert.Equal("a b.txt", Assert.Single(changedInSecond).Path);
+        var historic = await _reviews.GetDiffViewAsync(url, "a b.txt", from: initial.Iteration.Id, to: next.Iteration.Id);
+        Assert.Equal("a1\n", historic.Left.Text!.ReplaceLineEndings("\n"));
+        Assert.Equal("a2\n", historic.Right.Text!.ReplaceLineEndings("\n"));
         Assert.Equal("a2\n", (await _reviews.GetDiffViewAsync(url, "a b.txt", true)).Left.Text!.ReplaceLineEndings("\n"));
         Assert.Equal("b1\n", (await _reviews.GetDiffViewAsync(url, "b.txt", true)).Left.Text!.ReplaceLineEndings("\n"));
         Assert.Throws<SessionServiceException>(() => _drafts.CreateDraftBatch(initial.Id,

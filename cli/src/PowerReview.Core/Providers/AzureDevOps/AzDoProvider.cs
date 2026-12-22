@@ -514,6 +514,11 @@ public sealed partial class AzDoProvider : IProvider
 
     public async Task SetCommentReactionAsync(int prId, int threadId, int commentId, CommentReaction reaction, CancellationToken ct = default)
     {
+        if (reaction == CommentReaction.Unlike)
+        {
+            await DeleteRequestAsync($"/pullrequests/{prId}/threads/{threadId}/comments/{commentId}/likes", ct);
+            return;
+        }
         if (reaction != CommentReaction.Like)
             throw new NotSupportedException($"Unsupported comment reaction: {reaction}");
 

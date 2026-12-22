@@ -419,7 +419,13 @@ public sealed partial class ReviewService
                 if (!operation.Reaction.HasValue)
                     throw new ReviewServiceException($"Draft operation {operationId} is missing reaction.");
                 await provider.SetCommentReactionAsync(session.PullRequest.Id, operation.ThreadId.Value, operation.CommentId.Value, operation.Reaction.Value, ct);
-                return _ => { };
+                return s =>
+                {
+                    if (s.LocalIdentity is not { Id.Length: > 0 } me) return;
+                    var likes = s.Threads.Items.FirstOrDefault(t => t.Id == operation.ThreadId)?.Comments.FirstOrDefault(c => c.Id == operation.CommentId)?.Likes;
+                    likes?.RemoveAll(p => p.Id == me.Id);
+                    if (operation.Reaction == CommentReaction.Like) likes?.Add(new() { Id = me.Id, Name = me.DisplayName ?? "Me" });
+                };
             default: throw new ReviewServiceException("Unknown operation type.");
         }
     }

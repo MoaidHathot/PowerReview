@@ -14,6 +14,20 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
     private readonly DiscoveryStore _cache = new(config);
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
+    /// <summary>Resolve a PR even if it is outside the current inbox or already completed.</summary>
+    public async Task<(string Url, string Status)> ResolveByIdAsync(string organization, int id, CancellationToken ct = default)
+    {
+        if (id < 1) throw new ArgumentOutOfRangeException(nameof(id));
+        var profile = connections.Resolve(organization);
+        var client = connections.Connect(organization, "", "", await connections.AuthenticateAsync(organization, ct));
+        var pr = await client.ByIdAsync(id, ct);
+        var project = pr.Repository?.Project?.Name;
+        var repo = pr.Repository?.Name;
+        if (pr.PullRequestId != id || string.IsNullOrWhiteSpace(project) || string.IsNullOrWhiteSpace(repo))
+            throw new ReviewServiceException("Azure did not return a unique project and repository for this PR.");
+        return ($"{profile.Collection}/{Uri.EscapeDataString(project)}/_git/{Uri.EscapeDataString(repo)}/pullrequest/{id}", pr.Status ?? "unknown");
+    }
+
     public async Task<InboxItem?> FindCachedAsync(string url, CancellationToken ct, string channel = "default")
     {
         var parsed = UrlParser.Parse(url) ?? throw new ArgumentException("Invalid PR URL.");
