@@ -11,6 +11,8 @@ import {
   GitBranch,
   Sparkles,
   Bookmark,
+  Archive,
+  ArchiveRestore,
   Layers,
   Sun,
   Moon,
@@ -60,6 +62,7 @@ const empty: Feed = {
   items: [],
   sessions: [],
   available_repositories: [],
+  dismissed: [],
   visits: {},
   documents: [],
   states: {},
@@ -70,6 +73,7 @@ const nav = [
   ['My pull requests', GitPullRequest],
   ['Review history', FolderClock],
   ['Saved', Bookmark],
+  ['Dismissed', Archive],
   ['Local files', FileText],
   ['Review queue', Layers],
 ] as const
@@ -270,14 +274,31 @@ function App() {
     setFeed((f) => ({ ...f, visits: { ...f.visits, [row.url]: v } }))
     if (!row.session) refresh(false)
   }
+  const dismiss = async (reviews: Row[], restore: boolean) => {
+    const version = generation.current
+    const urls = reviews.map((r) => r.url)
+    const dismissed = await api<Feed['dismissed']>(restore ? 'restore_inbox' : 'dismiss', { urls })
+    if (version !== generation.current) return
+    setFeed((f) => ({ ...f, dismissed }))
+    choose([])
+    notify(
+      restore
+        ? 'Dismissal cleared.'
+        : 'Dismissed until a new @mention or direct review request. Restore from Dismissed.',
+    )
+    refresh(false)
+  }
   // Saved sessions can contribute rows even when a PR isn't in discovery. Apply
   // the current preference after the merge, including during a remote refresh.
   const rules = setup?.settings.inbox_repositories
   const visible = repositoryVisibility(rules)
+  const dismissed = new Set(feed.dismissed.map((d) => d.url))
+  const dismissedPage = page === 'Dismissed'
   const inbox = all.filter(
     (r) =>
       !r.local &&
       !r.mine &&
+      !dismissed.has(r.url) &&
       visible(r.repositoryKey) &&
       (!['completed', 'abandoned'].includes(r.status) || r.unread > 0),
   )
@@ -287,11 +308,13 @@ function App() {
       ? all.filter((r) => r.mine)
       : page === 'Saved'
         ? all.filter((r) => r.saved)
-        : page === 'Local files'
-          ? all.filter((r) => r.local)
-          : page === 'Review history'
-            ? all.filter((r) => r.session)
-            : inbox
+        : dismissedPage
+          ? all.filter((r) => dismissed.has(r.url))
+          : page === 'Local files'
+            ? all.filter((r) => r.local)
+            : page === 'Review history'
+              ? all.filter((r) => r.session)
+              : inbox
   const filtered = source.filter((r) =>
     `${r.title} ${r.author} ${r.repo} ${r.number}`.toLowerCase().includes(query.toLowerCase()),
   )
@@ -386,13 +409,15 @@ function App() {
               </select>
             </div>
             <span className="overline">Review</span>
-            {nav.map(([name, Icon], i) => (
+            {nav.map(([name, Icon]) => (
               <button key={name} className={page === name ? 'active' : ''} onClick={() => navigate(name)}>
                 <Icon />
                 {name}
-                {i === 0 ? (
+                {name === 'Inbox' ? (
                   <span className="count">{inbox.length}</span>
-                ) : i === 5 && queue.length ? (
+                ) : name === 'Dismissed' && dismissed.size ? (
+                  <span className="subcount">{dismissed.size}</span>
+                ) : name === 'Review queue' && queue.length ? (
                   <span className="count">{queue.length}</span>
                 ) : null}
               </button>
@@ -646,7 +671,7 @@ function App() {
                           </button>
                           <div className="person">
                             <Avatar name={r.author || r.repo} size={26} />
-                            <span className="crop">{r.author || 'Saved session'}</span>
+                            <span className="crop">{r.author || (r.session ? 'Saved session' : '—')}</span>
                           </div>
                           <VoteSummary row={r} />
                           <button
@@ -705,14 +730,28 @@ function App() {
                             >
                               <Sparkles />
                             </button>
-                            {r.session && (
+                            {page === 'Inbox' || dismissedPage ? (
                               <button
-                                className="icon danger"
-                                title="Discard session"
-                                onClick={() => setDiscard([r])}
+                                className="icon"
+                                title={
+                                  dismissedPage
+                                    ? 'Restore to inbox'
+                                    : 'Dismiss from inbox until a new @mention or direct review request'
+                                }
+                                onClick={() => dismiss([r], dismissedPage).catch(report)}
                               >
-                                <Trash2 />
+                                {dismissedPage ? <ArchiveRestore /> : <Archive />}
                               </button>
+                            ) : (
+                              r.session && (
+                                <button
+                                  className="icon danger"
+                                  title="Discard session"
+                                  onClick={() => setDiscard([r])}
+                                >
+                                  <Trash2 />
+                                </button>
+                              )
                             )}
                           </div>
                         </div>
@@ -735,6 +774,8 @@ function App() {
                             >
                               Clear filters
                             </button>
+                          ) : dismissedPage ? (
+                            'Dismissed PRs return when you are mentioned again or added as a reviewer.'
                           ) : (
                             <>
                               Open a PR or choose a local file to get started.
@@ -759,11 +800,21 @@ function App() {
                         <b>{picked.length} selected</b>
                         <button onClick={() => choose([])}>Clear</button>
                         <span className="grow" />
-                        {removable.length > 0 && (
-                          <button className="outline danger" onClick={() => setDiscard(removable)}>
-                            <Trash2 />
-                            Discard {removable.length} {removable.length === 1 ? 'session' : 'sessions'}
+                        {page === 'Inbox' || dismissedPage ? (
+                          <button
+                            className="outline"
+                            onClick={() => dismiss(picked, dismissedPage).catch(report)}
+                          >
+                            {dismissedPage ? <ArchiveRestore /> : <Archive />}
+                            {dismissedPage ? 'Restore to inbox' : 'Dismiss from inbox'}
                           </button>
+                        ) : (
+                          removable.length > 0 && (
+                            <button className="outline danger" onClick={() => setDiscard(removable)}>
+                              <Trash2 />
+                              Discard {removable.length} {removable.length === 1 ? 'session' : 'sessions'}
+                            </button>
+                          )
                         )}
                         <button className="primary" onClick={() => run(picked)}>
                           <Sparkles />

@@ -36,6 +36,8 @@ public sealed partial class StudioDesk
             case "models": return await ModelsAsync(_files.Reviewer.Resolve(p.Optional("profile") ?? _files.Reviewer.DefaultProfile), Flag(p,"reload"), ct);
             case "inbox": return await InboxAsync(Flag(p, "refresh"), ct);
             case "inbox_iterations": return await InboxIterationsAsync(ct);
+            case "dismiss": return SetDismissed(Value<string[]>(p, "urls"), true);
+            case "restore_inbox": return SetDismissed(Value<string[]>(p, "urls"), false);
             case "resolve": return await ResolveAsync(p.Required("reference"), p.Optional("organization"), ct);
             case "document": return await RegisterDocumentAsync(p.Required("path"), ct);
             case "local":

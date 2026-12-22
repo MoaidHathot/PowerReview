@@ -57,8 +57,10 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private static string RepositoryKey(string organization, string project, string name) => $"{organization.TrimEnd('/')}/{project}/{name}";
     private static string RepositoryKey(InboxItem i) => RepositoryKey(i.Organization, i.Project, i.Repository);
     private static string RepositoryKey(SessionSummary s) => RepositoryKey(s.Organization, s.Project, s.Repository);
-    private bool ShowInInbox(InboxItem i) => Settings.InboxRepositories?.Shows(RepositoryKey(i)) != false;
-    private bool ShowInInbox(SessionSummary s) => Settings.InboxRepositories?.Shows(RepositoryKey(s)) != false;
+    private bool ShowInInbox(InboxItem i) => Settings.InboxRepositories?.Shows(RepositoryKey(i)) != false &&
+        !_dismissed.ContainsKey(PrKey(i.Organization, i.Id));
+    private bool ShowInInbox(SessionSummary s) => Settings.InboxRepositories?.Shows(RepositoryKey(s)) != false &&
+        !_dismissed.ContainsKey(PrKey(s.Organization, s.PrId));
 
     private async Task<object> InitAsync()
     {
@@ -85,6 +87,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
         try
         {
             var items = new List<InboxItem>();
+            var removed = new List<DiscoveryEvent>();
             var warnings = new List<string>();
             var sessions = _sessions.List();
             var scopes = Projects();
@@ -94,6 +97,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 {
                     var data = await _inbox.DiscoverAsync(new(org, project, Refresh: refresh ? "adaptive" : "cached"), ct);
                     items.AddRange(data.Items);
+                    removed.AddRange(data.Events.Where(e => e.Type == "no_longer_eligible"));
                     warnings.AddRange(data.Warnings);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested) { warnings.Add(ex.Message); }
@@ -112,6 +116,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 .GroupBy(s => (s.Organization.ToUpperInvariant(), s.PrId)).ToDictionary(g => g.Key, g => g.First());
             items = items.Select(i => known.TryGetValue((i.Organization.ToUpperInvariant(), i.Id), out var saved)
                 ? i with { Url = saved.PrUrl } : i).DistinctBy(i => i.Url, StringComparer.OrdinalIgnoreCase).ToList();
+            CheckDismissals(items, removed, sessions);
             var states = _files.Read<Dictionary<string, string>>("remote-status", []);
             if (refresh)
             {
@@ -169,7 +174,8 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 .ToDictionary(i => i.Url, i => counts[i.Url].Count);
             // My pull requests still needs authored items. History and Saved need every session.
             items.RemoveAll(i => !ShowInInbox(i) && !i.Reasons.Any(r => r is "mine" or "author" or "authored"));
-            return new { items, sessions, availableRepositories, visits = _files.Visits, documents = _files.Documents.Values, states, iterations,
+            return new { items, sessions, availableRepositories, dismissed = _dismissed.Values,
+                visits = _files.Visits, documents = _files.Documents.Values, states, iterations,
                 refreshed = refresh, warnings = warnings.Distinct().ToArray() };
         }
         finally { _refresh.Release(); }

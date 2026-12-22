@@ -133,6 +133,17 @@ export type Inbox = {
   items: any[]
   sessions: any[]
   available_repositories: string[]
+  dismissed: {
+    url: string
+    organization: string
+    project: string
+    repository: string
+    id: number
+    title: string
+    author?: string
+    created?: string
+    at: string
+  }[]
   documents: any[]
   visits: Record<string, any>
   states: Record<string, string>
@@ -316,6 +327,31 @@ export function rows(data: Inbox): Row[] {
   const all = new Map<string, Row>()
   const key = (r: { organization: string; project: string; repository: string }) =>
     `${r.organization.replace(/\/+$/, '')}/${r.project}/${r.repository}`
+  // A dismissed PR need not have a saved session or still match discovery.
+  for (const d of data.dismissed) {
+    if (data.items.some((pr) => pr.url === d.url)) continue
+    all.set(d.url, {
+      url: d.url,
+      title: d.title,
+      number: d.id,
+      repo: d.repository,
+      repositoryKey: key(d),
+      project: d.project,
+      author: d.author || '',
+      created: d.created,
+      reasons: [],
+      unread: 0,
+      status: 'dismissed',
+      touched: d.at,
+      saved: false,
+      local: false,
+      session: false,
+      changed: false,
+      mine: false,
+      draftCount: 0,
+      fresh: false,
+    })
+  }
   for (const s of data.sessions) {
     const v = data.visits[s.pr_url]
     all.set(s.pr_url, {

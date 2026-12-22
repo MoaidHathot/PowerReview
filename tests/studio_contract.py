@@ -420,6 +420,22 @@ def repository_ui(page,click,screen):
     row(4569).wait_for();assert not row(4242).count()
 
 
+def dismissal_ui(page,click,screen):
+    def row(number):return page.locator('.pr-row').filter(has_text='#'+str(number))
+    row(4242).get_by_title('Dismiss from inbox',exact=False).click()
+    row(4242).wait_for(state='detached')
+    row(4567).locator('input').check();row(4569).locator('input').check();click('Dismiss from inbox')
+    row(4569).wait_for(state='detached');assert page.locator('.subject').count()==2
+    page.reload();row(4570).wait_for();assert not row(4242).count() and not row(4567).count()
+    click('Saved');row(4242).wait_for()
+    page.locator('.sidebar button',has_text='Dismissed').click()
+    row(4567).wait_for();assert page.locator('.subject').count()==3
+    screen('dismissed');row(4242).get_by_title('Restore to inbox').click()
+    row(4242).wait_for(state='detached')
+    page.locator('.sidebar button',has_text='Inbox').first.click()
+    row(4242).wait_for();assert not row(4569).count()
+
+
 def inbox_contract(root,env):
     """Exercise a real workspace, saved session and cached Azure discovery, offline."""
     work=root/'inbox-test';cfg=work/'PowerReview';studio=cfg/'studio'
@@ -439,8 +455,10 @@ def inbox_contract(root,env):
         counts[url]=dict(commit='abc',count=7)
         return dict(Url=url,Organization=org,Project=project,Repository=repo,Id=number,Title=f'Review {repo} in {project}',Author='Alex',
             Created='2026-10-15T15:00:00Z',MyId='me',Reasons=reasons,Unread=unread,Commit='abc')
-    items=[pr(4567,'Commerce',reasons=['required','rereview'],unread=5),pr(4568,'Commerce',reasons=['mine']),
+    items=[pr(4567,'Commerce',reasons=['assigned','mentioned','required','rereview'],unread=5),pr(4568,'Commerce',reasons=['mine']),
            pr(4569,'Orders'),pr(4570,'Commerce',projects[1]),pr(4571,'Commerce',projects[2])]
+    old=dict(ThreadId=12,CommentId=1,At='2020-10-01T00:00:00Z',Author='Alex',Url=items[0]['Url'])
+    items[0]['Mentions']=[old]
     db=cfg/'discovery/inbox.db'
     with sqlite3.connect(db) as con:
         con.execute('CREATE TABLE projects(channel,org COLLATE NOCASE,project COLLATE NOCASE,owner,version,snapshot,PRIMARY KEY(channel,org,project))')
@@ -483,6 +501,31 @@ def inbox_contract(root,env):
         assert {i['id'] for i in d.request('inbox')['items']}=={4568,4569}
         d.request('settings',settings=dict(legacy,inbox_repositories=dict(exclude=[])))
         assert len(d.request('inbox')['items'])==5
+        if '--browser' in sys.argv:browser(d,url,None,CAPTURES,scenario=dismissal_ui)
+        else:d.request('dismiss',urls=[items[0]['Url'],items[2]['Url']])
+    finally:d.close()
+    d=Desk(env)
+    try:
+        def discover(number,**updates):
+            with sqlite3.connect(db) as con:
+                snap=json.loads(con.execute('SELECT snapshot FROM projects WHERE org="example" AND project="team"').fetchone()[0])
+                snap['Items'][str(number)].update(updates)
+                con.execute('UPDATE projects SET snapshot=? WHERE org="example" AND project="team"',(json.dumps(snap),))
+            con.close()
+            return {r['id'] for r in d.request('inbox')['dismissed']}
+        assert len(d.request('inbox',refresh=True)['dismissed'])==2
+        assert {i['id'] for i in d.request('inbox')['items']}=={4568,4570,4571}
+        # An edit to an old mention, the existing assignment and ordinary replies don't bring it back.
+        later='2099-01-01T00:00:00Z'
+        assert discover(4567,ObservedAt=later,Mentions=[dict(old,At=later)],Commit='new',Unread=8)=={4567,4569}
+        assert discover(4569,ObservedAt=later,Reasons=['team','required','replies'])=={4567,4569}
+        assert discover(4569,Reasons=['assigned'],Stale=True)=={4567,4569}
+        assert discover(4569,Stale=False)=={4567}
+        assert not discover(4567,Mentions=[old,dict(old,CommentId=2,At=later)])
+        d.request('dismiss',urls=[items[0]['Url']])
+        assert discover(4567,Reasons=['team'],Mentions=[])=={4567}
+        assert not discover(4567,ObservedAt='2099-01-02T00:00:00Z',Reasons=['assigned'])
+        assert d.request('open',url=url)['saved']
     finally:d.close()
 
 
