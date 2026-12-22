@@ -72,6 +72,9 @@ public sealed partial class VerifiedReview
             }
             output.Add(draft);
         }
+        var proposed = output.Where(d => d.ReplyTo == null).Select(d => d.Finding).ToHashSet();
+        output.RemoveAll(d => d.ReplyTo == null && findings.Single(f => f.Id == d.Finding).Relations
+            .Any(r => r.Kind == "covered_by" && proposed.Contains(r.Target)));
         if (output.Count > 100) limits.Enqueue("render: draft limit reached; inspect remaining findings privately.");
         return output.Take(100).ToArray();
     }

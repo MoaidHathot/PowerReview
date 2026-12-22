@@ -9,7 +9,7 @@ public sealed record StrategySettings(PlanningMode Planning = PlanningMode.Adapt
     Specialist[]? Specialists = null, bool ArticleReview = true, bool IntegrationPass = true,
     bool SemanticReconciliation = true, bool ReplyWithEvidence = false,
     double MinimumConfidence = 0.75, Severity MinimumSeverity = Severity.Low, EditorialStep[]? Editorial = null,
-    bool FollowUp = true, bool ReproducePreviousExperiments = false);
+    bool FollowUp = true, bool ReproducePreviousExperiments = false, int MaxRecoverySlices = 4);
 
 /// <summary>Small, bounded inverted index for planning hints. Edges are suggestions,
 /// never proof of a dependency or authority to omit an isolated part.</summary>

@@ -32,12 +32,15 @@ public sealed partial class VerifiedReview
                     groups.Values.Select(g => new { g[0].Id, g[0].Concern }), ct, tools: false,
                     validate: a => a.Pairs.All(p => p != null && p.First != p.Second && groups.ContainsKey(p.First) && groups.ContainsKey(p.Second)));
                 relations.AddRange(answers.Value.Pairs.Where(p => p.Kind is "duplicate_of" or "corroborates" or "contradicts" or "related_to" or "caused_by"));
+                var roots = groups.Keys.ToDictionary(id => id);
                 foreach (var link in relations.Where(p => p.Kind is "duplicate_of" or "corroborates"))
                 {
-                    if (!groups.TryGetValue(link.First, out var primary) || !groups.TryGetValue(link.Second, out var duplicate)) continue;
-                    if (relations.Any(r => r.Kind == "contradicts" && (r.First == link.Second || r.Second == link.Second))) continue;
-                    primary.AddRange(duplicate);
-                    groups.Remove(link.Second);
+                    string first = roots[link.First], second = roots[link.Second];
+                    if (first == second || relations.Any(r => r.Kind == "contradicts" &&
+                        (roots[r.First] == first && roots[r.Second] == second || roots[r.First] == second && roots[r.Second] == first))) continue;
+                    groups[first].AddRange(groups[second]);
+                    groups.Remove(second);
+                    foreach (var id in roots.Where(p => p.Value == second).Select(p => p.Key).ToArray()) roots[id] = first;
                 }
             }
             catch (Exception e) when (Recoverable(e)) { limits.Enqueue("reconcile: " + e.GetType().Name); }
@@ -76,7 +79,9 @@ public sealed partial class VerifiedReview
                 };
                 var answer = await context.AskAsync<Verification>("verify:" + id, "verifier", Boundary + "\n" +
                     "Try to disprove this proposed finding and its fix. Verify the concrete input, surrounding contract and applicable revision. " +
-                    "Consider contrary evidence. Confirm only if the PRIMARY claim, consequence, location and any proposed replacement are justified. " +
+                    "Trace whether a real caller can trigger it, or cite an explicit violated contract. A different implementation, " +
+                    "a missing convenience or a hypothetical future requirement is insufficient. Consider contrary evidence. " +
+                    "Confirm only if the PRIMARY claim, consequence, location and any proposed replacement are justified. " +
                     "Votes are not proof. Use state confirmed, dismissed, lead (uncertain) or question (missing requirement). " +
                     "Return exactly one object with state (string), reason (short factual string), confidence (number between 0 and 1) " +
                     "and evidence (array of exact existing part IDs or tool observation IDs, not paths or objects). " +
@@ -107,7 +112,48 @@ public sealed partial class VerifiedReview
                 return new(id, concern, FindingState.Lead, "Verification incomplete.", 0, ids, edges.ToArray(), restricted);
             }
         }
-        return await Task.WhenAll(groups.Values.Select(Verify));
+        var verified = await Task.WhenAll(groups.Values.Select(Verify));
+        if (!_settings.SemanticReconciliation) return verified;
+        return await ConsolidateAsync(context, verified, limits, ct);
+    }
+
+    // Keep separate evidence and scores when one verified comment already explains
+    // a narrower issue. Only a positive, directional decision suppresses delivery.
+    private static async Task<Finding[]> ConsolidateAsync(ReviewContext context, Finding[] findings,
+        ConcurrentQueue<string> limits, CancellationToken ct)
+    {
+        var ready = findings.Where(f => f.State == FindingState.Confirmed && !f.Private).ToArray();
+        var pairs = (from a in ready from b in ready
+                     where string.CompareOrdinal(a.Id, b.Id) < 0 && a.Concern.Location.Resource == b.Concern.Location.Resource &&
+                         a.Concern.Location.Aspect == b.Concern.Location.Aspect &&
+                         (a.Concern.Location.Start == b.Concern.Location.Start || a.Relations.Any(r => r.Kind == "related_to" && b.Observations.Contains(r.Target)))
+                     select (a.Id, Other: b.Id)).ToArray();
+        if (pairs.Length == 0) return findings;
+        var candidates = ready.Where(f => pairs.Any(p => p.Id == f.Id || p.Other == f.Id)).Select(f => new { f.Id, f.Concern, f.Reason });
+        try
+        {
+            var result = await context.AskAsync<Links>("consolidate", "reconciler", Boundary + "\n" +
+                "Compare verified recommendations, including narrower subsets of broader findings. Return kind covered_by ONLY if " +
+                "the SECOND fully describes the first's failure and fixing the second also fixes the first. Keep different causes and " +
+                "independent remedies separate. Shared lines or topics are insufficient. Prefer the most complete explanation.",
+                new { candidates, pairs = pairs.Select(p => new[] { p.Id, p.Other }) }, ct, tools: false,
+                validate: answer => answer.Pairs.All(l => l != null && pairs.Any(p =>
+                    p.Id == l.First && p.Other == l.Second || p.Id == l.Second && p.Other == l.First)));
+            var representatives = new HashSet<string>();
+            var covered = new Dictionary<string, Relation>();
+            foreach (var pair in result.Value.Pairs.Where(l => l.Kind == "covered_by" && !string.IsNullOrWhiteSpace(l.Reason)))
+            {
+                if (covered.ContainsKey(pair.Second) || representatives.Contains(pair.First)) continue;
+                if (covered.TryAdd(pair.First, new("covered_by", pair.Second, pair.Reason))) representatives.Add(pair.Second);
+            }
+            return findings.Select(f => covered.TryGetValue(f.Id, out var link)
+                ? f with { Relations = [.. f.Relations, link] } : f).ToArray();
+        }
+        catch (Exception e) when (Recoverable(e))
+        {
+            limits.Enqueue("consolidate: " + e.GetType().Name);
+            return findings;
+        }
     }
 
     private async Task<Finding[]> ReconcileDiscussionsAsync(ReviewContext context, Finding[] findings, Feedback[] feedback,

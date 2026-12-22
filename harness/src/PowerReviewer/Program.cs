@@ -131,6 +131,7 @@ internal static class Program
             {
                 "agent" => $"Running {item.Step}",
                 "planned" => $"Planned {item.Step} and an independent whole-subject pass",
+                "recovering" => $"Recovering {item.Step}",
                 "end" => $"Completed {item.Step}",
                 "restored" => $"Restored {item.Step} from checkpoint",
                 "retry" => $"Retrying {item.Step}",

@@ -18,7 +18,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
     public VerifiedReview(StrategySettings? settings = null, IEnumerable<IReviewStep<Draft, Draft>>? transforms = null)
     {
         _settings = settings ?? new();
-        if (_settings.SliceChars < 1000 || _settings.MinimumConfidence is < 0 or > 1)
+        if (_settings.SliceChars < 1000 || _settings.MinimumConfidence is < 0 or > 1 || _settings.MaxRecoverySlices is < 0 or > 16)
             throw new ArgumentException("Invalid slice size or confidence threshold.");
         _transforms = transforms?.ToArray() ?? [];
     }
@@ -37,7 +37,8 @@ public sealed partial class VerifiedReview : IReviewStrategy
         Skip speculative style nits. Use aspect right for new code, left for removed code, text for articles.
         Use a replacement only for an exact, complete replacement of the cited new lines. Cite part or tool evidence IDs.
         If delegate_to contains roles, you may request focused child investigations in delegations, giving each its role, topic and part IDs.
-        Return only IDs actually examined in examined. Zero concerns is a valid result.
+        Review every item supplied in parts. In examined, return all IDs you actually inspected including those with no issue.
+        Do not count previews, paths or IDs you saw only in the map. Zero concerns is a valid result.
         """;
 
     private static bool Valid(Inspection result) => result.Examined.All(id => !string.IsNullOrWhiteSpace(id)) &&
@@ -231,6 +232,23 @@ public sealed partial class VerifiedReview : IReviewStrategy
             plan = plan with { Slices = [.. plan.Slices, .. children] };
             wave = await Task.WhenAll(children.Select((s, i) => SliceAsync(s, start + i, depth)));
             passes = [.. passes, .. wave];
+        }
+        // One bounded recovery wave. A successful assignment alone never establishes
+        // coverage: the replacement must acknowledge the supplied IDs too.
+        if (_settings.MaxRecoverySlices > 0 && _settings.Planning != PlanningMode.WholeOnly)
+        {
+            var outstanding = map.Parts.Where(p => !examined.ContainsKey(p.Id)).Select(p => p.Id);
+            int start = plan.Slices.Length;
+            var recovery = map.Pack(outstanding, "Review outstanding parts omitted by earlier passes. Inspect each supplied part, " +
+                "return each inspected ID even if no issue was found, and identify any cross-part behavior.", "coverage")
+                .Take(_settings.MaxRecoverySlices).Select(s => s with { Parent = "coverage" }).ToArray();
+            if (recovery.Length > 0)
+            {
+                context.Emit("recovering", $"{recovery.Sum(s => s.Parts.Length)} outstanding parts");
+                plan = plan with { Slices = [.. plan.Slices, .. recovery] };
+                var recovered = await Task.WhenAll(recovery.Select((s, i) => SliceAsync(s, start + i, context.Budget.MaxDelegationDepth)));
+                passes = [.. passes, .. recovered];
+            }
         }
         if (_settings.IntegrationPass && plan.Slices.Length > 1)
         {

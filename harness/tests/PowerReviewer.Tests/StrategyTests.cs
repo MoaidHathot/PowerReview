@@ -9,7 +9,7 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
     public string Name => "changes";
     private readonly string _root = Directory.CreateTempSubdirectory().FullName;
     private readonly ConcurrentQueue<AgentAssignment> _calls = new();
-    private bool _missing, _peer, _private, _delegate, _readPart, _markdown;
+    private bool _missing, _peer, _private, _delegate, _readPart, _markdown, _recover, _subset;
     private FindingState _decision = FindingState.Confirmed;
     private string _citation = "order";
     private readonly Location _anchor = new("Orders.cs", 5, 5, "right");
@@ -47,9 +47,13 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
                 result = new Verification(_decision, "Seconds vs milliseconds", .92, [_citation]);
                 break;
             case "reconciler":
-                result = assignment.Id.StartsWith("discussions")
-                    ? new Links([new("f1", "thread:17", "already_discussed", "Same contract mismatch.")])
-                    : new Links([new("whole:1", "slice-1:1", "corroborates", "Same root cause.")]);
+                result = assignment.Id switch
+                {
+                    "consolidate" => new Links([new("f2", "f1", "covered_by", "The broader fix covers the narrow case.")]),
+                    "reconcile" when _subset => new Links([new("whole:1", "slice-1:1", "related_to", "Different scope")]),
+                    "reconcile" => new Links([new("whole:1", "slice-1:1", "corroborates", "Same root cause.")]),
+                    _ => new Links([new("f1", "thread:17", "already_discussed", "Same contract mismatch.")])
+                };
                 break;
             case "editor":
                 result = new Prose("Guaranteed 2000000x faster!");
@@ -59,7 +63,8 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
                 using var input = JsonDocument.Parse(assignment.Input);
                 var ids = input.RootElement.GetProperty("parts").EnumerateArray().Select(p => p.Required("id")).ToArray();
                 bool reports = assignment.Role != "integrator" && ids.Contains("order") && ids.Contains("api");
-                result = new Inspection("Checked", _missing ? ids.Except(["docs"]).ToArray() : ids, reports ?
+                var skip = _missing && (!_recover || assignment.Role != "coverage");
+                result = new Inspection("Checked", skip ? ids.Except(["docs"]).ToArray() : ids, reports ?
                     [new("Unit error", "At checkout,", assignment.Role == "whole" ? "expiry is in seconds." : "the units disagree.",
                         "Orders expire immediately.", "Convert using 1000.", Severity.High, "contract", _anchor, ["order", "api"],
                         "expires = (OrderClock.Now + 60) * 1000;")] : [], _delegate ?
@@ -118,6 +123,28 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
         Assert.Equal("whole", Assert.Single(result.Plan.Slices, s => s.Role == "extra").Parent);
         Assert.Single(_calls, a => a.Role == "extra");
         Assert.DoesNotContain(_calls, a => a.Role == "forbidden");
+    }
+
+    [Fact]
+    public async Task RecoveryReassignsOnlyUnacknowledgedPartsAndRequiresAcknowledgment()
+    {
+        _missing = _recover = true;
+        var report = await Harness().Start(Request).Completion;
+        var retry = Assert.Single(report.Plan.Slices, s => s.Role == "coverage");
+        Assert.Equal("docs", Assert.Single(retry.Parts));
+        Assert.All(report.Coverage, p => Assert.Equal(CoverageState.Reviewed, p.State));
+        Assert.Single(_calls, a => a.Role == "coverage");
+    }
+
+    [Fact]
+    public async Task NarrowerConcernKeepsItsVerificationButDoesNotProduceDuplicatedProse()
+    {
+        _subset = true;
+        var result = await Harness().Start(Request).Completion;
+        Assert.Equal(2, result.Findings.Length);
+        Assert.All(result.Findings, f => Assert.Equal(FindingState.Confirmed, f.State));
+        Assert.Equal("f1", Assert.Single(result.Drafts).Finding);
+        Assert.Contains(result.Findings[1].Relations, r => r.Kind == "covered_by" && r.Target == "f1");
     }
 
     [Fact]
