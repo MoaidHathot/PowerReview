@@ -7,18 +7,23 @@ local M = {}
 
 M.actions = {
   "ask",
+  "baseline",
   "cancel",
   "challenge",
   "drafts",
   "evidence",
   "explain",
   "findings",
+  "history",
+  "independent",
   "investigate",
   "leads",
   "plan",
   "playground",
+  "rate",
   "replay",
   "report",
+  "rereview",
   "reproduce",
   "resume",
   "review",
@@ -26,13 +31,19 @@ M.actions = {
   "sidekick",
   "status",
   "suggest",
+  "workbench",
 }
 
 local function current(s)
   local tab = tabs.current()
   local old = tab.reviewer
   if not old or old.url ~= s.pr_url or old.source ~= s.source_commit or old.target ~= s.target_commit then
-    tab.reviewer = { url = s.pr_url, source = s.source_commit, target = s.target_commit }
+    tab.reviewer = {
+      url = s.pr_url,
+      source = s.source_commit,
+      target = s.target_commit,
+      previous = old and old.url == s.pr_url and (old.run or old.previous) or nil,
+    }
   end
   return tab.reviewer
 end
@@ -47,8 +58,14 @@ local function invoke(s, args, callback, options)
     vim.list_extend(cmd, { "--config", cfg.config })
   end
   local state = current(s)
+  if options.attach and state.busy then
+    return view.error("A review is already running")
+  end
   local done = tabs.bind(function(err, result)
-    if state ~= current(tabs.current().session) then
+    local now = current(tabs.current().session)
+    if options.rereview and result and now.url == state.url then
+      now.run = result.run_id
+    elseif state ~= now then
       return
     end
     if err then
@@ -111,6 +128,8 @@ local function start(s, action, profile, callback)
     local args = { action == "plan" and "plan" or "review", s.pr_url, "--snapshot", snap.id }
     if action == "drafts" then
       table.insert(args, "--drafts")
+    elseif action == "independent" then
+      table.insert(args, "--independent")
     end
     if profile then
       vim.list_extend(args, { "--profile", profile })
@@ -145,9 +164,19 @@ local function inspect(s, run, leads)
   end)
 end
 
+function M.modified(s)
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    local owner = vim.b[buf].power_reviewer_playground
+    if owner and owner.url == s.pr_url and owner.workspace == s.workspace and vim.bo[buf].modified then
+      return true
+    end
+  end
+  return false
+end
+
 local function playground(s, run, path, opts, experiment)
   local args = { "playground", run }
-  local side = vim.b.power_review_side or "right"
+  local side = opts.side or vim.b.power_review_side or "right"
   if path then
     vim.list_extend(args, { "--file", path })
   end
@@ -166,6 +195,9 @@ local function playground(s, run, path, opts, experiment)
       vim.api.nvim_win_set_cursor(0, { math.min(opts.line1, vim.api.nvim_buf_line_count(0)), 0 })
       vim.b.power_reviewer_playground = {
         run = run,
+        url = s.pr_url,
+        workspace = s.workspace,
+        variant = result.variant,
         directory = result.directory,
         file = path,
         first = opts.line1,
@@ -184,10 +216,15 @@ function M.dispatch(s, path, args, opts)
   local state = current(s)
   local cfg = config.get().reviewer
   local scratch = vim.b.power_reviewer_playground
-  if scratch and scratch.source ~= s.source_commit and scratch.side == "right" then
+  if scratch and scratch.variant ~= "scratch" and scratch.source ~= s.source_commit and scratch.side == "right" then
     return view.error("Playground was opened at an earlier revision")
   end
-  if action == "plan" or action == "review" or action == "drafts" then
+  if action == "baseline" then
+    return invoke(s, { "baseline" }, function(data)
+      view.panel("Reviewer baseline", vim.inspect(data), "lua")
+    end)
+  end
+  if action == "plan" or action == "review" or action == "drafts" or action == "independent" then
     return start(s, action, extra or cfg.profile, function(report)
       if action == "plan" then
         view.panel("Review plan", vim.inspect(report.plan), "lua")
@@ -213,7 +250,7 @@ function M.dispatch(s, path, args, opts)
   local last = scratch and scratch.last or opts.line2
   local text = table.concat(vim.api.nvim_buf_get_lines(0, opts.line1 - 1, opts.line2, false), "\n")
   if action == "suggest" then
-    if not scratch or side ~= "right" then
+    if not scratch or side ~= "right" or scratch.variant == "scratch" then
       return view.error("Select replacement lines in the right-side playground first")
     end
     return require("power-review.ui.comment_float").open_comment_editor({
@@ -227,6 +264,28 @@ function M.dispatch(s, path, args, opts)
     })
   end
   local function perform(run)
+    if action == "workbench" then
+      local function open(selected_run, file, location, experiment)
+        playground(s, selected_run, file, {
+          line1 = location.start or 1,
+          line2 = location["end"] or location.start or 1,
+          side = location.aspect,
+        }, experiment)
+      end
+      return require("power-review.ui.reviewer").show(s, run, invoke, open)
+    end
+    if action == "rate" then
+      return require("power-review.ui.reviewer").rate(s, run, extra, invoke)
+    end
+    if action == "rereview" then
+      local cmd = { "rereview", run }
+      if extra == "drafts" then
+        table.insert(cmd, "--drafts")
+      end
+      return invoke(s, cmd, function(data)
+        view.panel("Re-review", data.summary)
+      end, { attach = true, rereview = true })
+    end
     if action == "playground" then
       return playground(s, run, path, opts, extra)
     end
@@ -287,16 +346,29 @@ function M.dispatch(s, path, args, opts)
       vim.list_extend(cmd, { "--id", extra })
     elseif action == "replay" then
       vim.list_extend(cmd, { "--from", extra or "verify" })
-    elseif not vim.tbl_contains({ "evidence", "status", "resume", "cancel" }, action) then
+    elseif not vim.tbl_contains({ "history", "evidence", "status", "resume", "cancel" }, action) then
       return view.error("Unknown reviewer operation: " .. action)
     end
     invoke(s, cmd, function(data)
       view.panel("Reviewer " .. action, data.summary or vim.inspect(data), data.summary and "markdown" or "lua")
     end, { attach = action == "replay" or action == "resume" })
   end
-  local run = scratch and scratch.run or state.run
+  local run = scratch and scratch.run or state.run or (action == "rereview" and state.previous)
+  if action == "workbench" and extra then
+    run = extra
+  end
   if run then
     return perform(run)
+  end
+  if action == "workbench" or action == "rereview" then
+    return invoke(s, { "list", "--url", s.pr_url }, function(rows)
+      view.select("Choose a previous review", rows, function(row)
+        return ("%s %s %s"):format(row.started, row.reviewer, row.id)
+      end, function(row)
+        state.run = row.id
+        perform(row.id)
+      end)
+    end)
   end
   if vim.tbl_contains({ "ask", "investigate", "playground", "sidekick" }, action) then
     return start(s, "plan", cfg.profile, function(report)

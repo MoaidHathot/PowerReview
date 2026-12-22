@@ -299,6 +299,41 @@ function M.dispatch(name, args, opts)
   local pr = { "--pr-url", s.pr_url }
   local path = selected_file(s)
   local line = vim.fn.line(".")
+  if name == "workbench" then
+    return require("power-review.reviewer").dispatch(s, path, { "reviewer", "workbench", args[2] }, opts)
+  end
+  if name == "artifacts" then
+    local operation = args[2] == "clean" and "clean" or "list"
+    local cmd = { "artifacts", operation, unpack(pr) }
+    if args[3] then
+      vim.list_extend(cmd, { "--id", args[3] })
+    end
+    local function show(items)
+      local lines = { "# Review artifacts" }
+      for _, entry in ipairs(items) do
+        local a = entry.artifact
+        table.insert(lines, ("- %s · %s · %s"):format(a.owner.kind, entry.state, a.id))
+        table.insert(lines, "  " .. a.directory)
+      end
+      view.panel("Artifacts", table.concat(lines, "\n"))
+    end
+    if operation == "list" then
+      return view.run(cmd, show)
+    end
+    if require("power-review.reviewer").modified(s) then
+      return view.error("Save or discard your unsaved playground changes before cleanup")
+    end
+    return view.run(vim.list_extend(vim.deepcopy(cmd), { "--dry-run" }), function(items)
+      local count = #vim.tbl_filter(function(item)
+        return item.state == "would_remove"
+      end, items)
+      if count > 0 and vim.fn.confirm("Remove " .. count .. " managed artifacts?", "&Yes\n&No", 2) == 1 then
+        view.run(cmd, show)
+      else
+        show(items)
+      end
+    end)
+  end
   if name == "reviewer" or name == "playground" then
     return require("power-review.reviewer").dispatch(s, path, args, opts)
   end

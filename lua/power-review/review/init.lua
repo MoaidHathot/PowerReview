@@ -183,6 +183,9 @@ function M.close_review(callback)
   end
 
   local state = require("power-review.tabs").current()
+  if require("power-review.reviewer").modified(session) then
+    return callback("Save or discard unsaved playground changes before closing this review")
+  end
   require("power-review.workspace").remember(session)
   -- Teardown UI
   local ui = require("power-review.ui")
