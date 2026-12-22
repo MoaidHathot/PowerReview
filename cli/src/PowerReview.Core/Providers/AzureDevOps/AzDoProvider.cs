@@ -155,7 +155,7 @@ public sealed partial class AzDoProvider : IProvider
                         {
                             Id = wi.Id,
                             Title = wi.Fields?.Title ?? "",
-                            Url = wi.Links?.Html?.Href ?? "",
+                            Url = wi.Links?.Html?.Href ?? $"{_projectUrl}/_workitems/edit/{wi.Id}",
                             Type = wi.Fields?.WorkItemType ?? "",
                             State = wi.Fields?.State ?? "",
                             Tags = ParseTags(wi.Fields?.Tags),
@@ -170,7 +170,7 @@ public sealed partial class AzDoProvider : IProvider
                         {
                             Id = int.TryParse(id, out var parsed) ? parsed : 0,
                             Title = "",
-                            Url = "",
+                            Url = $"{_projectUrl}/_workitems/edit/{id}",
                         }).Where(w => w.Id > 0).ToList();
                     }
                 }
@@ -452,9 +452,16 @@ public sealed partial class AzDoProvider : IProvider
     // Reply to Thread
     // =========================================================================
 
-    public async Task<Comment> ReplyToThreadAsync(int prId, int threadId, string body, CancellationToken ct = default)
+    public Task<Comment> ReplyToThreadAsync(int prId, int threadId, string body, CancellationToken ct = default)
+        => PostReplyAsync(prId, threadId, null, body, ct);
+
+    public Task<Comment> ReplyToCommentAsync(int prId, int threadId, int parentCommentId, string body, CancellationToken ct = default)
+        => PostReplyAsync(prId, threadId, parentCommentId, body, ct);
+
+    private async Task<Comment> PostReplyAsync(int prId, int threadId, int? parentCommentId, string body, CancellationToken ct)
     {
-        var requestBody = new { content = body, commentType = 1 };
+        var requestBody = new Dictionary<string, object> { ["content"] = body, ["commentType"] = 1 };
+        if (parentCommentId is > 0) requestBody["parentCommentId"] = parentCommentId;
         var response = await PostAsync<AzDoApiModels.CommentResponse>(
             $"/pullrequests/{prId}/threads/{threadId}/comments", requestBody, ct);
 

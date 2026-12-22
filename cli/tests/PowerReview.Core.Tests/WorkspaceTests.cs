@@ -5,6 +5,7 @@ using PowerReview.Core.Auth;
 using PowerReview.Core.Configuration;
 using PowerReview.Core.Git;
 using PowerReview.Core.Models;
+using PowerReview.Core.Providers;
 using PowerReview.Core.Providers.AzureDevOps;
 using PowerReview.Core.Services;
 using PowerReview.Core.Store;
@@ -349,6 +350,30 @@ public class WorkspaceTests : IDisposable
         Assert.Contains(checks.Items, i => i.Kind == "test" && i.Name == "Fails");
         Assert.Contains(checks.Items, i => i.Kind == "diagnostic" && i.Line == 3);
         Assert.Contains(checks.Items, i => i.Kind == "policy" && i.Required);
+    }
+
+    [Fact]
+    public async Task AzurePreservesChosenReplyParentAndSupportsRemovingLikes()
+    {
+        var requests = new List<(HttpMethod Method, string Path, string? Body)>();
+        IProvider azure = new AzDoProvider("org", "project", "repo", "Bearer test", handler: new FakeHttp(req =>
+        {
+            requests.Add((req.Method, req.RequestUri!.AbsolutePath, req.Content?.ReadAsStringAsync().GetAwaiter().GetResult()));
+            return """{"id":4,"parentCommentId":3,"content":"I checked"}""";
+        }));
+        var reply = await azure.ReplyToCommentAsync(33, 11, 3, "I checked");
+        Assert.Equal(3, reply.ParentCommentId);
+        var post = Assert.Single(requests);
+        Assert.Equal(HttpMethod.Post, post.Method);
+        Assert.EndsWith("/pullrequests/33/threads/11/comments", post.Path);
+        using var body = System.Text.Json.JsonDocument.Parse(post.Body!);
+        Assert.Equal(3, body.RootElement.GetProperty("parentCommentId").GetInt32());
+        await azure.SetCommentReactionAsync(33, 11, 3, CommentReaction.Like);
+        await azure.SetCommentReactionAsync(33, 11, 3, CommentReaction.Unlike);
+        Assert.Equal(HttpMethod.Post, requests[1].Method);
+        Assert.Equal(HttpMethod.Delete, requests[2].Method);
+        Assert.Equal(requests[1].Path, requests[2].Path);
+        Assert.EndsWith("/pullrequests/33/threads/11/comments/3/likes", requests[2].Path);
     }
 
     [Fact]

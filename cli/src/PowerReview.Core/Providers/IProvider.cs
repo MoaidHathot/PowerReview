@@ -39,6 +39,9 @@ public interface IProvider
     /// </summary>
     Task<Comment> ReplyToThreadAsync(int prId, int threadId, string body, CancellationToken ct = default);
 
+    Task<Comment> ReplyToCommentAsync(int prId, int threadId, int parentCommentId, string body, CancellationToken ct = default)
+        => ReplyToThreadAsync(prId, threadId, body, ct);
+
     /// <summary>
     /// Update an existing comment's body.
     /// </summary>

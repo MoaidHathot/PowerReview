@@ -388,7 +388,9 @@ public sealed partial class ReviewService
             case DraftOperationType.Reply:
                 if (!operation.ThreadId.HasValue)
                     throw new ReviewServiceException($"Draft operation {operationId} is missing thread ID.");
-                var publishedReply = await provider.ReplyToThreadAsync(session.PullRequest.Id, operation.ThreadId.Value, operation.Body ?? "", ct);
+                var publishedReply = operation.ParentCommentId is > 0
+                    ? await provider.ReplyToCommentAsync(session.PullRequest.Id, operation.ThreadId.Value, operation.ParentCommentId.Value, operation.Body ?? "", ct)
+                    : await provider.ReplyToThreadAsync(session.PullRequest.Id, operation.ThreadId.Value, operation.Body ?? "", ct);
                 // Same as above: capture so we can suppress this comment from
                 // "new replies" on the next sync.
                 operation.PublishedThreadId = operation.ThreadId.Value;
