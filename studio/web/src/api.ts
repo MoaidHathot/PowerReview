@@ -67,6 +67,39 @@ export type Settings = {
   theme: string
   connections: string[]
 }
+export type Defaults = Partial<Settings> & {
+  workspace?: string
+  reviewer_config?: string
+  open_code_config?: string
+  repositories?: Record<string, string>
+}
+export type Profile = {
+  name: string
+  agents: string[]
+  planning: string
+  experiments: boolean
+  model: string
+  effort?: string
+  runtime: string
+  seconds: number
+  agent_seconds: number
+  parallelism: number
+  automatic: string[]
+  required: string[]
+}
+export type Model = {
+  id: string
+  name: string
+  vendor?: string
+  context?: number
+  max_output?: number
+  efforts: string[]
+  default_effort?: string
+  vision?: boolean
+  tools?: boolean
+  multiplier?: number
+  policy?: string
+}
 export type Setup = {
   workspace: string
   workspaces: string[]
@@ -75,7 +108,8 @@ export type Setup = {
   open_code_file: string
   connection_warning?: string
   default_profile: string
-  profiles: { name: string; agents: string[]; planning: string; experiments: boolean }[]
+  profiles: Profile[]
+  defaults: Defaults
   projects: string[]
   sources: {
     name: string
@@ -92,6 +126,15 @@ export type Inbox = {
   visits: Record<string, any>
   states: Record<string, string>
   warnings: string[]
+  iterations?: Record<string, number>
+}
+export type Voter = {
+  id: string
+  name?: string
+  display_name?: string
+  vote?: number
+  is_required?: boolean
+  has_declined?: boolean
 }
 export type Row = {
   url: string
@@ -118,15 +161,55 @@ export type Row = {
   fresh: boolean
   revision?: number
   detail?: string
+  created?: string
+  myId?: string
+  reviewers?: Voter[]
+  latestVote?: { id?: string; name: string; vote: number; at: string }
+}
+export type Assignment = {
+  address: string
+  title: string
+  profile?: string
+  model?: string
+  strategy?: string
+  mode?: string
+  effort?: string
+  agent?: string
+  specialists?: string[]
+  seconds?: number
+  agent_seconds?: number
+  since_run?: string
+}
+export type Progress = {
+  phase: string
+  last: string
+  planned: number
+  completed: number
+  active: string[]
+  whole?: string
+  agents: number
+  tools: number
+  experiments: number
+  retries: number
+  intent?: string
+  slices: { id: string; topic: string; role: string; state: string; parts?: string[] }[]
 }
 export type Job = {
   id: string
-  assignment: { address: string; title: string; profile?: string }
+  assignment: Assignment
   state: string
   run?: string
   activity?: string
+  outcome?: string
   error?: string
   created: string
+  started?: string
+  ended?: string
+  progress?: Progress
+  warnings?: string[]
+  seconds: number
+  agent_seconds: number
+  profile: string
 }
 export type Anchor = {
   file: string
@@ -217,7 +300,11 @@ export function rows(data: Inbox): Row[] {
       unread: s.unread || 0,
       revision: s.revision,
       status: s.provider_type === 'local' ? 'private' : data.states[s.pr_url] || s.pr_status,
-      touched: v?.at || s.updated_at,
+      created: s.pr_created_at || s.created_at,
+      touched: s.updated_at || v?.at,
+      myId: s.my_id,
+      vote: s.my_vote,
+      reviewers: s.reviewers,
       saved: !!v?.saved,
       local: s.provider_type === 'local',
       session: true,
@@ -243,6 +330,10 @@ export function rows(data: Inbox): Row[] {
       revision: saved?.revision,
       status: pr.stale && saved ? saved.status : pr.draft ? 'draft' : 'active',
       touched: pr.last_changed_at || pr.latest_activity || pr.created,
+      created: pr.created || saved?.created,
+      myId: pr.my_id || saved?.myId,
+      reviewers: pr.reviewers || saved?.reviewers,
+      latestVote: pr.latest_vote,
       saved: !!v?.saved,
       session: !!saved,
       local: false,
@@ -251,9 +342,9 @@ export function rows(data: Inbox): Row[] {
       draftCount: saved?.draftCount || 0,
       build: pr.build,
       detail: pr.health_reason || pr.reasons.map(pretty).join(' · '),
-      vote: pr.vote,
+      vote: pr.stale && saved ? saved.vote : (pr.vote ?? saved?.vote),
       stale: pr.stale,
-      iteration: saved?.iteration || v?.iteration,
+      iteration: data.iterations?.[pr.url] || saved?.iteration || v?.iteration,
       fresh: !v?.at && !pr.last_reviewed && !saved,
     })
   }

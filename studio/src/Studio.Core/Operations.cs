@@ -26,10 +26,15 @@ public sealed partial class StudioDesk
         switch (method)
         {
             case "init": return await InitAsync();
-            case "settings": _files.Set(Value<Preferences>(p, "settings")); _queue.Pump(); return await InitAsync();
-            case "connect":
-                await using (var sources = _files.Reviewer.Sources()) return await sources.ProbeAsync(Id(), Flag(p, "interactive"), ct);
+            case "settings":
+                _files.Set(Value<Preferences>(p, "settings"), p.TryGetProperty("defaults", out _) ? Value<Defaults>(p, "defaults") : null);
+                _queue.Pump();
+                return await InitAsync();
+            case "connect": return await ProbeAsync(Id(), Flag(p,"interactive"), ct);
+            case "connection_checks": return await ConnectionsAsync(_files.Reviewer.Resolve(p.Optional("profile") ?? _files.Reviewer.DefaultProfile), ct);
+            case "models": return await ModelsAsync(_files.Reviewer.Resolve(p.Optional("profile") ?? _files.Reviewer.DefaultProfile), Flag(p,"reload"), ct);
             case "inbox": return await InboxAsync(Flag(p, "refresh"), ct);
+            case "inbox_iterations": return await InboxIterationsAsync(ct);
             case "resolve": return await ResolveAsync(p.Required("reference"), p.Optional("organization"), ct);
             case "document": return await RegisterDocumentAsync(p.Required("path"), ct);
             case "local":
@@ -51,7 +56,7 @@ public sealed partial class StudioDesk
             case "iterations": return await Reviews.IterationsAsync(Url(), ct);
             case "diff": return await DiffAsync(Url(), p.Required("file"), Number(p, "from"), Number(p, "to"), ct);
             case "track": return await Reviews.TrackDraftAsync(Url(), Id(), ct);
-            case "markdown": return Markup.Render(p.GetProperty("text").GetString() ?? "");
+            case "markdown": return Markup.Render(p.GetProperty("text").GetString() ?? "", Flag(p,"discussion"));
             case "image": return await ImageAsync(Url(), p.Required("file"), p.Required("version"), p.Required("source"), ct);
             case "checks": return await Reviews.GetChecksAsync(Url(), true, ct);
             case "replies": return Reviews.GetNewReplies(Url(), p.Optional("scope") ?? "all");
@@ -69,12 +74,14 @@ public sealed partial class StudioDesk
                 if (Session(Url()).Revision != Revision(p)) throw new InvalidOperationException("Review changed. Refresh first.");
                 await Reviews.VoteAsync(Url(), Value<VoteValue>(p, "vote"), ct);
                 return View(Url(), false);
-            case "queue": return _queue.Items;
+            case "queue": return QueueViews();
             case "enqueue":
                 var job = Value<Assignment>(p, "assignment");
+                if (job.Profile != null || _files.Reviewer.Bindings is not { Length: > 0 })
+                    await ValidateModelAsync(_files.Reviewer.Resolve(job.Profile ?? _files.Reviewer.DefaultProfile), job, ct);
                 var url = await ResolveAsync(job.Address, p.Optional("organization"), ct);
                 return _queue.Enqueue(job with { Address = url, Mode = IsDocument(url) ? "report" : job.Mode });
-            case "cancel": _queue.Cancel(Id()); return _queue.Items;
+            case "cancel": _queue.Cancel(Id()); return QueueViews();
             case "retry": return _queue.Enqueue(_queue.Items.Single(i => i.Id == Id()).Assignment);
             case "runs": return Runs(Url());
             case "report": return _api.Workbench(RunFor(Url(), Id()).Header.Id);

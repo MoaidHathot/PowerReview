@@ -24,6 +24,8 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private readonly Lock _documents = new();
     private readonly SemaphoreSlim _refresh = new(1);
     private int _statusOffset;
+    private InboxItem[] _lastInbox = [];
+    private sealed record IterationCount(string? Commit, int Count);
     private ReviewService Reviews => _pr.Reviews;
     private PowerReviewConfig Platform => _files.Platform;
     private Preferences Settings => _files.Settings;
@@ -54,12 +56,18 @@ public sealed partial class StudioDesk : IAsyncDisposable
         await using var personal = _files.Reviewer.Sources();
         var profiles = (_files.Reviewer.Profiles ?? []).Keys.Append("default").Distinct().Select(name =>
         {
-            var p = _files.Reviewer.Profiles?.GetValueOrDefault(name);
-            return new { name, agents = (p?.Agents ?? []).Keys.Concat(Specialists.Keys).Distinct().ToArray(), planning = p?.Strategy?.Planning, experiments = p?.Experiments != null };
+            var p = _files.Reviewer.Profiles?.GetValueOrDefault(name) ?? new();
+            var agent = DefaultAgent(p);
+            var budget = p.Budget ?? new();
+            return new { name, agents = (p.Agents ?? []).Keys.Concat(Specialists.Keys).Distinct().ToArray(),
+                planning = p.Strategy?.Planning ?? PlanningMode.Adaptive, experiments = p.Experiments != null,
+                agent.Model, agent.Effort, agent.Runtime, budget.Seconds, budget.AgentSeconds, budget.Parallelism,
+                automatic = (p.Strategy?.PlannerSpecialists?.Select(s => s.Role) ?? Specialists.Keys.Where(k => k != "editor")).ToArray(),
+                required = p.Strategy?.Specialists?.Select(s => s.Role).ToArray() ?? [] };
         });
         return new { _files.Workspace, settings = Settings, workspaces = ConfigLoader.Workspaces(Platform),
             projects = Projects(), _files.ConfigPath, _files.OpenCodeFile, _files.Reviewer.DefaultProfile,
-            profiles, sources = personal.Connections, connectionWarning = personal.Warning, version = "0.1" };
+            defaults = _files.Defaults, profiles, sources = personal.Connections, connectionWarning = personal.Warning, version = "0.2" };
     }
 
     private async Task<object> InboxAsync(bool refresh, CancellationToken ct)
@@ -137,10 +145,43 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 });
                 _files.Write("remote-status", states);
             }
-            return new { items, sessions, visits = _files.Visits, documents = _files.Documents.Values, states,
+            _lastInbox = items.ToArray();
+            var counts = _files.Read<Dictionary<string, IterationCount>>("iteration-counts", []);
+            var iterations = items.Where(i => counts.TryGetValue(i.Url, out var count) && count.Commit == i.Commit)
+                .ToDictionary(i => i.Url, i => counts[i.Url].Count);
+            return new { items, sessions, visits = _files.Visits, documents = _files.Documents.Values, states, iterations,
                 refreshed = refresh, warnings = warnings.Distinct().ToArray() };
         }
         finally { _refresh.Release(); }
+    }
+
+    // Enrich an already visible inbox in the background. Never open a session or
+    // force a full refresh for each card. Reuse counts while the PR tip matches.
+    private async Task<object> InboxIterationsAsync(CancellationToken ct)
+    {
+        var inbox = _lastInbox;
+        var counts = _files.Read<Dictionary<string, IterationCount>>("iteration-counts", []);
+        var needed = inbox.Where(i => !i.Stale && (i.Commit == null || !counts.TryGetValue(i.Url, out var count) || count.Commit != i.Commit)).ToList();
+        var connections = new AzureConnections(Platform, new AuthResolver(Platform.Auth));
+        foreach (var group in needed.GroupBy(i => i.Organization))
+        {
+            string auth;
+            try { auth = await connections.AuthenticateAsync(group.Key, ct); }
+            catch (Exception) when (!ct.IsCancellationRequested) { continue; }
+            await Parallel.ForEachAsync(group, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (pr, token) =>
+            {
+                try
+                {
+                    var azure = connections.Connect(pr.Organization, pr.Project, pr.Repository, auth);
+                    var history = await azure.IterationsAsync(pr.Id, token);
+                    if (history.Count > 0 && (pr.Commit == null || history[^1].SourceCommit == pr.Commit))
+                        lock(counts) counts[pr.Url] = new(pr.Commit, history.Count);
+                }
+                catch (Exception) when (!token.IsCancellationRequested) { /* Leave the count unknown; retry next refresh. */ }
+            });
+        }
+        if (needed.Count > 0) _files.Write("iteration-counts", counts);
+        return inbox.Where(i => counts.TryGetValue(i.Url, out var n) && n.Commit == i.Commit).ToDictionary(i => i.Url, i => counts[i.Url].Count);
     }
 
     private async Task<string> ResolveAsync(string reference, string? organization, CancellationToken ct)

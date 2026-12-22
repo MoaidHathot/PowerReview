@@ -28,7 +28,6 @@ import {
   X,
   LoaderCircle,
   CircleDot,
-  Check,
   TriangleAlert,
   AlertCircle,
   Play,
@@ -36,6 +35,7 @@ import {
 import {
   api,
   report,
+  notify,
   rows,
   active,
   ago,
@@ -47,9 +47,12 @@ import {
   type View,
 } from './api'
 import { Mark, Avatar, WindowButtons, Empty, Loading, SearchBox, Toast } from './ui'
-import { ReviewDialog, OpenDialog, SettingsDialog, Confirm, type QueueTarget } from './dialogs'
+import { ReviewDialog, OpenDialog, SettingsDialog, type QueueTarget } from './dialogs'
+import { Dates, VoteSummary, DiscardSessions } from './inbox-actions'
+import { JobSummary, ProgressDialog } from './progress'
 import './style.css'
 import './review.css'
+import './activity.css'
 
 const Cockpit = lazy(() => import('./cockpit'))
 const empty: Feed = { items: [], sessions: [], visits: {}, documents: [], states: {}, warnings: [] }
@@ -76,7 +79,7 @@ function App() {
   const [dialog, modal] = useState(''),
     [targets, setTargets] = useState<QueueTarget[]>([]),
     [previous, setPrevious] = useState<string>()
-  const [discard, setDiscard] = useState<Row>(),
+  const [discard, setDiscard] = useState<Row[]>(),
     [busy, setBusy] = useState(false),
     [opening, setOpening] = useState(''),
     [error, setError] = useState('')
@@ -88,6 +91,10 @@ function App() {
     driver = useRef(''),
     openGeneration = useRef(0)
   const refreshAgain = useRef<boolean | undefined>(undefined)
+  const [tracking, track] = useState(''),
+    [retrying, retry] = useState<Job>()
+  const seen = useRef<Map<string, Job> | null>(null),
+    tick = useRef(0)
   const refresh = useCallback(async function refreshInbox(refresh = true) {
     if (refreshLock.current) {
       refreshAgain.current = refresh || !!refreshAgain.current
@@ -100,7 +107,15 @@ function App() {
       const next = await api<Feed>('inbox', { refresh })
       if (generation.current !== version) return
       setFeed(next)
-      if (refresh) syncTime(new Date())
+      if (refresh) {
+        syncTime(new Date())
+        if (next.items.length)
+          api<Record<string, number>>('inbox_iterations')
+            .then((iterations) => {
+              if (version === generation.current) setFeed((old) => ({ ...old, iterations }))
+            })
+            .catch(report)
+      }
     } catch (e) {
       report(e)
     } finally {
@@ -117,8 +132,18 @@ function App() {
   }, [])
   const loadJobs = useCallback(async () => {
     const version = generation.current
+    const request = ++tick.current
     const list = await api<Job[]>('queue')
-    if (version !== generation.current) return
+    if (version !== generation.current || request !== tick.current) return
+    if (seen.current)
+      for (const job of list) {
+        const old = seen.current.get(job.id)
+        if (old?.state !== job.state && !active(job))
+          notify(`${job.assignment.title}: ${job.error || job.activity || pretty(job.state)}`, !!job.error)
+        else if ((job.warnings?.length || 0) > (old?.warnings?.length || 0))
+          notify(`${job.assignment.title} · ${job.warnings?.join(' · ')}. See Connections.`, true)
+      }
+    seen.current = new Map(list.map((j) => [j.id, j]))
     setJobs((previous) => (JSON.stringify(previous) === JSON.stringify(list) ? previous : list))
     const key = list
       .filter((j) => j.state === 'complete')
@@ -146,6 +171,7 @@ function App() {
         setJobs([])
         navigate('Inbox')
         driver.current = ''
+        seen.current = null
       }
       const info = await api<Setup>('init')
       setSetup(info)
@@ -210,8 +236,24 @@ function App() {
   }
   const show = (url: string) => open(url).catch(report)
   const run = (list: QueueTarget[], parent?: string) => {
+    retry(undefined)
     setTargets(list)
     setPrevious(parent)
+    modal('run')
+  }
+  function configure(job: Job) {
+    track('')
+    retry(job)
+    const a = job.assignment
+    setTargets([
+      {
+        url: a.address,
+        title: a.title,
+        file: a.address.startsWith('doc:'),
+        local: /^(doc:|local:)/.test(a.address),
+      },
+    ])
+    setPrevious(a.since_run)
     modal('run')
   }
   const save = async (row: Row) => {
@@ -253,6 +295,8 @@ function App() {
       sort === 'Repository' ? a.repo.localeCompare(b.repo) : b.touched.localeCompare(a.touched),
     )
   const queuePage = page === 'Review queue'
+  const tracked = jobs.find((j) => j.id === tracking)
+  const removable = list.filter((r) => selected.includes(r.url) && r.session)
   const close = () => modal('')
   if (error)
     return (
@@ -294,6 +338,8 @@ function App() {
             url={current.session.pull_request.url}
             setup={setup}
             jobs={jobs}
+            track={track}
+            retry={configure}
             stamp={stamp}
             close={() => {
               select(undefined)
@@ -416,6 +462,8 @@ function App() {
                 jobs={jobs}
                 open={show}
                 refresh={loadJobs}
+                track={track}
+                configure={configure}
                 settings={() => modal('settings')}
                 max={setup.settings.concurrency}
               />
@@ -507,14 +555,20 @@ function App() {
                     />
                     <span>Review</span>
                     <span>Author</span>
+                    <span>My vote · Reviewers</span>
                     <span>Activity</span>
-                    <span>Updated</span>
+                    <span>
+                      Updated
+                      <br />
+                      Created
+                    </span>
                     <span />
                   </div>
                   <div className="records">
                     {list.map((r) => {
                       const isSelected = selected.includes(r.url),
-                        running = queue.some((job) => job.assignment.address === r.url)
+                        running = queue.find((job) => job.assignment.address === r.url),
+                        recent = running || jobs.find((j) => j.assignment.address === r.url)
                       return (
                         <div key={r.url} className={'pr-row ' + (isSelected ? 'pick' : '')}>
                           <input
@@ -545,9 +599,12 @@ function App() {
                                   </>
                                 )}
                                 <span className="crop">{r.repo}</span>
-                                {!!r.iteration && (
+                                {(!r.local || r.iteration) && (
                                   <>
-                                    <i>·</i>v{r.iteration}
+                                    <i>·</i>
+                                    {r.iteration
+                                      ? `${r.iteration} ${r.iteration === 1 ? 'iteration' : 'iterations'}`
+                                      : 'Iterations —'}
                                   </>
                                 )}
                                 {r.draftCount > 0 && (
@@ -566,15 +623,16 @@ function App() {
                             <Avatar name={r.author || r.repo} size={26} />
                             <span className="crop">{r.author || 'Saved session'}</span>
                           </div>
+                          <VoteSummary row={r} />
                           <button
                             className="activity"
-                            onClick={() => show(r.url)}
-                            title={r.detail || pretty(r.status)}
+                            onClick={() => (recent ? track(recent.id) : show(r.url))}
+                            title={recent?.error || recent?.activity || r.detail || pretty(r.status)}
                           >
                             {running ? (
                               <span className="badge violet">
                                 <LoaderCircle className="spin" />
-                                Reviewing
+                                {running.state === 'queued' ? 'Queued' : 'Reviewing'}
                               </span>
                             ) : r.status === 'completed' ? (
                               <span className="badge violet">Merged</span>
@@ -595,18 +653,18 @@ function App() {
                             ) : r.fresh ? (
                               <span className="badge violet">
                                 <CircleDot />
-                                New review
-                              </span>
-                            ) : r.vote && r.vote > 0 ? (
-                              <span className="badge teal">
-                                <Check />
-                                Approved
+                                New to you
                               </span>
                             ) : (
                               <span className="badge">{pretty(r.status)}</span>
                             )}
+                            {recent && !running && (
+                              <small className={'crop ' + (recent.error ? 'red' : 'purple')}>
+                                AI · {pretty(recent.state)}
+                              </small>
+                            )}
                           </button>
-                          <time title={r.touched}>{ago(r.touched)}</time>
+                          <Dates row={r} />
                           <div className="actions">
                             <button
                               className={'icon ' + (r.saved ? 'purple' : '')}
@@ -615,14 +673,18 @@ function App() {
                             >
                               <Bookmark fill={r.saved ? 'currentColor' : 'none'} />
                             </button>
-                            <button title="Queue AI review" className="icon" onClick={() => run([r])}>
+                            <button
+                              title={running ? 'View review progress' : 'Queue AI review'}
+                              className="icon"
+                              onClick={() => (running ? track(running.id) : run([r]))}
+                            >
                               <Sparkles />
                             </button>
                             {r.session && (
                               <button
                                 className="icon danger"
                                 title="Discard session"
-                                onClick={() => setDiscard(r)}
+                                onClick={() => setDiscard([r])}
                               >
                                 <Trash2 />
                               </button>
@@ -666,6 +728,12 @@ function App() {
                         <b>{selected.length} selected</b>
                         <button onClick={() => choose([])}>Clear</button>
                         <span className="grow" />
+                        {removable.length > 0 && (
+                          <button className="outline danger" onClick={() => setDiscard(removable)}>
+                            <Trash2 />
+                            Discard {removable.length} {removable.length === 1 ? 'session' : 'sessions'}
+                          </button>
+                        )}
                         <button
                           className="primary"
                           onClick={() => run(all.filter((r) => selected.includes(r.url)))}
@@ -692,36 +760,50 @@ function App() {
         </div>
       )}
       {dialog === 'open' && <OpenDialog setup={setup} close={close} open={open} queue={run} />}
-      {dialog === 'run' && (
-        <ReviewDialog setup={setup} targets={targets} previous={previous} close={close} done={loadJobs} />
+      {['run', 'run-sources'].includes(dialog) && (
+        <ReviewDialog
+          setup={setup}
+          targets={targets}
+          previous={previous}
+          close={close}
+          done={loadJobs}
+          retry={retrying?.assignment}
+          connecting={dialog === 'run-sources'}
+          connections={() => modal('run-sources')}
+        />
       )}
-      {['sources', 'settings'].includes(dialog) && (
+      {['sources', 'settings', 'run-sources'].includes(dialog) && (
         <SettingsDialog
-          initial={dialog}
+          initial={dialog === 'run-sources' ? 'sources' : dialog}
           setup={setup}
           update={(s) => {
             setSetup(s)
-            refresh()
+            refresh(s.settings.refresh_minutes > 0)
           }}
-          close={close}
+          close={dialog === 'run-sources' ? () => modal('run') : close}
         />
       )}
       {discard && (
-        <Confirm
-          title="Discard this session?"
+        <DiscardSessions
+          items={discard}
           close={() => setDiscard(undefined)}
-          label="Discard session"
-          action={async () => {
-            await api('discard', { url: discard.url, revision: discard.revision })
-            choose((old) => old.filter((i) => i !== discard.url))
-            await refresh(false)
+          done={(removed) => {
+            choose((old) => old.filter((id) => !removed.includes(id)))
+            refresh(false)
           }}
-        >
-          <p>
-            Remove the local session, drafts, conversations and eligible work files for <b>{discard.title}</b>?
-            Published feedback, PowerReviewer run records and original files stay intact.
-          </p>
-        </Confirm>
+        />
+      )}
+      {tracked && (
+        <ProgressDialog
+          job={tracked}
+          refresh={loadJobs}
+          close={() => track('')}
+          retry={() => configure(tracked)}
+          connections={() => {
+            track('')
+            modal('sources')
+          }}
+        />
       )}
       <Toast />
     </div>
@@ -734,12 +816,16 @@ function Queue({
   refresh,
   settings,
   max,
+  track,
+  configure,
 }: {
   jobs: Job[]
   open: (url: string) => void
   refresh: () => void
   settings: () => void
   max: number
+  track: (id: string) => void
+  configure: (job: Job) => void
 }) {
   return (
     <section className="board">
@@ -766,18 +852,20 @@ function Queue({
             ) : (
               <Clock />
             )}
-            <button className="grow vertical" onClick={() => open(job.assignment.address)}>
-              <b>{job.assignment.title}</b>
-              <small>{job.error || job.activity || job.assignment.profile || 'Default profile'}</small>
-            </button>
-            <span className="badge">{pretty(job.state)}</span>
+            <div className="grow">
+              <button className="vertical" onClick={() => open(job.assignment.address)}>
+                <b>{job.assignment.title}</b>
+                <small>
+                  {job.assignment.model || job.profile} · {job.assignment.effort || 'default'} reasoning
+                </small>
+              </button>
+              <JobSummary job={job} open={() => track(job.id)} />
+            </div>
             <time>{ago(job.created)}</time>
             <button
               className="outline"
               onClick={() =>
-                api(active(job) ? 'cancel' : 'retry', { id: job.id })
-                  .then(refresh)
-                  .catch(report)
+                active(job) ? api('cancel', { id: job.id }).then(refresh).catch(report) : configure(job)
               }
             >
               {active(job) ? (
@@ -788,7 +876,7 @@ function Queue({
               ) : (
                 <>
                   <Play />
-                  Run again
+                  {job.error ? 'Retry…' : 'Run again'}
                 </>
               )}
             </button>

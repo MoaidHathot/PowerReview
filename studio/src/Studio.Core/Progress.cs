@@ -1,0 +1,155 @@
+using System.Collections.Concurrent;
+
+namespace PowerReviewer.Studio;
+
+public sealed partial class StudioDesk
+{
+    private readonly ConcurrentDictionary<string, RunTrace> _traces = [];
+
+    // The harness writes immutable numbered events. Read only the new tail when
+    // the UI refreshes. Do not stream prompts, evidence bodies or private inputs.
+    private sealed class RunTrace
+    {
+        private readonly Lock _gate = new();
+        private readonly Dictionary<string, string> _tasks = [];
+        private readonly Dictionary<string, string> _roles = [];
+        private readonly HashSet<string> _recovering = [];
+        private int _sequence, _planned, _tools, _agents, _experiments, _retries;
+        private string _phase = "Preparing snapshot";
+        private ReviewPlan? _plan;
+        private Dictionary<string, string>? _locations;
+        private DateTimeOffset _last;
+        private string? _terminal;
+        private object? _finished;
+
+        public (object Detail, string? Terminal, DateTimeOffset Last) Snapshot(ReviewRun run, bool finished)
+        {
+            lock (_gate)
+            {
+                if (_finished != null) return (_finished, _terminal, _last);
+                foreach (var e in run.Events(_sequence))
+                {
+                    _sequence = e.Sequence;
+                    _last = e.At;
+                    switch (e.Kind)
+                    {
+                        case "planned":
+                            _plan = run.Plan;
+                            _planned = int.TryParse(e.Step.Split(' ')[0],out var n) ? n : 0;
+                            _phase = "Investigating";
+                            break;
+                        case "role":
+                            var separator = e.Step.IndexOf(": ", StringComparison.Ordinal);
+                            if (separator > 0) _roles[e.Step[..separator]] = e.Step[(separator+2)..].Split(' ')[0];
+                            break;
+                        case "agent":
+                            _agents++;
+                            _tasks[e.Step] = _recovering.Contains(e.Step) ? "retrying" : "running";
+                            _phase = e.Step switch
+                            {
+                                "plan" => "Planning", "integration" => "Checking interactions", "whole" => "Reviewing the whole change",
+                                _ when e.Step.StartsWith("slice-") => "Investigating",
+                                _ when e.Step.StartsWith("verify") => "Verifying findings",
+                                _ when e.Step.StartsWith("follow") => "Checking prior feedback",
+                                _ when e.Step.StartsWith("render") => "Writing feedback",
+                                _ => "Reconciling findings"
+                            };
+                            break;
+                        case "retry": case "retry_without_tools":
+                            _retries++;
+                            _recovering.Add(e.Step);
+                            _tasks[e.Step] = "retrying";
+                            break;
+                        case "tool": _tools++; break;
+                        case "experiment": _experiments++; break;
+                        case "end": case "restored": _tasks[e.Step] = "done"; break;
+                        case "interrupted": _tasks[e.Step] = "interrupted"; break;
+                        case "delivering": _phase = "Saving assessment and drafts"; break;
+                        case "completed": case "failed": case "cancelled": case "timed_out":
+                            _terminal = e.Kind;
+                            break;
+                    }
+                }
+                // v0.1 persisted the planner's proposal in its checkpoint, before
+                // the effective plan was recorded separately. Only reuse it if
+                // every planned slot is accounted for; avoid guessing later roles.
+                if (finished && _plan == null && _planned > 0)
+                {
+                    if (run.Completed) _plan = run.Report.Plan;
+                    else _plan = LegacyPlan(run, _planned);
+                }
+                if (_plan != null && run.HasSubject && _locations == null)
+                    _locations = run.Subject.Parts.ToDictionary(p => p.Id, p =>
+                        Path.GetFileName(p.Location.Resource) + (p.Location.Start is int line ? $":{line}" : ""));
+                var slices = Enumerable.Range(1, _planned).Select(i =>
+                {
+                    var id = "slice-" + i;
+                    var slice = _plan?.Slices.ElementAtOrDefault(i - 1);
+                    return new { id, topic = slice?.Topic ?? $"Investigation {i}", role = _roles.GetValueOrDefault(id) ?? slice?.Role,
+                        parts = slice?.Parts.Where(p=>p!=null).Select(p=>_locations?.GetValueOrDefault(p)??p).Distinct().Take(16),
+                        state = _tasks.GetValueOrDefault(id) ?? (finished ? "skipped" : "waiting") };
+                }).ToArray();
+                var detail = new { phase = _phase, last = _last, planned = _planned, completed = slices.Count(s => s.state == "done"),
+                    active = _tasks.Where(k => k.Value is "running" or "retrying").Select(k => k.Key).ToArray(),
+                    whole = _tasks.GetValueOrDefault("whole"), agents = _agents, tools = _tools, experiments = _experiments, retries = _retries,
+                    intent = _plan?.Intent, slices };
+                if (finished) _finished = detail;
+                return (detail, _terminal, _last);
+            }
+        }
+
+        private static ReviewPlan? LegacyPlan(ReviewRun run, int expected)
+        {
+            var steps = Path.Combine(run.Path,"steps");
+            if (!Directory.Exists(steps)) return null;
+            foreach (var path in Directory.EnumerateFiles(steps,"*.json").Take(80))
+            {
+                if (new FileInfo(path).Length > 500_000) continue;
+                using var doc = JsonDocument.Parse(File.ReadAllText(path));
+                if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("value",out var result) ||
+                    result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("slices",out var slices) ||
+                    slices.ValueKind != JsonValueKind.Array || slices.GetArrayLength()!=expected) continue;
+                return ReviewJson.Read<ReviewPlan>(result.GetRawText());
+            }
+            return null;
+        }
+    }
+
+    private object[] QueueViews() => _queue.Items.Select(Describe).ToArray();
+
+    private object Describe(QueueItem job)
+    {
+        object? progress = null;
+        var state = job.State;
+        var error = job.Error;
+        var started = job.Started;
+        var profile = job.Assignment.Profile ?? _files.Reviewer.DefaultProfile;
+        var limits = _files.Reviewer.Profiles?.GetValueOrDefault(profile)?.Budget ?? new();
+        if (job.Run is { } id)
+        {
+            try
+            {
+                var run = _api.Store.Open(id);
+                var header = run.Header;
+                profile = header.Request.Profile;
+                started = header.Started;
+                limits = _files.Reviewer.Profiles?.GetValueOrDefault(profile)?.Budget ?? new();
+                var trace = _traces.GetOrAdd(id, _ => new()).Snapshot(run, state != "running");
+                progress = trace.Detail;
+                // Legacy versions stored deadlines as generic task cancellations.
+                // Only reinterpret failures at the deadline, never an operator cancellation.
+                if (state == "failed" && trace.Terminal == "cancelled" && job.Started == null &&
+                    Math.Abs((trace.Last - header.Started).TotalSeconds - limits.Seconds) < 3)
+                {
+                    state = "timed_out";
+                    error = $"Review hit the {TimeSpan.FromSeconds(limits.Seconds):g} time limit. Choose a longer budget or lower reasoning to retry.";
+                }
+            }
+            catch (Exception e) when (e is IOException or JsonException or ArgumentException) { /* Older run removed. */ }
+        }
+        if (error?.Contains("Reasoning effort is not supported when using the", StringComparison.OrdinalIgnoreCase) == true)
+            error = "Copilot Auto chooses its own reasoning. Choose a specific model before overriding effort.";
+        return new { job.Id, job.Assignment, job.Run, job.Created, job.Ended, job.Activity, job.Warnings, job.Outcome, state, error, started,
+            profile, seconds = job.Assignment.Seconds ?? limits.Seconds, agentSeconds = job.Assignment.AgentSeconds ?? limits.AgentSeconds, progress };
+    }
+}

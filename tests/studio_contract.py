@@ -129,6 +129,7 @@ def seed_azure(s,folder):
     url='https://dev.azure.com/example/team/_git/Commerce/pullrequest/4242'
     s['pull_request'].update(id=4242,url=url,title='Check inventory before checkout', status='Active',
         author=dict(name='Alex Chen',id='alex'),description='Check the **available stock** first.',
+        created_at='2026-10-04T16:02:12Z', reviewers=[dict(name='You',id='me',vote=5),dict(name='Avery',id='avery',vote=-5)],
         work_items=[dict(id=27,title='Checkout reliability',url='https://example.org/27')])
     s['git']['strategy']='Cwd'
     for f in s['files']:f['change_type']='Edit'
@@ -138,9 +139,16 @@ def seed_azure(s,folder):
     s['threads']['items']=[dict(id=12,status='Active',file_path='Checkout.cs',line_start=6,line_end=6,
         comments=[item(12,1,'me','You','Can we stop early?'),item(12,2,'alex','Alex Chen','The order may be empty.',True)]),
         dict(id=13,status='WontFix',file_path='Checkout.cs',line_start=6,line_end=6,
-             comments=[item(13,1,'me','You','Consider the other case.')])]
+             comments=[item(13,1,'me','You','Consider the other case.')]),
+        dict(id=14,status='Closed',comments=[item(14,1,'bot','GitOps (Git LowPriv)',
+            '<span style="font-weight:600" class="selection-menu">PR Assistant</span>\n\n<small><span>AI Code Review</span> · Iteration 1</small>\n\nThere is no AI feedback.\n\n<details><summary>View PR assistant info</summary>\n\n**About the review**\n\n</details>\n\n<script>window.bad=true</script>')])]
     s['threads']['unread']=dict(reply_to_human=[dict(thread_id=12,comment_id=2,body='The order may be empty.')])
     (folder/(s['id']+'.json')).write_text(json.dumps(s),encoding='utf-8')
+    for number in (4243,4244):
+        s['id']='azdo_example_team_commerce_'+str(number)
+        s['pull_request'].update(id=number,url=url.replace('4242',str(number)),status='Completed', title='Merged checkout '+str(number))
+        s['threads']={'items':[]}
+        (folder/(s['id']+'.json')).write_text(json.dumps(s),encoding='utf-8')
     return url
 
 
@@ -152,6 +160,8 @@ def browser(desk, url, doc, output, after=False):
         try:
             if method in ['ready','window','external']: data=True
             elif method=='browse': data=str(doc)
+            elif method=='models':data=[dict(id='auto', name='Auto', efforts=[]),dict(id='test-large',name='Example Large',
+                vendor='Example',context=1050000,max_output=128000,default_effort='medium',efforts=['medium','max'],vision=True)]
             elif method in ['vote','submit']:
                 p=msg['params']
                 assert p['url'].startswith('https://dev.azure.com/example/')
@@ -177,7 +187,7 @@ def browser(desk, url, doc, output, after=False):
         page.on('pageerror',lambda e:errors.append(str(e)))
         page.on('console',lambda m:print('Browser:',m.text[:320]) if m.type=='error' else None)
         def screen(name):
-            page.evaluate('document.fonts.ready');page.screenshot(path=str(output/(name+'.png')))
+            page.evaluate('document.fonts.ready');page.screenshot(path=str(output/(name+'.png')),animations='disabled')
         def click(name): page.get_by_role('button',name=name,exact=True).first.click()
         try:
             page.goto('https://studio.powerreview.local/index.html')
@@ -186,6 +196,8 @@ def browser(desk, url, doc, output, after=False):
                 click('Review history')
                 page.locator('.subject').filter(has_text='Orders').first.click()
                 machine=page.locator('.comment.machine').first
+                page.locator('.job-summary').click()
+                page.get_by_text('Investigations ·',exact=False).wait_for();screen('progress');click('Close')
                 machine.get_by_text('Evidence',exact=True).click()
                 page.locator('.proof-card').first.wait_for()
                 page.get_by_text('Operations',exact=True).first.wait_for()
@@ -197,20 +209,47 @@ def browser(desk, url, doc, output, after=False):
                 page.get_by_text('Avoid the second pass',exact=True).wait_for()
                 page.get_by_title('Close PR view').click()
                 click('Open review');page.get_by_placeholder('Paste a link or type #12345').fill('#4242')
-                click('Queue instead');page.get_by_text('Run PowerReviewer',exact=True).wait_for();click('Cancel')
+                click('Queue instead');page.get_by_text('Run PowerReviewer',exact=True).wait_for()
+                page.get_by_text('calendar: Set STUDIO_FAKE_TENANT first.',exact=False).first.wait_for()
+                assert page.get_by_label('Reasoning',exact=True).is_disabled()
+                page.get_by_label('Review model').fill('Large')
+                page.get_by_role('option',name='Example Large',exact=False).wait_for();screen('models')
+                page.get_by_role('option',name='Example Large',exact=False).click()
+                assert page.get_by_label('Reasoning',exact=True).is_enabled()
+                page.get_by_label('Reasoning',exact=True).select_option('max')
+                page.get_by_label('Specialist').select_option('performance');page.get_by_label('Specialist').select_option('tests')
+                page.get_by_text('Allow at least',exact=False).click()
+                assert page.get_by_label('Review limit · minutes').input_value()=='60'
+                click('Manage connections');page.locator('dialog').last.get_by_role('button',name='Cancel',exact=True).click()
+                assert page.get_by_label('Reasoning',exact=True).input_value()=='max'
+                assert page.get_by_label('Review limit · minutes').input_value()=='60'
+                screen('options');click('Cancel')
                 click('Local files');page.locator('.pr-row').filter(has_text=doc.name).get_by_title('Queue AI review').click()
                 page.get_by_label('Specialist').select_option('performance');click('Queue review')
-                page.get_by_text('1 review added to the queue').wait_for()
+                page.get_by_text('Run PowerReviewer',exact=True).wait_for(state='detached')
                 page.locator('.sidebar button',has_text='Review queue').click();page.locator('.job').first.wait_for();screen('queue')
                 assert not errors,errors
                 return
             page.locator('.subject').filter(has_text='#4242').wait_for();screen('inbox')
+            assert page.locator('.row-dates time').nth(1).get_attribute('datetime').startswith('2026-10-04')
+            click('Votes for #4242');page.get_by_text('Approved with suggestions',exact=True).last.wait_for();page.get_by_text('Waiting for author',exact=True).wait_for();screen('votes')
+            page.get_by_title('Close dialog').click()
+            click('Review history');click('Merged')
+            page.get_by_label('Select visible reviews').check();click('Discard 2 sessions');screen('bulk')
+            page.locator('dialog').get_by_role('button',name='Discard 2 sessions').click()
+            page.get_by_text('2 sessions discarded').wait_for()
+            assert len(desk.request('inbox')['sessions'])==2
+            page.locator('.sidebar button',has_text='Inbox').first.click()
             page.get_by_title('Toggle theme').click()
             page.locator('html[data-theme=dark]').wait_for();screen('midnight')
             page.get_by_title('Toggle theme').click()
             page.locator('html[data-theme=light]').wait_for()
             page.locator('.subject').filter(has_text='#4242').click()
             page.get_by_text('The order may be empty.',exact=True).wait_for()
+            gitops=page.locator('[data-comment="thread:14"]')
+            gitops.locator('summary').click();gitops.locator('strong').get_by_text('About the review').wait_for()
+            assert gitops.locator('.markdown [style], .markdown .selection-menu, .markdown script').count()==0
+            assert not page.evaluate('window.bad');screen('discussion')
             page.get_by_label('Filter comments').select_option(label='To me');assert page.locator('.comment').count()==1
             page.get_by_label('Filter comments').select_option(label='My resolved');page.get_by_text('Consider the other case.').wait_for()
             page.get_by_label('Filter comments').select_option(label='All')
@@ -281,6 +320,14 @@ def browser(desk, url, doc, output, after=False):
             page.locator('.subject').first.wait_for()
             page.locator('.sidebar button',has_text='Connections').click()
             page.get_by_text('Missing STUDIO_FAKE_TENANT').wait_for();click('Test');page.get_by_text('2 tools available').wait_for();click('Cancel')
+            click('Preferences');click('Startup & paths')
+            page.get_by_label('Startup workspace',exact=True).fill('default')
+            page.get_by_label('Reviewer configuration',exact=True).fill('powerreviewer.json')
+            page.get_by_label('OpenCode configuration',exact=True).fill('../opencode/opencode.jsonc')
+            click('+ Add repository');page.get_by_label('Repository key').fill('Commerce');page.get_by_label('Checkout path').fill('../Orders')
+            screen('settings');click('Save preferences & studio.json')
+            page.locator('dialog').wait_for(state='detached')
+            assert json.loads((doc.parent/'PowerReview/studio.json').read_text())['repositories']['Commerce']=='../Orders'
             assert not errors,errors
         except Exception:
             print('Errors:',errors); print(ascii(page.locator('body').inner_text()[-1100:]));screen('failure');raise
@@ -291,7 +338,7 @@ def main():
     CAPTURES.mkdir(exist_ok=True,parents=True)
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp); cfg=root/'PowerReview';cfg.mkdir()
-        (cfg/'studio.json').write_text(json.dumps({'concurrency':1,'refresh_minutes':0,'connections':['zakira-replay']}))
+        (cfg/'studio.json').write_text(json.dumps({'concurrency':1,'refresh_minutes':0,'connections':['zakira-replay','calendar']}))
         server = dict(type='local', command=[sys.executable, str(Path(__file__).resolve()), '--mcp'])
         settings = dict(mcp=dict(servers={'zakira-replay':server, 'calendar':dict(type='remote', disabled=True,
                         url='https://example.org/{env:STUDIO_FAKE_TENANT}/calendar', oauth={}), 'other':server}))
@@ -316,6 +363,7 @@ def main():
         d=Desk(env)
         try:
             init=d.request('init');assert init['settings']['concurrency']==1
+            assert 'calendar: Set STUDIO_FAKE_TENANT first.' in d.request('connection_checks')
             assert len(init['sources'])==2
             connected=d.request('connect',id='zakira-replay')
             assert set(connected['tools'])=={'info','frames'},connected
@@ -366,6 +414,8 @@ def main():
                 time.sleep(.15)
             else: raise AssertionError(jobs)
             assert len(d.request('runs',url=url))==1
+            assert all('calendar: Set STUDIO_FAKE_TENANT first.' in j['warnings'] for j in jobs)
+            assert all(j['progress']['completed']==j['progress']['planned'] for j in jobs)
             assert len(d.request('runs',url=doc['address']))==1
             ops=d.request('session',url=url)['session']['draft_operations'];assert any(draft['author']=='ai' for draft in ops.values())
             key=next(key for key,v in ops.items() if v['author']=='ai')

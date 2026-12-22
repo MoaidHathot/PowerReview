@@ -17,7 +17,8 @@ public sealed class StudioFiles
     private readonly Lock _gate = new();
     public string DirectoryPath { get; }
     public string ConfigPath { get; }
-    public Defaults Defaults { get; }
+    public Defaults Defaults { get; private set; }
+    private string? _initialText;
     public PowerReviewConfig Platform { get; }
     public ReviewerConfig Reviewer { get; }
     public Preferences Settings { get; private set; }
@@ -28,7 +29,8 @@ public sealed class StudioFiles
     {
         ConfigPath = Path.GetFullPath(file ?? Environment.GetEnvironmentVariable("POWERREVIEW_STUDIO_CONFIG") ??
             Path.Combine(ConfigLoader.GetConfigDir(), "studio.json"));
-        Defaults = File.Exists(ConfigPath) ? JsonSerializer.Deserialize<Defaults>(File.ReadAllText(ConfigPath), new JsonSerializerOptions(ReviewJson.Options)
+        _initialText = File.Exists(ConfigPath) ? File.ReadAllText(ConfigPath) : null;
+        Defaults = _initialText != null ? JsonSerializer.Deserialize<Defaults>(_initialText, new JsonSerializerOptions(ReviewJson.Options)
         { ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow })! : new();
         var cfg = ConfigLoader.Load();
         Platform = cfg.ForWorkspace(workspace ?? Defaults.Workspace ?? Environment.GetEnvironmentVariable("POWERREVIEW_WORKSPACE") ?? cfg.Workspace);
@@ -54,14 +56,50 @@ public sealed class StudioFiles
             Defaults.Theme ?? "light"));
     }
 
-    public Preferences Set(Preferences settings)
+    public Preferences Set(Preferences settings, Defaults? defaults = null)
     {
         if (settings.Concurrency is < 1 or > 12 || settings.RefreshMinutes is < 0 or > 1440 || settings.Theme is not ("dark" or "light"))
             throw new ArgumentException("Choose 1–12 reviews and 0–1440 minutes.");
         if (settings.Projects.Any(s => !s.Contains('/') || s.EndsWith('/') || s.StartsWith('/')))
             throw new ArgumentException("Enter projects as organization/project or https://server/collection/project.");
-        Write("preferences", settings);
-        return Settings = settings;
+        lock (_gate)
+        {
+            if (defaults != null) SaveConfig(defaults with { Projects = settings.Projects, Concurrency = settings.Concurrency,
+                RefreshMinutes = settings.RefreshMinutes, Connections = settings.Connections, Theme = settings.Theme });
+            Write("preferences", settings);
+            return Settings = settings;
+        }
+    }
+
+    private void SaveConfig(Defaults defaults)
+    {
+        var directory = Path.GetDirectoryName(ConfigPath)!;
+        if (defaults.Workspace != null) PowerReviewConfig.NormalizeWorkspace(defaults.Workspace);
+        foreach (var (repo, path) in defaults.Repositories ?? [])
+            if (string.IsNullOrWhiteSpace(repo) || string.IsNullOrWhiteSpace(path) || !Directory.Exists(Path.GetFullPath(path, directory)))
+                throw new ArgumentException($"Choose an existing checkout folder for {repo}.");
+        foreach (var path in new[] { defaults.ReviewerConfig, defaults.OpenCodeConfig }.OfType<string>())
+            if (!File.Exists(Path.GetFullPath(path, directory))) throw new FileNotFoundException("Configuration file not found: " + path);
+        if (defaults.ReviewerConfig != null) ReviewerConfig.Load(Path.GetFullPath(defaults.ReviewerConfig, directory));
+        if (defaults.OpenCodeConfig != null) ValidateOpenCode(Path.GetFullPath(defaults.OpenCodeConfig, directory));
+        if ((File.Exists(ConfigPath) ? File.ReadAllText(ConfigPath) : null) != _initialText)
+            throw new InvalidOperationException("studio.json was changed outside this workspace. Reopen Studio before saving defaults.");
+        var text = JsonSerializer.Serialize(defaults, new JsonSerializerOptions(ReviewJson.Options)
+            { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }) + "\n";
+        Directory.CreateDirectory(directory);
+        var temp = ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try { File.WriteAllText(temp,text); File.Move(temp,ConfigPath,true); }
+        finally { File.Delete(temp); }
+        Defaults = defaults;
+        _initialText = text;
+    }
+
+    private void ValidateOpenCode(string path)
+    {
+        // Parsing the definitions does not start any MCP command.
+        var sources = (Reviewer with { OpenCodeConfig = path }).Sources();
+        try { if (sources.Warning != null) throw new ArgumentException(sources.Warning); }
+        finally { sources.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
     }
 
     private string FilePath(string key) => Path.Combine(DirectoryPath, key + ".json");

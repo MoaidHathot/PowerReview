@@ -12,8 +12,18 @@ import {
   CircleAlert,
   CheckCircle2,
 } from 'lucide-react'
-import { api, notify, type Row, type Setup, type Settings } from './api'
+import {
+  api,
+  notify,
+  useLoad,
+  type Row,
+  type Setup,
+  type Settings,
+  type Assignment,
+  type Defaults,
+} from './api'
 import { Modal } from './ui'
+import { ModelPicker } from './model-picker'
 
 export function OpenDialog({
   setup,
@@ -168,29 +178,72 @@ export function OpenDialog({
 }
 
 export type QueueTarget = Pick<Row, 'title' | 'url' | 'local' | 'file'>
+const strategies: Record<string, string> = {
+  adaptive:
+    'The planner groups related changes by behavior. It can assign several specialists, then checks findings independently.',
+  related:
+    'Group changes by shared code and references without a model planning step. A whole-change pass and verification still run.',
+  whole_only:
+    'Review the whole change together. Skips planned groups; large changes may exceed one assignment’s input budget. Verification still runs.',
+}
+const delivery: Record<string, string> = {
+  drafts:
+    'Save a PowerReview assessment plus editable drafts for verified, shareable findings. You approve and submit them separately.',
+  assessment: 'Record the review outcome and coverage in PowerReview without creating drafts.',
+  report:
+    'Keep the report under Agent. Compare with existing discussions, but do not record a PowerReview assessment or drafts.',
+  independent:
+    'Form a separate opinion without consulting prior discussions or assessments. Save only the report under Agent.',
+}
 export function ReviewDialog({
   targets,
   setup,
   previous,
   close,
   done,
+  retry,
+  connections,
+  connecting,
 }: {
   targets: QueueTarget[]
   setup: Setup
   previous?: string
   close: () => void
-  done: () => void
+  done: () => Promise<void>
+  retry?: Assignment
+  connections: () => void
+  connecting: boolean
 }) {
-  const [profile, setProfile] = useState(''),
-    [strategy, setStrategy] = useState(''),
-    [agent, setAgent] = useState(''),
-    [model, setModel] = useState(''),
-    [effort, setEffort] = useState('')
-  const [mode, setMode] = useState(targets.every((t) => t.file) ? 'report' : 'drafts'),
+  const [profile, setProfile] = useState(retry?.profile || ''),
+    [strategy, setStrategy] = useState(retry?.strategy || ''),
+    [roles, setRoles] = useState<string[]>(retry?.specialists || (retry?.agent ? [retry.agent] : [])),
+    [model, setModel] = useState(retry?.model || ''),
+    [effort, setEffort] = useState(retry?.model && retry.model !== 'auto' ? retry.effort || '' : ''),
+    [seconds, budget] = useState(retry?.seconds),
+    [agentSeconds, perAgent] = useState(retry?.agent_seconds)
+  const filesOnly = targets.every((t) => t.file)
+  const [mode, setMode] = useState(retry?.mode || (filesOnly ? 'report' : 'drafts')),
     [busy, wait] = useState(false),
-    [again, setAgain] = useState(false),
+    [again, setAgain] = useState(!!retry?.since_run),
     [error, fail] = useState('')
-  const agents = setup.profiles.find((p) => p.name === (profile || setup.default_profile))?.agents || []
+  const chosen = setup.profiles.find((p) => p.name === (profile || setup.default_profile)) || setup.profiles[0]
+  const agents = chosen.agents.filter((a) => a !== 'default')
+  const planning = strategy || chosen.planning
+  const connectionsState = useLoad<string[]>(
+    () => (connecting ? Promise.resolve([]) : api('connection_checks', { profile: chosen.name })),
+    [chosen.name, connecting],
+  )
+  const issues = connectionsState.error ? [connectionsState.error] : connectionsState.value
+  const long = effort === 'max' || effort === 'xhigh'
+  const total = seconds ?? chosen.seconds,
+    individual = agentSeconds ?? chosen.agent_seconds
+  function resetOverrides() {
+    setRoles([])
+    setModel('')
+    setEffort('')
+    budget(undefined)
+    perAgent(undefined)
+  }
   async function start() {
     wait(true)
     try {
@@ -201,15 +254,18 @@ export function ReviewDialog({
             title: target.title,
             mode,
             profile: profile || undefined,
-            agent: agent || undefined,
+            agent: roles.length === 1 ? roles[0] : undefined,
+            specialists: roles.length > 1 ? roles : undefined,
             strategy: strategy || undefined,
             model: model.trim() || undefined,
             effort: effort || undefined,
+            seconds,
+            agent_seconds: agentSeconds,
             since_run: again ? previous : undefined,
           },
         })
       notify(`${targets.length} ${targets.length === 1 ? 'review' : 'reviews'} added to the queue`)
-      done()
+      await done()
       close()
     } catch (e: any) {
       fail(e.message)
@@ -217,94 +273,203 @@ export function ReviewDialog({
     }
   }
   return (
-    <Modal title="Run PowerReviewer" close={close}>
-      <div className="summary-box">
-        {targets.length === 1 ? targets[0].title : `${targets.length} selected reviews`}
-      </div>
-      {previous && !targets[0].file && (
-        <label className="check">
-          <input type="checkbox" checked={again} onChange={(e) => setAgain(e.target.checked)} /> Re-review
-          changes since the selected run
-        </label>
-      )}
-      <div className="fields">
-        <label>
-          Review profile
-          <select
-            value={profile}
-            disabled={again}
-            onChange={(e) => {
-              setProfile(e.target.value)
-              setAgent('')
-            }}
-          >
-            <option value="">Automatic · repository rules</option>
-            {setup.profiles.map((p) => (
-              <option value={p.name} key={p.name}>
-                {p.name}
+    <Modal title="Run PowerReviewer" close={close} wide>
+      <div className="review-options">
+        <div className="summary-box">
+          {targets.length === 1 ? targets[0].title : `${targets.length} selected reviews`}
+        </div>
+        {previous && !targets[0].file && (
+          <label className="check">
+            <input type="checkbox" checked={again} onChange={(e) => setAgain(e.target.checked)} /> Re-review
+            changes since the selected run
+          </label>
+        )}
+        <div className="fields">
+          <label>
+            Review profile
+            <select
+              value={profile}
+              disabled={again}
+              onChange={(e) => {
+                setProfile(e.target.value)
+                resetOverrides()
+              }}
+            >
+              <option value="">Automatic · repository rules</option>
+              {setup.profiles.map((p) => (
+                <option value={p.name} key={p.name}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Strategy
+            <select value={strategy} onChange={(e) => setStrategy(e.target.value)}>
+              <option value="">Profile default</option>
+              <option value="adaptive">Adaptive + verification</option>
+              <option value="related">Related changes</option>
+              <option value="whole_only">Whole subject</option>
+            </select>
+          </label>
+        </div>
+        <small>{strategies[planning]}</small>
+        <div className="specialist-controls">
+          <label>
+            Specialist
+            <select
+              aria-label="Specialist"
+              value=""
+              onChange={(e) => {
+                if (e.target.value) setRoles([...roles, e.target.value])
+              }}
+            >
+              <option value="">
+                {roles.length
+                  ? 'Add another specialist…'
+                  : planning === 'adaptive'
+                    ? 'Let the planner choose'
+                    : 'Use profile specialists'}
               </option>
+              {agents
+                .filter((a) => !roles.includes(a))
+                .map((a) => (
+                  <option key={a}>{a}</option>
+                ))}
+            </select>
+          </label>
+          <div className="role-chips">
+            {roles.map((role) => (
+              <button
+                key={role}
+                title={'Remove ' + role}
+                onClick={() => setRoles(roles.filter((r) => r !== role))}
+              >
+                {role} ×
+              </button>
             ))}
-          </select>
-        </label>
+          </div>
+        </div>
+        <small>
+          {roles.length
+            ? `Request additional passes from ${roles.join(', ')}. The whole-change reviewer still runs.`
+            : `${planning === 'adaptive' ? `The planner can mix roles: ${chosen.automatic.join(', ')}. ` : ''}${chosen.required.length ? 'Required by this profile: ' + chosen.required.join(', ') + '. ' : ''}Up to ${chosen.parallelism} assignments run at once within this review.`}
+        </small>
+        <ModelPicker
+          profile={chosen}
+          model={model}
+          effort={effort}
+          change={(id, value) => {
+            setModel(id)
+            setEffort(value)
+          }}
+        />
         <label>
-          Strategy
-          <select value={strategy} onChange={(e) => setStrategy(e.target.value)}>
-            <option value="">Profile default</option>
-            <option value="adaptive">Adaptive + verification</option>
-            <option value="related">Related changes</option>
-            <option value="whole_only">Whole subject</option>
+          Deliver to
+          <select value={mode} onChange={(e) => setMode(e.target.value)}>
+            {!targets.every((t) => t.file) && (
+              <>
+                <option value="drafts">PowerReview · assessment and local drafts</option>
+                <option value="assessment">PowerReview · assessment only</option>
+              </>
+            )}
+            <option value="report">Report only</option>
+            {!again && <option value="independent">Independent · hide prior feedback</option>}
           </select>
         </label>
-        <label>
-          Specialist
-          <select value={agent} onChange={(e) => setAgent(e.target.value)}>
-            <option value="">Let the planner choose</option>
-            {agents.map((a) => (
-              <option key={a}>{a}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Reasoning
-          <select value={effort} onChange={(e) => setEffort(e.target.value)}>
-            <option value="">Profile default</option>
-            {['low', 'medium', 'high', 'xhigh', 'max'].map((a) => (
-              <option key={a}>{a}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <label>
-        Model override
-        <input value={model} placeholder="Use configured model" onChange={(e) => setModel(e.target.value)} />
-      </label>
-      <label>
-        Deliver to
-        <select value={mode} onChange={(e) => setMode(e.target.value)}>
-          {!targets.every((t) => t.file) && (
-            <>
-              <option value="drafts">PowerReview · assessment and local drafts</option>
-              <option value="assessment">PowerReview · assessment only</option>
-            </>
+        <small>
+          {filesOnly
+            ? 'Save a private document report under Agent. No PR assessment or publication.'
+            : delivery[mode]}
+        </small>
+        <details className="time-budget" open={!!retry || long}>
+          <summary>
+            Time limits · {total / 60} min total · {individual / 60} min per assignment
+          </summary>
+          <div className="fields">
+            <label>
+              Review limit · minutes
+              <input
+                type="number"
+                min="1"
+                max="1440"
+                value={total / 60}
+                onChange={(e) => budget(Math.round(+e.target.value * 60))}
+              />
+            </label>
+            <label>
+              Per assignment · minutes
+              <input
+                type="number"
+                min="1"
+                max="1440"
+                value={individual / 60}
+                onChange={(e) => perAgent(Math.round(+e.target.value * 60))}
+              />
+            </label>
+          </div>
+          <small>
+            The total includes planning, parallel investigations, retries and verification. A slow assignment
+            can retry once without tools.
+          </small>
+          {(long || retry) && (total < 3600 || individual < 600) && (
+            <button
+              className="text-btn"
+              onClick={() => {
+                budget(Math.max(3600, total))
+                perAgent(Math.max(600, individual))
+              }}
+            >
+              Allow at least 60 minutes total and 10 per assignment
+            </button>
           )}
-          <option value="report">Report only</option>
-          {!again && <option value="independent">Independent · hide prior feedback</option>}
-        </select>
-      </label>
-      {setup.profiles.find((p) => p.name === (profile || setup.default_profile))?.experiments && (
-        <p className="warning">This profile permits experiments, including configured local commands.</p>
-      )}
-      {error && <p className="warning">{error}</p>}
-      <p className="hint">
-        {targets.some((t) => t.file)
-          ? 'Local files are shared with your configured reviewer for a private report. '
-          : ''}
-        You can keep reviewing while Studio works on up to {setup.settings.concurrency}{' '}
-        {setup.settings.concurrency === 1 ? 'subject' : 'subjects'}. Nothing is posted automatically.
-      </p>
+        </details>
+        {issues === undefined ? (
+          <small>Checking research connections…</small>
+        ) : issues.length > 0 ? (
+          <div className="connection-alert">
+            <b>
+              {issues.length} research connection {issues.length === 1 ? 'issue' : 'issues'}
+            </b>
+            <small>{issues.join(' · ')}</small>
+            <small>You can proceed with the available sources.</small>
+            <button className="text-btn" onClick={connections}>
+              Manage connections
+            </button>
+          </div>
+        ) : null}
+        {setup.profiles.find((p) => p.name === (profile || setup.default_profile))?.experiments && (
+          <p className="warning">This profile permits experiments, including configured local commands.</p>
+        )}
+        {error && <p className="warning">{error}</p>}
+        <p className="hint">
+          {targets.some((t) => t.file)
+            ? 'Local files are shared with your configured reviewer for a private report. '
+            : ''}
+          You can keep reviewing while Studio works on up to {setup.settings.concurrency}{' '}
+          {setup.settings.concurrency === 1 ? 'subject' : 'subjects'}. Nothing is posted automatically.
+        </p>
+      </div>
       <div className="footer">
+        {!!issues?.length && (
+          <button className="connection-shortcut" onClick={connections}>
+            <CircleAlert />
+            {issues.length} {issues.length === 1 ? 'source needs' : 'sources need'} attention
+          </button>
+        )}
         <button onClick={close}>Cancel</button>
-        <button className="primary" disabled={busy || (again && mode === 'independent')} onClick={start}>
+        <button
+          className="primary"
+          disabled={
+            busy ||
+            (again && mode === 'independent') ||
+            total < 1 ||
+            individual < 1 ||
+            individual > 86400 ||
+            total > 86400
+          }
+          onClick={start}
+        >
           <Sparkles />
           Queue review{targets.length > 1 ? 's' : ''}
         </button>
@@ -329,6 +494,29 @@ export function SettingsDialog({
     [states, setStates] = useState<Record<string, any>>({}),
     [error, fail] = useState('')
   const edit = (changes: Partial<Settings>) => set((v) => ({ ...v, ...changes }))
+  const [startup, configure] = useState<Defaults>(setup.defaults)
+  const [repos, setRepos] = useState(() => Object.entries(setup.defaults.repositories || {}))
+  const [persist, setPersist] = useState(false)
+  function changeDefaults(value: Partial<Defaults>) {
+    configure((old) => ({ ...old, ...value }))
+    setPersist(true)
+  }
+  function checkout(index: number, key: number, value: string) {
+    setPersist(true)
+    setRepos((old) =>
+      old.map((pair, i) =>
+        i === index ? (pair.map((s, n) => (n === key ? value : s)) as [string, string]) : pair,
+      ),
+    )
+  }
+  async function browse(key: 'reviewer_config' | 'open_code_config') {
+    try {
+      const file = await api<string>('browse')
+      if (file) changeDefaults({ [key]: file })
+    } catch (e: any) {
+      fail(e.message)
+    }
+  }
   useEffect(() => {
     if (page !== 'sources') return
     for (const s of setup.sources)
@@ -346,11 +534,23 @@ export function SettingsDialog({
   }
   async function save() {
     try {
+      if (persist && new Set(repos.map(([name]) => name.trim().toLowerCase())).size !== repos.length)
+        throw Error('Use a unique key for each repository.')
+      const clean = (s?: string) => s?.trim() || undefined
       update(
         await api('settings', {
           settings: { ...config, projects: config.projects.map((x) => x.trim()).filter(Boolean) },
+          defaults: persist
+            ? {
+                workspace: clean(startup.workspace),
+                reviewer_config: clean(startup.reviewer_config),
+                open_code_config: clean(startup.open_code_config),
+                repositories: Object.fromEntries(repos.map(([key, path]) => [key.trim(), path.trim()])),
+              }
+            : undefined,
         }),
       )
+      if (persist) notify('studio.json saved. Startup workspace, paths and checkouts apply on next launch.')
       close()
     } catch (e: any) {
       fail(e.message)
@@ -365,114 +565,214 @@ export function SettingsDialog({
         <button className={page === 'sources' ? 'selected' : ''} onClick={() => changePage('sources')}>
           Connections · {setup.sources.length}
         </button>
+        <button className={page === 'defaults' ? 'selected' : ''} onClick={() => changePage('defaults')}>
+          Startup & paths
+        </button>
       </div>
-      {page === 'settings' ? (
-        <>
-          <div className="fields">
+      <div className="settings-body" key={page}>
+        {page === 'defaults' ? (
+          <>
             <label>
-              Concurrent PRs
+              Startup workspace
               <input
-                type="number"
-                min="1"
-                max="12"
-                value={config.concurrency}
-                onChange={(e) => edit({ concurrency: +e.target.value })}
+                list="workspace-options"
+                placeholder="Use PowerReview default"
+                value={startup.workspace || ''}
+                onChange={(e) => changeDefaults({ workspace: e.target.value })}
               />
             </label>
+            <datalist id="workspace-options">
+              {setup.workspaces.map((w) => (
+                <option key={w}>{w}</option>
+              ))}
+            </datalist>
+            {(['reviewer_config', 'open_code_config'] as const).map((key) => (
+              <div key={key} className="config-row">
+                <label className="grow">
+                  {key === 'reviewer_config' ? 'Reviewer configuration' : 'OpenCode configuration'}
+                  <input
+                    value={startup[key] || ''}
+                    placeholder={
+                      key === 'reviewer_config' ? 'Default powerreviewer.json' : setup.open_code_file
+                    }
+                    onChange={(e) => changeDefaults({ [key]: e.target.value })}
+                  />
+                </label>
+                <button className="outline" onClick={() => browse(key)}>
+                  Browse…
+                </button>
+              </div>
+            ))}
+            <div className="heading">
+              <b>Repository checkouts</b>
+              <button
+                className="text-btn"
+                onClick={() => {
+                  setPersist(true)
+                  setRepos((old) => [...old, ['', '']])
+                }}
+              >
+                + Add repository
+              </button>
+            </div>
+            {repos.map(([name, path], i) => (
+              <div key={i} className="config-row">
+                <input
+                  aria-label="Repository key"
+                  value={name}
+                  placeholder="Repository key"
+                  onChange={(e) => checkout(i, 0, e.target.value)}
+                />
+                <input
+                  aria-label="Checkout path"
+                  className="grow"
+                  value={path}
+                  placeholder="Checkout path"
+                  onChange={(e) => checkout(i, 1, e.target.value)}
+                />
+                <button
+                  className="outline"
+                  onClick={async () => {
+                    try {
+                      const dir = await api<string>('folder')
+                      if (dir) checkout(i, 1, dir)
+                    } catch (e: any) {
+                      fail(e.message)
+                    }
+                  }}
+                >
+                  Browse…
+                </button>
+                <button
+                  className="danger"
+                  onClick={() => {
+                    setPersist(true)
+                    setRepos((old) => old.filter((_, j) => i !== j))
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+            <small>
+              Use absolute paths or paths relative to studio.json. Workspace, file paths and repository changes
+              take effect at next launch.
+            </small>
+            <div className="path-box">{setup.config_path}</div>
+          </>
+        ) : page === 'settings' ? (
+          <>
+            <div className="fields">
+              <label>
+                Concurrent PRs
+                <input
+                  type="number"
+                  min="1"
+                  max="12"
+                  value={config.concurrency}
+                  onChange={(e) => edit({ concurrency: +e.target.value })}
+                />
+              </label>
+              <label>
+                Inbox refresh · minutes (0 = manual)
+                <input
+                  type="number"
+                  min="0"
+                  max="1440"
+                  value={config.refresh_minutes}
+                  onChange={(e) => edit({ refresh_minutes: +e.target.value })}
+                />
+              </label>
+            </div>
             <label>
-              Inbox refresh · minutes (0 = manual)
-              <input
-                type="number"
-                min="0"
-                max="1440"
-                value={config.refresh_minutes}
-                onChange={(e) => edit({ refresh_minutes: +e.target.value })}
+              Azure DevOps projects · one organization/project per line
+              <textarea
+                rows={4}
+                placeholder={setup.projects.join('\n') || 'contoso/Commerce'}
+                value={config.projects.join('\n')}
+                onChange={(e) => edit({ projects: e.target.value.split('\n') })}
               />
             </label>
-          </div>
-          <label>
-            Azure DevOps projects · one organization/project per line
-            <textarea
-              rows={4}
-              placeholder={setup.projects.join('\n') || 'contoso/Commerce'}
-              value={config.projects.join('\n')}
-              onChange={(e) => edit({ projects: e.target.value.split('\n') })}
-            />
-          </label>
-          <small>Leave empty to discover using PowerReview profiles and saved sessions.</small>
-          <label>
-            Appearance
-            <select value={config.theme} onChange={(e) => edit({ theme: e.target.value })}>
-              <option value="light">Porcelain</option>
-              <option value="dark">Midnight</option>
-            </select>
-          </label>
-          <div className="path-box">{setup.config_path}</div>
-        </>
-      ) : (
-        <>
-          <p>
-            Choose research sources. Studio reads your global OpenCode definitions and signs in separately.
-            Results go to the selected agent and private run record.
-          </p>
-          {setup.connection_warning && <div className="warning">{setup.connection_warning}</div>}
-          <div className="source-list">
-            {setup.sources.map((s) => {
-              const enabled = config.connections.includes(s.name),
-                state = states[s.name]
-              return (
-                <div key={s.name} className="source-row">
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={enabled}
-                      onChange={() =>
-                        edit({
-                          connections: enabled
-                            ? config.connections.filter((n) => n !== s.name)
-                            : [...config.connections, s.name],
-                        })
-                      }
-                    />
-                    <span>
-                      <b>{s.name}</b>
-                      <small>
-                        {s.missing
-                          ? 'Missing ' + s.missing
-                          : state?.connected
-                            ? `${state.tools.length} tools available`
-                            : state?.reason ||
-                              `${s.transport}${s.disabled_in_open_code ? ' · disabled in OpenCode' : ''}`}
-                      </small>
-                    </span>
-                  </label>
-                  <button
-                    title={state?.tools?.join(' · ')}
-                    className="outline"
-                    disabled={!enabled || state?.loading || !!s.missing}
-                    onClick={() => connect(s.name, s.requires_sign_in && !state?.connected)}
-                  >
-                    {state?.loading ? (
-                      <LoaderCircle className="spin" />
-                    ) : state?.connected ? (
-                      <CheckCircle2 />
-                    ) : (
-                      <Plug />
-                    )}
-                    {state?.connected ? 'Retest' : s.requires_sign_in ? 'Sign in' : 'Test'}
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-          {!setup.sources.length && (
+            <small>Leave empty to discover using PowerReview profiles and saved sessions.</small>
+            <label>
+              Appearance
+              <select value={config.theme} onChange={(e) => edit({ theme: e.target.value })}>
+                <option value="light">Porcelain</option>
+                <option value="dark">Midnight</option>
+              </select>
+            </label>
+            <div className="path-box">{setup.config_path}</div>
+          </>
+        ) : (
+          <>
             <p>
-              <Unplug /> No imported MCPs. Set open_code_config in Studio settings or configure XDG_CONFIG_HOME.
+              Choose research sources. Studio reads your global OpenCode definitions and signs in separately.
+              Results go to the selected agent and private run record.
             </p>
-          )}
-          <div className="path-box">{setup.open_code_file}</div>
-        </>
-      )}
+            {setup.connection_warning && <div className="warning">{setup.connection_warning}</div>}
+            <div className="source-list">
+              {setup.sources.map((s) => {
+                const enabled = config.connections.includes(s.name),
+                  state = states[s.name]
+                return (
+                  <div key={s.name} className="source-row">
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        onChange={() =>
+                          edit({
+                            connections: enabled
+                              ? config.connections.filter((n) => n !== s.name)
+                              : [...config.connections, s.name],
+                          })
+                        }
+                      />
+                      <span>
+                        <b>{s.name}</b>
+                        <small>
+                          {s.missing
+                            ? 'Missing ' + s.missing
+                            : state?.connected
+                              ? `${state.tools.length} tools available`
+                              : state?.reason ||
+                                `${s.transport}${s.disabled_in_open_code ? ' · disabled in OpenCode' : ''}`}
+                        </small>
+                      </span>
+                    </label>
+                    <button
+                      title={state?.tools?.join(' · ')}
+                      className="outline"
+                      disabled={!enabled || state?.loading || !!s.missing}
+                      onClick={() => connect(s.name, s.requires_sign_in && !state?.connected)}
+                    >
+                      {state?.loading ? (
+                        <LoaderCircle className="spin" />
+                      ) : state?.connected ? (
+                        <CheckCircle2 />
+                      ) : (
+                        <Plug />
+                      )}
+                      {state?.connected ? 'Retest' : s.requires_sign_in ? 'Sign in' : 'Test'}
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+            {!setup.sources.length && (
+              <p>
+                <Unplug /> No imported MCPs. Set open_code_config in Studio settings or configure
+                XDG_CONFIG_HOME.
+              </p>
+            )}
+            <div className="path-box">{setup.open_code_file}</div>
+          </>
+        )}
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={persist} onChange={(e) => setPersist(e.target.checked)} />
+        Save all tabs as startup defaults in studio.json
+      </label>
       {error && (
         <div className="warning">
           <CircleAlert />
@@ -482,7 +782,7 @@ export function SettingsDialog({
       <div className="footer">
         <button onClick={close}>Cancel</button>
         <button className="primary" onClick={save}>
-          <Check /> Save preferences
+          <Check /> {persist ? 'Save preferences & studio.json' : 'Save preferences'}
         </button>
       </div>
     </Modal>

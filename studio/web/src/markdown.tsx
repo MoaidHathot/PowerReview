@@ -44,6 +44,7 @@ function anchorAt(root: HTMLElement, source: string, node: Node, index: number, 
 }
 type Props = {
   source: string
+  discussion?: boolean
   url?: string
   version?: string
   file?: string
@@ -55,6 +56,7 @@ type Props = {
 }
 export function Markdown({
   source,
+  discussion = false,
   url,
   version,
   file = '',
@@ -67,7 +69,73 @@ export function Markdown({
   const root = useRef<HTMLDivElement>(null),
     [ticks, save] = useState<{ id: string; top: number; count: number }[]>([])
   const { value: html, error } = useLoad(async () => {
-    const fragment = DOMPurify.sanitize(await api<string>('markdown', { text: source }), {
+    const fragment = DOMPurify.sanitize(await api<string>('markdown', { text: source, discussion }), {
+      ...(discussion
+        ? {
+            ALLOWED_TAGS: [
+              'a',
+              'span',
+              'small',
+              'p',
+              'b',
+              'i',
+              'em',
+              'strong',
+              'u',
+              'del',
+              's',
+              'ins',
+              'code',
+              'pre',
+              'blockquote',
+              'kbd',
+              'mark',
+              'br',
+              'hr',
+              'div',
+              'ol',
+              'ul',
+              'li',
+              'dl',
+              'dt',
+              'dd',
+              'details',
+              'summary',
+              'table',
+              'caption',
+              'thead',
+              'tbody',
+              'tfoot',
+              'th',
+              'tr',
+              'td',
+              'h1',
+              'h2',
+              'h3',
+              'h4',
+              'h5',
+              'h6',
+              'sub',
+              'sup',
+              'img',
+              'input',
+            ],
+            ALLOWED_ATTR: [
+              'href',
+              'src',
+              'title',
+              'alt',
+              'colspan',
+              'rowspan',
+              'checked',
+              'disabled',
+              'type',
+              'open',
+            ],
+            ALLOW_DATA_ATTR: false,
+            ALLOW_ARIA_ATTR: false,
+          }
+        : {}),
       FORBID_TAGS: ['style', 'script', 'iframe', 'form', 'button', 'object', 'embed'],
       FORBID_ATTR: ['style', 'srcset', 'target'],
       RETURN_DOM_FRAGMENT: true,
@@ -106,7 +174,7 @@ export function Markdown({
     const box = document.createElement('div')
     box.append(fragment)
     return box.innerHTML
-  }, [source, url, version, file])
+  }, [source, url, version, file, discussion])
   function select() {
     const s = document.getSelection(),
       box = root.current

@@ -160,7 +160,7 @@ export function Composer({
         </label>
       )}
       {preview ? (
-        <Markdown source={body} />
+        <Markdown source={body} discussion />
       ) : (
         <textarea
           autoFocus
@@ -305,17 +305,17 @@ export function Card({
       )}
       {!!c.roles?.length && <small>Investigated by {c.roles.join(' · ')}</small>}
       {c.title && <strong className="card-title">{c.title}</strong>}
-      {c.body && <Markdown source={c.body} />}
+      {c.body && <Markdown source={c.body} discussion />}
       {mode === 'history' && (
         <div className="revisions">
           <b>Original</b>
-          <Markdown source={history.original_body} />
+          <Markdown source={history.original_body} discussion />
           {history.edits?.map((rev: any, i: number) => (
             <div key={i}>
               <b>
                 {pretty(rev.actor)} · {ago(rev.at)}
               </b>
-              <Markdown source={rev.body} />
+              <Markdown source={rev.body} discussion />
             </div>
           ))}
         </div>
@@ -347,7 +347,7 @@ export function Card({
               <time>{ago(m.created_at)}</time>
               {reaction(m)}
             </div>
-            <Markdown source={m.body} />
+            <Markdown source={m.body} discussion />
             <button className="small" onClick={() => set('reply:' + m.id)}>
               <Reply />
               Reply here

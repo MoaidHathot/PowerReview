@@ -64,12 +64,15 @@ import { Card, Composer, commentsFor, type CardActions, type Write } from './dis
 import { Markdown } from './markdown'
 import { Assistant, ProofDialog, type Proof } from './assistant'
 import { Submission } from './publication'
+import { JobSummary } from './progress'
 
 type Props = {
   url: string
   initial: View
   setup: Setup
   jobs: Job[]
+  track: (id: string) => void
+  retry: (job: Job) => void
   stamp: number
   close: () => void
   run: (targets: QueueTarget[], previous?: string) => void
@@ -98,7 +101,18 @@ function of(md: string) {
 }
 const fileDir = (path: string) => path.substring(0, path.lastIndexOf('/')) || '/'
 
-export default function Cockpit({ url, initial, setup, jobs, close, stamp, run, settings }: Props) {
+export default function Cockpit({
+  url,
+  initial,
+  setup,
+  jobs,
+  close,
+  stamp,
+  run,
+  settings,
+  track,
+  retry,
+}: Props) {
   const [view, setView] = useState<View>(initial),
     [error, fail] = useState(''),
     [file, fileSet] = useState(''),
@@ -142,6 +156,7 @@ export default function Cockpit({ url, initial, setup, jobs, close, stamp, run, 
     local = !view?.capabilities?.remote,
     doc = !!view?.document,
     working = jobs.find((j) => j.assignment.address === url && active(j))
+  const latest = working || jobs.find((j) => j.assignment.address === url)
   const historic = !!to && to !== s?.iteration.id,
     compare = !!from || historic
   const files: any[] = compare ? historicalFiles || [] : s?.files || []
@@ -591,9 +606,13 @@ export default function Cockpit({ url, initial, setup, jobs, close, stamp, run, 
         <button title="Refresh review" className="icon" disabled={busy} onClick={refresh}>
           <RefreshCw className={busy ? 'spin' : ''} />
         </button>
-        <button className="outline accent" disabled={!!working} title={working?.activity} onClick={start}>
+        <button
+          className="outline accent"
+          title={working ? 'View review progress' : latest?.error || 'Configure review'}
+          onClick={() => (working ? track(working.id) : latest?.error ? retry(latest) : start())}
+        >
           {working ? <LoaderCircle className="spin" /> : <Sparkles />}
-          {working ? pretty(working.state) : 'Run review'}
+          {working ? pretty(working.state) + ' · Details' : latest?.error ? 'Retry review…' : 'Run review'}
         </button>
         {!local && (
           <>
@@ -623,6 +642,7 @@ export default function Cockpit({ url, initial, setup, jobs, close, stamp, run, 
         {local && <span className="badge">Local only</span>}
       </div>
       {warning && <div className="warning">{warning}</div>}
+      {latest && <JobSummary job={latest} open={() => track(latest.id)} />}
       <div className={'workspace ' + (!left ? 'no-left ' : '') + (!right ? 'no-right' : '')}>
         {left && (
           <aside className="explorer" style={{ width: treeWidth }}>
@@ -909,7 +929,7 @@ export default function Cockpit({ url, initial, setup, jobs, close, stamp, run, 
                   <Avatar name={pr.author.name || 'You'} />
                   {pr.author.name || 'You'}
                 </div>
-                <Markdown source={pr.description || 'No description provided.'} />
+                <Markdown source={pr.description || 'No description provided.'} discussion />
                 {!local && (
                   <button className="text-btn" onClick={() => external(url)}>
                     Azure DevOps <ExternalLink />
@@ -1040,7 +1060,11 @@ export default function Cockpit({ url, initial, setup, jobs, close, stamp, run, 
                         {runs.map((r) => (
                           <option value={r.id} key={r.id}>
                             {r.reviewer} · {ago(r.started)} · {short(r.id)}
-                            {r.completed ? '' : r.running ? ' (running)' : ' (interrupted)'}
+                            {r.completed
+                              ? ''
+                              : r.running
+                                ? ' (running)'
+                                : ` (${pretty(jobs.find((j) => j.run === r.id)?.state || 'interrupted')})`}
                           </option>
                         ))}
                       </select>
@@ -1065,11 +1089,13 @@ export default function Cockpit({ url, initial, setup, jobs, close, stamp, run, 
                         )}
                       </>
                     )}
-                    {working && (
-                      <p>
-                        <LoaderCircle className="spin" /> {working.activity}
-                      </p>
-                    )}
+                    {jobs
+                      .filter((j) => j.run === runId && j.run)
+                      .map((j) => (
+                        <button key={j.id} className="text-btn" onClick={() => track(j.id)}>
+                          View progress · {pretty(j.state)}
+                        </button>
+                      ))}
                   </div>
                 ) : (
                   <div className="discuss-bar">
@@ -1158,11 +1184,30 @@ export default function Cockpit({ url, initial, setup, jobs, close, stamp, run, 
                   {!visible.length && !creating && (
                     <Empty
                       icon={panel === 'Agent' ? Bot : MessageSquare}
-                      title={panel === 'Agent' ? 'No findings here' : 'No conversations here'}
+                      title={
+                        panel !== 'Agent'
+                          ? 'No conversations here'
+                          : working
+                            ? 'Review in progress'
+                            : !selectedRun
+                              ? 'No PowerReviewer run yet'
+                              : !selectedRun.completed
+                                ? 'No report produced'
+                                : 'No findings in this report'
+                      }
                     >
                       {panel === 'Agent' ? (
-                        <button className="outline" onClick={start}>
-                          Run PowerReviewer
+                        <button
+                          className="outline"
+                          onClick={() =>
+                            working ? track(working.id) : latest?.error ? retry(latest) : start()
+                          }
+                        >
+                          {working
+                            ? 'View progress'
+                            : latest?.error
+                              ? 'Retry with settings'
+                              : 'Run PowerReviewer'}
                         </button>
                       ) : (
                         'Select text or click a line number to start a conversation.'

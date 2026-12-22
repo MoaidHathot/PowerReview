@@ -1,9 +1,11 @@
 namespace PowerReviewer.Studio;
 
 public sealed record Assignment(string Address, string Title, string? Profile = null, string? Agent = null,
-    string? Strategy = null, string? Model = null, string? Effort = null, string Mode = "drafts", string? SinceRun = null);
+    string? Strategy = null, string? Model = null, string? Effort = null, string Mode = "drafts", string? SinceRun = null,
+    string[]? Specialists = null, int? Seconds = null, int? AgentSeconds = null);
 public sealed record QueueItem(string Id, Assignment Assignment, DateTimeOffset Created, string State = "queued",
-    string? Run = null, string? Activity = null, string? Error = null, DateTimeOffset? Ended = null);
+    string? Run = null, string? Activity = null, string? Error = null, DateTimeOffset? Ended = null,
+    DateTimeOffset? Started = null, string[]? Warnings = null, string? Outcome = null);
 
 /// <summary>One machine-local queue per workspace. Different PRs can run concurrently;
 /// one PR cannot race itself. A lost running job requires an explicit retry.</summary>
@@ -32,7 +34,8 @@ public sealed class ReviewQueue : IAsyncDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            var existing = _rows.FirstOrDefault(r => r.Assignment == request && r.State is "queued" or "running");
+            var existing = _rows.FirstOrDefault(r => r.State is "queued" or "running" &&
+                ReviewJson.Write(r.Assignment) == ReviewJson.Write(request));
             if (existing != null) return existing;
             var result = new QueueItem(Guid.NewGuid().ToString("N"), request, DateTimeOffset.UtcNow);
             _rows.Add(result);
@@ -52,7 +55,7 @@ public sealed class ReviewQueue : IAsyncDisposable
                     string.Equals(a.Assignment.Address, r.Assignment.Address, StringComparison.OrdinalIgnoreCase)));
                 if (next == null) return;
                 var source = _active[next.Id] = new();
-                Update(next.Id, r => r with { State = "running", Activity = "Preparing review" });
+                Update(next.Id, r => r with { State = "running", Activity = "Preparing review", Started = DateTimeOffset.UtcNow });
                 _jobs.Add(Task.Run(() => RunAsync(next, source)));
             }
         }
@@ -62,13 +65,24 @@ public sealed class ReviewQueue : IAsyncDisposable
         try
         {
             var report = await _execute(job.Assignment, id => Update(job.Id, r => r with { Run = id }),
-                text => Update(job.Id, r => r with { Activity = text }, false), source.Token);
-            Update(job.Id, r => r with { State = "complete", Activity = report.Summary, Ended = DateTimeOffset.UtcNow });
+                text =>
+                {
+                    if (text.StartsWith("warning:", StringComparison.Ordinal))
+                        Update(job.Id, r => r with { Warnings = (r.Warnings ?? []).Append(text[8..]).Distinct().Take(24).ToArray() });
+                    else Update(job.Id, r => r with { Activity = text }, false);
+                }, source.Token);
+            Update(job.Id, r => r with { State = "complete", Activity = report.Summary, Outcome = report.Conclusion, Ended = DateTimeOffset.UtcNow });
         }
         catch (Exception ex)
         {
-            Update(job.Id, r => r with { State = source.IsCancellationRequested ? "cancelled" : "failed",
-                Activity = null, Error = source.IsCancellationRequested ? null : ex.Message, Ended = DateTimeOffset.UtcNow });
+            Update(job.Id, r => r with
+            {
+                State = source.IsCancellationRequested ? _disposed ? "interrupted" : "cancelled" :
+                    ex is TimeoutException ? "timed_out" : "failed",
+                Activity = null, Ended = DateTimeOffset.UtcNow,
+                Error = source.IsCancellationRequested ? _disposed ? "Studio closed while this review was running." : "Cancelled from Studio."
+                    : ex is OperationCanceledException ? "A provider or external process interrupted the request. Check the run details and connections." : ex.Message
+            });
         }
         finally
         {

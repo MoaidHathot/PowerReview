@@ -9,10 +9,14 @@ public static class Markup
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UseAdvancedExtensions()
         .UsePreciseSourceLocation().DisableHtml().Build();
+    private static readonly MarkdownPipeline Discussions = new MarkdownPipelineBuilder().UseAdvancedExtensions().Build();
 
-    public static string Render(string source)
+    public static string Render(string source, bool discussion = false)
     {
         if (source.Length > 4_000_000) throw new ArgumentException("Markdown is too large.");
+        // Hosted comments frequently mix Markdown and HTML. This intermediate
+        // result goes through Studio's restrictive DOMPurify policy before display.
+        if (discussion) return Markdown.ToHtml(source, Discussions);
         var document = Markdown.Parse(source, Pipeline);
         foreach (var element in document.Descendants())
         {
