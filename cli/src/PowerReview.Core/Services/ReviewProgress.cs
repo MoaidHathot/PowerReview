@@ -53,7 +53,7 @@ public sealed partial class ReviewService
             throw new ReviewServiceException("The source or target revision changed since discovery. Refresh before dispatching.");
     }
 
-    private static async Task EnsureCommitsAsync(string path, string source, string target, string? fork,
+    internal static async Task EnsureCommitsAsync(string path, string source, string target, string? fork,
         IterationMeta iteration, CancellationToken ct)
     {
         foreach (var (branch, commit, remote) in new[] { (source, iteration.SourceCommit, fork ?? "origin"), (target, iteration.TargetCommit, "origin") })
@@ -62,7 +62,14 @@ public sealed partial class ReviewService
             if ((await GitOperations.TryRunAsync(["cat-file", "-e", commit + "^{commit}"], path, ct: ct)).Success) continue;
             if (remote != "origin" && (!Uri.TryCreate(remote, UriKind.Absolute, out var uri) || uri.Scheme != "https"))
                 throw new ReviewServiceException("Fork must be an HTTPS clone URL.");
-            await GitOperations.RunAsync(["fetch", "--no-tags", remote, "refs/heads/" + branch], path, 60_000, ct);
+            // A completed or force-pushed PR can retain a valid, fetchable commit
+            // even when its old branch has gone away. Never substitute today's tip.
+            var fetched = await GitOperations.TryRunAsync(["fetch", "--no-tags", remote, "refs/heads/" + branch], path, 60_000, ct);
+            if (fetched.Success && (await GitOperations.TryRunAsync(["cat-file", "-e", commit + "^{commit}"], path, ct: ct)).Success)
+                continue;
+            if (IsObjectId(commit))
+                await GitOperations.RunAsync(["fetch", "--no-tags", "--no-write-fetch-head", remote, commit], path, 60_000, ct);
+            else if (!fetched.Success) throw new GitException(fetched.Stderr);
             await GitOperations.RunAsync(["cat-file", "-e", commit + "^{commit}"], path, ct: ct);
         }
     }
