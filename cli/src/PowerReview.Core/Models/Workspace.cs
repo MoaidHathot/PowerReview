@@ -4,6 +4,12 @@ namespace PowerReview.Core.Models;
 
 public sealed record ReviewOrigin(string? ClientId = null, string? ReviewerId = null, string? ExecutionId = null);
 
+// Advisory opinion, independent of file progress, leases, votes and draft approvals.
+public sealed record Assessment(string Snapshot, string Comparison, string Conclusion,
+    string Summary, int Reviewed, int Total, int Findings, int Leads);
+public sealed record AssessmentReceipt(ReviewOrigin Origin, Assessment Result, string[] DraftIds,
+    string At, string Fingerprint);
+
 public record LocalReview(string Mode, string? Base, string? Head, bool IncludeUntracked = false);
 public record ReviewPoint(int? Iteration, string? Commit, string? ObjectId, string At);
 public record ReviewEvent(string At, string Kind, string? File = null, string? Commit = null,

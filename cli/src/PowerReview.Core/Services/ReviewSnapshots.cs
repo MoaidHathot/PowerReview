@@ -57,6 +57,21 @@ public sealed partial class ReviewService
     public Task<ReadFileResult> GetSnapshotContextAsync(string url, string id, string path, int offset = 1, int? limit = null,
         CancellationToken ct = default) => ReadFileAsync(Materialize(url, id), path, offset, limit, ct);
 
+    /// <summary>Read a path (including paths outside the diff) at a pinned endpoint.</summary>
+    public Task<ReadFileResult> GetSnapshotFileAsync(string url, string id, string path, string side,
+        int offset = 1, int? limit = null, CancellationToken ct = default)
+    {
+        var session = Materialize(url, id);
+        session.Iteration.SourceCommit = (side switch
+        {
+            "right" => session.Iteration.SourceCommit,
+            "left" => session.Iteration.CommonCommit,
+            "target" => session.Iteration.TargetCommit,
+            _ => throw new ArgumentException("Choose left, right or target.")
+        }) ?? throw new ReviewServiceException("The snapshot does not have the requested endpoint.");
+        return ReadFileAsync(session, path, offset, limit, ct);
+    }
+
     public SnapshotChanges GetSnapshotChanges(string url, string from, string to)
     {
         var before = GetReviewSnapshot(url, from);

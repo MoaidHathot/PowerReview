@@ -83,6 +83,43 @@ public class SessionServiceTests : IDisposable
         return session.Id;
     }
 
+    [Fact]
+    public void AssessmentsAreAtomicAttributedAndBoundToTheFullComparison()
+    {
+        var store = new SessionStore(new Configuration.PowerReviewConfig
+        {
+            DataDir = _tempDir, Origin = new("client", "independent", "one")
+        });
+        var service = new SessionService(store);
+        var session = new ReviewSession { Id = "s", Files = [new() { Path = "x" }] };
+        store.Save(session);
+        var comparison = ReviewService.ComparisonId(session);
+        var snap = store.SaveSnapshot(new(session.Id, store.Workspace, null, comparison, session.Provider,
+            session.PullRequest, session.Iteration, session.Files.ToArray(), null, [], null));
+        var result = new Assessment(snap, comparison, "concerns", "Review", 2, 2, 2, 0);
+        var draft = new CreateDraftOperationRequest { FilePath = "x", Body = "Issue", Author = DraftAuthor.User };
+        Assert.Throws<SessionServiceException>(() => service.RecordAssessment("s", result, [draft, new()], session.Revision));
+        Assert.Empty(store.Load("s")!.DraftOperations);
+        Assert.Throws<SessionServiceException>(() => service.RecordAssessment("s", result, [draft], session.Revision + 1));
+        var receipt = service.RecordAssessment("s", result, [draft], session.Revision);
+        var id = Assert.Single(receipt.DraftIds);
+        Assert.Equal(id, Assert.Single(service.RecordAssessment("s", result, [draft], session.Revision).DraftIds));
+        Assert.Throws<SessionServiceException>(() => service.RecordAssessment("s", result with { Leads = 1 }, [draft], session.Revision));
+        var updated = store.Load("s")!;
+        Assert.Single(updated.Assessments!);
+        Assert.Equal(DraftAuthor.Ai, updated.DraftOperations[id].Author);
+        Assert.Equal(DraftStatus.Draft, updated.DraftOperations[id].Status);
+        Assert.Equal(store.Origin, updated.DraftOperations[id].Origin);
+        Assert.Null(updated.Vote);
+        updated.Iteration.TargetCommit = "moved";
+        store.Save(updated);
+        var peer = new SessionService(new SessionStore(new Configuration.PowerReviewConfig
+        {
+            DataDir = _tempDir, Origin = new("client", "peer", "another")
+        }));
+        Assert.Throws<SessionServiceException>(() => peer.RecordAssessment("s", result, [], updated.Revision));
+    }
+
     // --- CreateDraft ---
 
     [Fact]

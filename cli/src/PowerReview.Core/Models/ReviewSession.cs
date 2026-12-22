@@ -92,6 +92,9 @@ public sealed class ReviewSession
     [JsonPropertyName("client_operations")]
     public Dictionary<string, OperationReceipt>? ClientOperations { get; set; }
 
+    [JsonPropertyName("assessments")]
+    public List<AssessmentReceipt>? Assessments { get; set; }
+
     /// <summary>
     /// Proposed code fixes keyed by UUID. Each proposal represents an AI-suggested
     /// code change on a temporary branch, linked to a comment thread.

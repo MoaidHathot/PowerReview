@@ -124,11 +124,64 @@ public sealed class SessionService
         return ids.ToArray();
     }
 
+    /// <summary>Record one assessment and its AI drafts in a single session replacement.
+    /// The execution identity, not the prose or a file location, identifies an exact retry.</summary>
+    public AssessmentReceipt RecordAssessment(string sessionId, Assessment assessment,
+        IReadOnlyList<CreateDraftOperationRequest> drafts, long expectedRevision)
+    {
+        var origin = _store.Origin;
+        if (string.IsNullOrWhiteSpace(origin.ReviewerId) || string.IsNullOrWhiteSpace(origin.ExecutionId) ||
+            string.IsNullOrWhiteSpace(origin.ClientId))
+            throw new SessionServiceException("An assessment requires a client, reviewer and execution ID.");
+        if (drafts.Count > 100 || string.IsNullOrWhiteSpace(assessment.Conclusion) || assessment.Summary.Length > 8192 ||
+            assessment.Reviewed < 0 || assessment.Total < assessment.Reviewed || assessment.Leads < 0 || assessment.Findings < drafts.Count)
+            throw new SessionServiceException("Invalid assessment counts or summary (at most 100 drafts).");
+        var fingerprint = DiscoveryState.Hash(new { assessment, drafts });
+        using var gate = _store.AcquireLock(sessionId);
+        var session = LoadOrThrow(sessionId);
+        if (session.Assessments?.FirstOrDefault(x => x.Origin == origin) is { } prior)
+        {
+            if (prior.Fingerprint != fingerprint) throw new SessionServiceException("Execution already recorded with different input.");
+            if (prior.DraftIds.Any(id => !session.DraftOperations.ContainsKey(id)))
+                throw new SessionServiceException("A recorded draft was deleted. Inspect history before restoring.");
+            return prior;
+        }
+        if (ReviewService.ComparisonId(session) != assessment.Comparison ||
+            _store.ReadSnapshot(sessionId, assessment.Snapshot).Comparison != assessment.Comparison)
+            throw new SessionServiceException("The reviewed comparison changed. Review the new comparison first.");
+        if (expectedRevision != session.Revision)
+            throw new SessionServiceException("Session changed. Reconcile the latest discussions before delivery.");
+        var ids = new List<string>();
+        foreach (var request in drafts)
+        {
+            if (request.ThreadId is int thread && (!session.Threads.Items.Any(t => t.Id == thread && !t.IsDeleted &&
+                t.Status is ThreadStatus.Active or ThreadStatus.Pending) || string.IsNullOrWhiteSpace(request.Body)))
+                throw new SessionServiceException("Expected an active discussion and nonempty reply.");
+            var op = request.ThreadId == null ? MakeComment(session, request) : MakeReply(session, request);
+            op.Origin = origin;
+            op.Author = DraftAuthor.Ai;
+            op.AuthorName = origin.ReviewerId;
+            var id = Guid.NewGuid().ToString("D");
+            ids.Add(id);
+            session.DraftOperations.Add(id, op);
+            session.History.Add(new(op.CreatedAt, "drafted", op.FilePath, session.Iteration.SourceCommit, origin.ReviewerId, id, "ai"));
+        }
+        var receipt = new AssessmentReceipt(origin, assessment, ids.ToArray(), Timestamp(), fingerprint);
+        (session.Assessments ??= []).Add(receipt);
+        session.History.Add(new(receipt.At, "assessed", Commit: session.Iteration.SourceCommit, Actor: origin.ReviewerId, ActorType: "ai"));
+        _store.Save(session); // A full save invalidates the compact draft-only session patch.
+        return receipt;
+    }
+
     public (string Id, DraftOperation Operation) CreateDraftReply(string sessionId, CreateDraftOperationRequest request)
     {
         using var _ = _store.AcquireLock(sessionId);
         var session = LoadOrThrow(sessionId);
+        return SaveNewOperation(session, MakeReply(session, request), request);
+    }
 
+    private static DraftOperation MakeReply(ReviewSession session, CreateDraftOperationRequest request)
+    {
         if (!request.ThreadId.HasValue)
             throw new SessionServiceException("Reply operation requires a thread ID.");
 
@@ -159,7 +212,7 @@ public sealed class SessionService
         operation.ThreadId = request.ThreadId;
         operation.ParentCommentId = request.ParentCommentId;
 
-        return SaveNewOperation(session, operation, request);
+        return operation;
     }
 
     public (string Id, DraftOperation Operation) CreateDraftThreadStatusChange(string sessionId, CreateDraftOperationRequest request)

@@ -51,6 +51,7 @@ internal static partial class CommandBuilder
         Read("readiness", "Cached blockers and warnings.", (service, url) => ReviewService.Readiness(service.Session(url)));
         Read("history", "Review events in chronological order.", (service, url) => service.Session(url).History);
         Read("rules", "Read project review guidance, filters and templates.", (service, url) => service.GetInstructions(url));
+        Read("assessments", "Read attributed reviewer conclusions, coverage and draft IDs.", (service, url) => service.Session(url).Assessments ?? []);
         Read("drafts", "List draft operations with IDs.", (service, url) => service.Session(url).DraftOperations);
         Read("export", "Export a review. Use --format markdown for a readable report.", (service, url) => service.Session(url));
 
