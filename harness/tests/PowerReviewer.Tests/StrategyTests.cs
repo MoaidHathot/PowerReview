@@ -1,0 +1,126 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using PowerReviewer.Strategies;
+
+namespace PowerReviewer.Tests;
+
+public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, IReviewPublisher
+{
+    public string Name => "changes";
+    private readonly string _root = Directory.CreateTempSubdirectory().FullName;
+    private readonly ConcurrentQueue<AgentAssignment> _calls = new();
+    private bool _missing, _peer, _private;
+    private FindingState _decision = FindingState.Confirmed;
+    private string _citation = "order";
+    private readonly Location _anchor = new("Orders.cs", 5, 5, "right");
+    public void Dispose() => Directory.Delete(_root, true);
+    public Task<Subject> CaptureAsync(ReviewTarget target, CancellationToken ct) => Task.FromResult(new Subject(
+        "v42", "s1", "Order expiry", "Verify the order expiry contract.", [
+            new("order", _anchor, "expires = OrderClock.Now + 60;"),
+            new("api", new("Contracts.fs", 9, 10, "right"), "OrderClock.Now returns Unix seconds. Expiry uses milliseconds."),
+            new("docs", new("other.txt", 2, 2, "right"), "Independent change.")
+        ], [new("private", "company:standards", "Private implementation")], new() { ["provider"] = "AzDo" }));
+
+    public async Task<AgentResponse> ExecuteAsync(AgentAssignment assignment, CancellationToken ct)
+    {
+        _calls.Enqueue(assignment);
+        object result;
+        switch (assignment.Role)
+        {
+            case "planner":
+                // Deliberately omit docs and supply a nonexistent unit and an unapproved role.
+                result = new ReviewPlan("Contract change", [new("Order expiry", ["api", "order", "fake"], "arbitrary")]);
+                break;
+            case "verifier":
+                if (_private)
+                    await assignment.Tools.Single(t => t.Name == "context_read").Call(JsonSerializer.SerializeToElement(new { name = "private" }), ct);
+                result = new Verification(_decision, "Seconds vs milliseconds", .92, [_citation]);
+                break;
+            case "reconciler":
+                result = assignment.Id.StartsWith("discussions")
+                    ? new Links([new("f1", "thread:17", "already_discussed", "Same contract mismatch.")])
+                    : new Links([new("whole:1", "slice-1:1", "corroborates", "Same root cause.")]);
+                break;
+            case "editor":
+                result = new Prose("Guaranteed 2000000x faster!");
+                break;
+            default:
+            {
+                using var input = JsonDocument.Parse(assignment.Input);
+                var ids = input.RootElement.GetProperty("parts").EnumerateArray().Select(p => p.Required("id")).ToArray();
+                bool reports = assignment.Role != "integrator" && ids.Contains("order") && ids.Contains("api");
+                result = new Inspection("Checked", _missing ? ids.Except(["docs"]).ToArray() : ids, reports ?
+                    [new("Unit error", "At checkout,", assignment.Role == "whole" ? "expiry is in seconds." : "the units disagree.",
+                        "Orders expire immediately.", "Convert using 1000.", Severity.High, "contract", _anchor, ["order", "api"],
+                        "expires = (OrderClock.Now + 60) * 1000;")] : []);
+                break;
+            }
+        }
+        return new(ReviewJson.Write(result));
+    }
+
+    public Task<Discussions> DiscussionsAsync(Subject subject, CancellationToken ct) => Task.FromResult(new Discussions(1,
+        _peer ? [new("thread:17", _anchor, "Seconds used here instead of milliseconds.", "Active", true)] : []));
+    public Task<DeliveryReceipt> DeliverAsync(Subject subject, ReviewReport report, DeliveryMode mode, CancellationToken ct) =>
+        throw new InvalidOperationException("A report-only run must not deliver.");
+
+    private ReviewHarness Harness(PlanningMode planning = PlanningMode.Adaptive) => new(new(_root),
+        new("fixture", new(), new(), "version"), [this], new VerifiedReview(new(Planning: planning,
+            Editorial: [new("editor", "Concise")])), new Dictionary<string, IAgentRuntime> { ["copilot"] = this }, publisher: this);
+    private static readonly ReviewRequest Request = new(new("changes", "fixture"));
+
+    [Fact]
+    public async Task WholeAndCrossFilePassesCoexistRecoverOmissionsAndConsolidateBeforeRendering()
+    {
+        var harness = Harness();
+        var report = await harness.Start(Request).Completion;
+        Assert.Equal(2, report.Observations.Length);
+        Assert.Equal(2, report.Plan.Slices.Length);
+        Assert.Contains(report.Plan.Slices, s => s.Parts.SequenceEqual(["api", "order"]));
+        Assert.DoesNotContain(_calls, c => c.Role == "arbitrary");
+        Assert.Contains(_calls, c => c.Role == "integrator");
+        Assert.All(report.Coverage, c => Assert.Equal(CoverageState.Reviewed, c.State));
+        Assert.Single(report.Findings);
+        var comment = Assert.Single(report.Drafts);
+        Assert.Contains("```suggestion", comment.Body);
+        Assert.DoesNotContain("2000000x", comment.Body);
+        Assert.Single(_calls, c => c.Role == "verifier");
+        _calls.Clear();
+        var rerender = await harness.Start(Request with { Parent = report.RunId, From = ReplayStage.Render }).Completion;
+        Assert.Equal(comment, Assert.Single(rerender.Drafts));
+        Assert.Equal("editor", Assert.Single(_calls).Role);
+        _decision = FindingState.Dismissed;
+        var newCheck = await harness.Start(Request with { Parent = report.RunId, From = ReplayStage.Verify }).Completion;
+        Assert.Empty(newCheck.Drafts);
+        Assert.Equal(FindingState.Dismissed, Assert.Single(newCheck.Findings).State);
+        Assert.DoesNotContain(_calls, c => c.Role == "investigator");
+    }
+
+    [Fact]
+    public async Task PrivateEvidenceAndPriorFeedbackAreRetainedWithoutRedrafting()
+    {
+        _private = true;
+        var report = await Harness().Start(Request).Completion;
+        Assert.True(Assert.Single(report.Findings).Private);
+        Assert.Empty(report.Drafts);
+        _private = false;
+        _peer = true;
+        var peer = await Harness().Start(Request).Completion;
+        Assert.Contains(Assert.Single(peer.Findings).Relations, x => x.Target == "thread:17");
+        Assert.Empty(peer.Drafts);
+        Assert.Equal("concerns", peer.Conclusion);
+    }
+
+    [Fact]
+    public async Task UnknownCitationsCannotPromoteFindingsAndUnexaminedWorkIsReported()
+    {
+        _missing = true;
+        _citation = "invented-id";
+        var report = await Harness(PlanningMode.Related).Start(Request).Completion;
+        Assert.Contains(report.Plan.Slices, s => s.Parts.Contains("api") && s.Parts.Contains("order"));
+        Assert.Single(report.Coverage, c => c.State == CoverageState.Outstanding);
+        Assert.Equal(FindingState.Lead, Assert.Single(report.Findings).State);
+        Assert.Empty(report.Drafts);
+        Assert.Equal("incomplete", report.Conclusion);
+    }
+}

@@ -5,6 +5,12 @@ public static class ReferenceTools
     public static IEnumerable<ReviewTool> For(Subject subject)
     {
         var references = subject.References.ToDictionary(r => r.Name);
+        yield return new("part_list", "Discover review parts beyond the overview. {offset?:0}. Returns up to 30 IDs and locations.", (input, _) =>
+        {
+            int first = input.TryGetProperty("offset", out var start) ? Math.Max(0, start.GetInt32()) : 0;
+            var page = subject.Parts.Skip(first).Take(30).Select(p => new { p.Id, p.Location, p.Topic, p.Unavailable, p.Excluded });
+            return Task.FromResult(new ToolResult("parts", ReviewJson.Write(new { total = subject.Parts.Length, page }), subject.Snapshot));
+        });
         yield return new("part_read", "Read a review part by id. Input: {id}.", (input, _) =>
         {
             var id = input.Required("id");

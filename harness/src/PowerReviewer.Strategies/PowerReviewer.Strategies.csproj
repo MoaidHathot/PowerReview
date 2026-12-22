@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>PowerReviewer's independent whole-subject, thematic investigation and verification strategy.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PowerReview.Harness/PowerReview.Harness.csproj" />
+    <ProjectReference Include="../PowerReview.Harness.Articles/PowerReview.Harness.Articles.csproj" />
+    <Using Include="PowerReview.Harness" />
+  </ItemGroup>
+</Project>

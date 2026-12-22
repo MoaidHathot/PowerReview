@@ -1,9 +1,13 @@
 <Solution>
+  <Folder Name="/platform/">
+    <Project Path="../cli/src/PowerReview.Core/PowerReview.Core.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/PowerReview.Harness/PowerReview.Harness.csproj" />
     <Project Path="src/PowerReview.Harness.Articles/PowerReview.Harness.Articles.csproj" />
     <Project Path="src/PowerReview.Harness.PullRequests/PowerReview.Harness.PullRequests.csproj" />
     <Project Path="src/PowerReview.Harness.Sources/PowerReview.Harness.Sources.csproj" />
+    <Project Path="src/PowerReviewer.Strategies/PowerReviewer.Strategies.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PowerReviewer.Tests/PowerReviewer.Tests.csproj" />

@@ -1,0 +1,145 @@
+using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
+
+namespace PowerReviewer.Strategies;
+
+public sealed record Link(string First, string Second, string Kind, string Reason);
+public sealed record Links(Link[] Pairs);
+
+public sealed partial class VerifiedReview
+{
+    private static string Normalize(string text) => Regex.Replace(text.Trim(), @"\s+", " ").ToLowerInvariant();
+    private static string Key(Concern concern) => ReviewJson.Hash(new
+    {
+        concern.Location, concern.Category, condition = Normalize(concern.Condition), claim = Normalize(concern.Claim),
+        impact = Normalize(concern.Impact)
+    });
+
+    private async Task<Finding[]> VerifyAsync(ReviewContext context, Observation[] observations,
+        ConcurrentQueue<string> limits, CancellationToken ct)
+    {
+        if (observations.Length == 0) return [];
+        var groups = observations.GroupBy(o => Key(o.Concern)).Select(g => g.ToList()).ToDictionary(g => g[0].Id);
+        var relations = new List<Link>();
+        if (_settings.SemanticReconciliation && groups.Count > 1)
+        {
+            try
+            {
+                var answers = await context.AskAsync<Links>("reconcile", "reconciler", Boundary + "\n" +
+                    "Compare observations by triggering condition, cause, consequence and corrective action, across files. " +
+                    "Return only strongly supported pairs. Use kind duplicate_of or corroborates ONLY when addressing one fixes both; " +
+                    "otherwise use contradicts, related_to or caused_by. Do not merge on location or topic alone. Prefer the clearest first.",
+                    groups.Values.Select(g => new { g[0].Id, g[0].Concern }), ct, tools: false,
+                    validate: a => a.Pairs.All(p => p != null && p.First != p.Second && groups.ContainsKey(p.First) && groups.ContainsKey(p.Second)));
+                relations.AddRange(answers.Value.Pairs.Where(p => p.Kind is "duplicate_of" or "corroborates" or "contradicts" or "related_to" or "caused_by"));
+                foreach (var link in relations.Where(p => p.Kind is "duplicate_of" or "corroborates"))
+                {
+                    if (!groups.TryGetValue(link.First, out var primary) || !groups.TryGetValue(link.Second, out var duplicate)) continue;
+                    if (relations.Any(r => r.Kind == "contradicts" && (r.First == link.Second || r.Second == link.Second))) continue;
+                    primary.AddRange(duplicate);
+                    groups.Remove(link.Second);
+                }
+            }
+            catch (Exception e) when (Recoverable(e)) { limits.Enqueue("reconcile: " + e.GetType().Name); }
+        }
+
+        async Task<Finding> Verify(List<Observation> group, int index)
+        {
+            string id = $"f{index + 1}";
+            var ids = group.Select(o => o.Id).ToArray();
+            var edges = relations.Where(l => ids.Contains(l.First) || ids.Contains(l.Second))
+                .Select(l => new Relation(l.Kind, ids.Contains(l.First) ? l.Second : l.First, l.Reason)).ToList();
+            foreach (var duplicate in group.Skip(1).Where(o => edges.All(e => e.Target != o.Id)))
+                edges.Add(new("corroborates", duplicate.Id, "Same condition, location, claim and consequence"));
+            var concern = group[0].Concern;
+            var evidence = group.SelectMany(o => o.Concern.Evidence).Distinct().ToArray();
+            var parts = context.Subject.Parts.Where(p => evidence.Contains(p.Id)).ToArray();
+            var reads = evidence.Except(parts.Select(p => p.Id)).Select(context.Run.GetEvidence).ToArray();
+            var restricted = group.Any(o => o.Private) || reads.Any(e => e.Result.Private);
+            var anchor = parts.FirstOrDefault(p => Contains(p, concern.Location));
+            if (anchor == null)
+                return new(id, concern, FindingState.Lead, "Location was not supported by examined input.", 0, ids, edges.ToArray(), restricted);
+            if (concern.Location.Aspect == null)
+            {
+                var aspect = Contains(anchor with { Alternate = null }, concern.Location) ? anchor.Location.Aspect : anchor.Alternate?.Aspect;
+                concern = concern with { Location = concern.Location with { Aspect = aspect } };
+            }
+            try
+            {
+                var input = new
+                {
+                    context.Subject.Title, overview = ChangeMap.Clip(context.Subject.Overview, 4000),
+                    observations = group.Take(8),
+                    conflicts = observations.Where(o => edges.Any(e => e.Kind == "contradicts" && e.Target == o.Id)),
+                    parts = Limited(parts.Prepend(anchor).Distinct(), context.Budget.MaxInputChars / 3),
+                    evidence = reads.Take(8).Select(e => new { e.Id, e.Tool, e.Result.Source, content = ChangeMap.Clip(e.Result.Content, 3000) })
+                };
+                var answer = await context.AskAsync<Verification>("verify:" + id, "verifier", Boundary + "\n" +
+                    "Try to disprove this proposed finding and its fix. Verify the concrete input, surrounding contract and applicable revision. " +
+                    "Consider contrary evidence. Confirm only if the PRIMARY claim, consequence, location and any proposed replacement are justified. " +
+                    "Votes are not proof. Use state confirmed, dismissed, lead (uncertain) or question (missing requirement). " +
+                    "Return a short factual reason, confidence in [0,1] and IDs of supporting or contrary evidence.", input, ct,
+                    validate: v => v.Confidence is >= 0 and <= 1 && !string.IsNullOrWhiteSpace(v.Reason) && v.Evidence.All(e => e != null));
+                var check = answer.Value;
+                restricted |= answer.Private || input.conflicts.Any(o => o.Private);
+                var known = evidence.Concat(answer.Evidence).Distinct().ToArray();
+                var supported = check.Evidence.Length > 0 && check.Evidence.All(known.Contains);
+                var state = check.State;
+                var reason = check.Reason;
+                if (state == FindingState.Confirmed && (!supported || check.Confidence < _settings.MinimumConfidence))
+                {
+                    state = FindingState.Lead;
+                    reason = (!supported ? "Missing or unknown evidence. " : "Below confidence threshold. ") + reason;
+                }
+                return new(id, concern with { Evidence = known }, state, reason, check.Confidence, ids, edges.ToArray(), restricted);
+            }
+            catch (Exception e) when (Recoverable(e))
+            {
+                limits.Enqueue($"verify:{id}: {e.GetType().Name}");
+                return new(id, concern, FindingState.Lead, "Verification incomplete.", 0, ids, edges.ToArray(), restricted);
+            }
+        }
+        return await Task.WhenAll(groups.Values.Select(Verify));
+    }
+
+    private async Task<Finding[]> ReconcileDiscussionsAsync(ReviewContext context, Finding[] findings, Feedback[] feedback,
+        ConcurrentQueue<string> limits, CancellationToken ct)
+    {
+        var actionable = findings.Where(f => !f.Private && f.State == FindingState.Confirmed).ToArray();
+        if (actionable.Length == 0 || feedback.Length == 0) return findings;
+        var links = new List<Link>();
+        foreach (var finding in actionable)
+        {
+            var c = finding.Concern;
+            foreach (var peer in feedback.Where(p => p.Location.Resource == c.Location.Resource && p.Location.Start == c.Location.Start &&
+                p.Location.Aspect == c.Location.Aspect && Normalize(p.Body).Contains(Normalize(c.Claim), StringComparison.Ordinal) &&
+                Normalize(p.Body).Contains(Normalize(c.Condition), StringComparison.Ordinal)))
+                if (peer.Status is "Draft" or "Pending" or "Active")
+                    links.Add(new(finding.Id, peer.Id, "already_discussed", "Matching condition and claim at this location."));
+        }
+        if (_settings.SemanticReconciliation)
+        {
+            try
+            {
+                var result = await context.AskAsync<Links>("discussions:" + ReviewJson.Hash(feedback)[..12], "reconciler", Boundary + "\n" +
+                    "Compare findings (first ID) to prior feedback (second ID). Use already_discussed for the same active issue, " +
+                    "additional_evidence only for new useful evidence on the same active issue, previously_addressed or regressed for historical feedback. " +
+                    "A shared location alone is not a duplicate. Return only actual matches.",
+                    new { findings = actionable.Select(f => new { f.Id, f.Concern }), feedback }, ct, tools: false,
+                    validate: a => a.Pairs.All(p => p != null && actionable.Any(f => f.Id == p.First) && feedback.Any(f => f.Id == p.Second)));
+                links.AddRange(result.Value.Pairs.Where(p => p.Kind is "already_discussed" or "previously_addressed" or "regressed" ||
+                    p.Kind == "additional_evidence" && feedback.Any(x => x.Id == p.Second && x.CanReply)));
+            }
+            catch (Exception e) when (Recoverable(e))
+            {
+                limits.Enqueue("discussions: " + e.GetType().Name);
+                foreach (var finding in actionable.Where(f => feedback.Any(p => p.Location.Resource == f.Concern.Location.Resource)))
+                    links.Add(new(finding.Id, "", "unchecked", "Review prior feedback manually."));
+            }
+        }
+        return findings.Select(f => f with
+        {
+            Relations = [.. f.Relations, .. links.Where(p => p.First == f.Id).Select(p => new Relation(p.Kind, p.Second, p.Reason))]
+        }).ToArray();
+    }
+}
