@@ -73,6 +73,7 @@ type Props = {
   jobs: Job[]
   track: (id: string) => void
   retry: (job: Job) => void
+  markSeen: (id: string) => void
   stamp: number
   close: () => void
   run: (targets: QueueTarget[], previous?: string) => void
@@ -112,6 +113,7 @@ export default function Cockpit({
   settings,
   track,
   retry,
+  markSeen,
 }: Props) {
   const [view, setView] = useState<View>(initial),
     [error, fail] = useState(''),
@@ -130,7 +132,7 @@ export default function Cockpit({
     [hidden, fold] = useState(false),
     [left, tree] = useState(true),
     [right, inspect] = useState(true)
-  const [panel, tab] = useState('Discuss'),
+  const [panel, tab] = useState(initial.reportId ? 'Agent' : 'Discuss'),
     [filter, filterBy] = useState('All'),
     [fileOnly, only] = useState(false),
     [selection, select] = useState<Anchor>(),
@@ -145,7 +147,7 @@ export default function Cockpit({
     [preview, submitPreview] = useState<any>(),
     [vote, voting] = useState('')
   const [runs, setRuns] = useState<Run[]>([]),
-    [chosenRun, pickRun] = useState(''),
+    [chosenRun, pickRun] = useState(initial.reportId || ''),
     [board, setBoard] = useState<any>(),
     [rev, bump] = useState(0),
     [checks, setChecks] = useState<any>()
@@ -157,11 +159,22 @@ export default function Cockpit({
     doc = !!view?.document,
     working = jobs.find((j) => j.assignment.address === url && active(j))
   const latest = working || jobs.find((j) => j.assignment.address === url)
+  useEffect(() => {
+    if (!initial.reportId) return
+    pickRun(initial.reportId)
+    tab('Agent')
+    inspect(true)
+    position({})
+    focus('')
+  }, [initial])
   const historic = !!to && to !== s?.iteration.id,
     compare = !!from || historic
   const files: any[] = compare ? historicalFiles || [] : s?.files || []
-  const selectedRun = runs.find((r) => r.id === chosenRun) || runs.find((r) => r.completed) || runs[0]
+  const selectedRun = chosenRun
+    ? runs.find((r) => r.id === chosenRun)
+    : runs.find((r) => r.completed) || runs[0]
   const runId = selectedRun?.id
+  const progressJob = (panel === 'Agent' && runId && jobs.find((job) => job.run === runId)) || latest
   const install = (v: View) => setView((prev) => (prev.session.revision > v.session.revision ? prev : v))
   const load = async () => {
     try {
@@ -612,7 +625,7 @@ export default function Cockpit({
           onClick={() =>
             working
               ? track(working.id)
-              : latest?.error
+              : latest?.error && !latest.external
                 ? latest.run
                   ? track(latest.id)
                   : retry(latest)
@@ -622,7 +635,7 @@ export default function Cockpit({
           {working ? <LoaderCircle className="spin" /> : <Sparkles />}
           {working
             ? pretty(working.state) + ' · Details'
-            : latest?.error
+            : latest?.error && !latest.external
               ? latest.run
                 ? 'Resume / retry…'
                 : 'Retry review…'
@@ -656,7 +669,7 @@ export default function Cockpit({
         {local && <span className="badge">Local only</span>}
       </div>
       {warning && <div className="warning">{warning}</div>}
-      {latest && <JobSummary job={latest} open={() => track(latest.id)} />}
+      {progressJob && <JobSummary job={progressJob} open={() => track(progressJob.id)} />}
       <div className={'workspace ' + (!left ? 'no-left ' : '') + (!right ? 'no-right' : '')}>
         {left && (
           <aside className="explorer" style={{ width: treeWidth }}>
@@ -1061,6 +1074,20 @@ export default function Cockpit({
               <>
                 {panel === 'Agent' ? (
                   <div className="agent-header">
+                    {runId &&
+                      board?.report?.run_id === runId &&
+                      jobs.some((j) => j.run === runId && j.ready) && (
+                        <div className="report-attention">
+                          <Sparkles /> New AI results
+                          <button
+                            className="outline"
+                            onClick={() => markSeen(runId)}
+                            title="Clear the AI ready highlight for this review"
+                          >
+                            Mark seen
+                          </button>
+                        </div>
+                      )}
                     {!!runs.length && (
                       <select
                         value={runId}
@@ -1216,7 +1243,7 @@ export default function Cockpit({
                           onClick={() =>
                             working
                               ? track(working.id)
-                              : latest?.error
+                              : latest?.error && !latest.external
                                 ? latest.run
                                   ? track(latest.id)
                                   : retry(latest)
@@ -1225,7 +1252,7 @@ export default function Cockpit({
                         >
                           {working
                             ? 'View progress'
-                            : latest?.error
+                            : latest?.error && !latest.external
                               ? latest.run
                                 ? 'Resume / retry…'
                                 : 'Retry with settings'

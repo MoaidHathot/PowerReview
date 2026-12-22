@@ -129,11 +129,10 @@ public sealed partial class StudioDesk
 
     private object Runs(string url)
     {
-        var address = Address(url);
-        return _api.Store.List().Where(h => SameSubject(h.Request.Target.Address, address) && h.Request.Target.Workspace == _files.Workspace &&
-            h.Request.Question == null && !h.Request.PlanOnly).Select(h =>
+        return StoredReviews().Where(r => SameSubject(r.Address, url)).Select(review =>
         {
-            var run = _api.Store.Open(h.Id);
+            var run = review.Run;
+            var h = review.Header;
             var report = run.Completed ? run.Report : null;
             var origins = new Dictionary<string, object>();
             if (report != null)

@@ -78,6 +78,7 @@ public sealed partial class StudioDesk
                 await Reviews.VoteAsync(Url(), Value<VoteValue>(p, "vote"), ct);
                 return View(Url(), false);
             case "queue": return QueueViews();
+            case "review_seen": return MarkSeen(Id());
             case "enqueue":
                 var job = Value<Assignment>(p, "assignment");
                 if (job.Profile != null || _files.Reviewer.Bindings is not { Length: > 0 })

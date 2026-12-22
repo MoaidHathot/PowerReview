@@ -62,9 +62,13 @@ public sealed class RunStore(string directory)
         return run;
     }
 
-    public IEnumerable<RunHeader> List() => !Directory.Exists(Root) ? [] : Directory.EnumerateDirectories(Root)
+    // Poll for new runs without deserializing every historical header and chat.
+    public IEnumerable<string> Ids() => !Directory.Exists(Root) ? [] : Directory.EnumerateDirectories(Root)
         .Where(dir => Guid.TryParseExact(Path.GetFileName(dir), "N", out _) && File.Exists(Path.Combine(dir, "run.json")))
-        .Select(dir => new ReviewRun(dir).Header).OrderByDescending(header => header.Started);
+        .Select(dir => Path.GetFileName(dir));
+
+    public IEnumerable<RunHeader> List() => Ids().Select(id => new ReviewRun(Path.Combine(Root, id)).Header)
+        .OrderByDescending(header => header.Started);
 }
 
 public sealed partial class ReviewRun

@@ -270,11 +270,12 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private Document DocumentFor(string address) => _files.Documents.GetValueOrDefault(address) ?? throw new ArgumentException("Open this document first.");
     private static string NoteKey(string url) => "notes-" + ReviewJson.Hash(url);
     private static bool IsDocument(string url) => url.StartsWith("doc:", StringComparison.Ordinal);
+    private static string DocumentAddress(string path) => "doc:" + ReviewJson.Hash(OperatingSystem.IsWindows() ? path.ToLowerInvariant() : path);
     private async Task<Document> RegisterDocumentAsync(string file, CancellationToken ct)
     {
         var path = Path.GetFullPath(file);
         var captured = await new ArticleModule().CaptureAsync(new("article", path), ct);
-        var id = "doc:" + ReviewJson.Hash(OperatingSystem.IsWindows() ? path.ToLowerInvariant() : path);
+        var id = DocumentAddress(path);
         var doc = new Document(id, path, Path.GetFileName(path), captured.Version, DateTimeOffset.UtcNow.ToString("O"));
         _files.Change<Dictionary<string, Document>>("documents", [], docs => docs[id] = doc);
         return doc;
@@ -335,6 +336,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
         try
         {
             if (_queue.Items.Any(i => SameSubject(i.Assignment.Address, url) && i.State is "queued" or "running") ||
+                StoredReviews().Any(r => SameSubject(r.Address, url) && r.Run.Running) ||
                 _turns.Keys.Any(key => key.StartsWith(url + "|", StringComparison.Ordinal)))
                 throw new InvalidOperationException("Finish or cancel the active review or chat before discarding it.");
             var s = Session(url);

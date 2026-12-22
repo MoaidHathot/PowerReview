@@ -5,12 +5,15 @@ import {
   CheckCircle2,
   Circle,
   Clock,
+  ExternalLink,
+  GitPullRequest,
   LoaderCircle,
   Play,
   Plug,
   Square,
+  Sparkles,
 } from 'lucide-react'
-import { active, api, pretty, report, useLoad, type Job, type Recovery } from './api'
+import { active, api, external, pretty, report, useLoad, type Job, type Recovery } from './api'
 import { Modal } from './ui'
 
 function previousAttempt(job: Job) {
@@ -52,6 +55,31 @@ function Elapsed({ job }: { job: Job }) {
     </time>
   )
 }
+export type OpenJob = (job: Job, results?: boolean) => void
+
+export function JobLinks({ job, open }: { job: Job; open: OpenJob }) {
+  const url = job.assignment.address
+  const remote = /^https?:/i.test(url)
+  return (
+    <>
+      <button className="outline" onClick={() => open(job)}>
+        {remote && <GitPullRequest />}
+        {remote ? 'Open PR' : 'Open review'}
+      </button>
+      {remote && (
+        <button className="icon outline" title="Open in Azure DevOps" onClick={() => external(url)}>
+          <ExternalLink />
+        </button>
+      )}
+      {job.has_report && (
+        <button className={job.ready ? 'primary' : 'outline'} onClick={() => open(job, true)}>
+          <Sparkles /> View results
+        </button>
+      )}
+    </>
+  )
+}
+
 export function JobSummary({ job, open }: { job: Job; open: () => void }) {
   const p = job.progress
   return (
@@ -69,6 +97,7 @@ export function JobSummary({ job, open }: { job: Job; open: () => void }) {
         <AlertCircle />
       )}
       <b>{jobTitle(job)}</b>
+      {job.ready && <span className="badge ready-badge">New results</span>}
       {!!p?.restored && <span className="badge violet">{p.restored} restored</span>}
       {!!p?.planned && (
         <>
@@ -88,6 +117,8 @@ export function JobSummary({ job, open }: { job: Job; open: () => void }) {
 }
 export function ProgressDialog({
   job,
+  open,
+  markSeen,
   close,
   refresh,
   retry,
@@ -95,6 +126,8 @@ export function ProgressDialog({
   connections,
 }: {
   job: Job
+  open: OpenJob
+  markSeen: (id: string) => void
   close: () => void
   refresh: () => void
   retry: () => void
@@ -109,7 +142,7 @@ export function ProgressDialog({
   const [seconds, limit] = useState<number>(),
     [agentSeconds, perAgent] = useState<number>()
   const status = useLoad<Recovery | null>(
-    () => (stopped && job.run ? api('recovery', { id: job.id }) : Promise.resolve(null)),
+    () => (stopped && job.run && !job.external ? api('recovery', { id: job.id }) : Promise.resolve(null)),
     [job.id, job.state, job.attempt],
   )
   const recovery = stopped ? status.value : null
@@ -161,7 +194,8 @@ export function ProgressDialog({
             {job.error}
           </div>
         )}
-        {stopped && job.run && (
+        {job.external && <small>Started outside Studio · managed by PowerReviewer · {job.run}</small>}
+        {stopped && job.run && !job.external && (
           <div className="recovery-card">
             {recovery?.available ? (
               <>
@@ -268,43 +302,46 @@ export function ProgressDialog({
         {job.state === 'complete' && <p>{job.activity}</p>}
       </div>
       {error && <div className="warning">{error}</div>}
-      <div className="footer">
+      <div className="footer progress-footer">
         <button onClick={close}>Close</button>
-        {active(job) ? (
-          <button
-            className="outline danger"
-            onClick={() => api('cancel', { id: job.id }).then(refresh).catch(report)}
-          >
-            <Square />
-            Cancel review
-          </button>
-        ) : (
-          <>
-            {stopped && (
-              <button onClick={fresh} disabled={busy} title="New review with your current profile defaults">
-                Start fresh
-              </button>
-            )}
+        <JobLinks job={job} open={open} />
+        {job.ready && job.run && <button onClick={() => markSeen(job.run!)}>Mark seen</button>}
+        {!job.external &&
+          (active(job) ? (
             <button
-              className={recovery?.available ? 'outline' : 'primary'}
-              disabled={busy}
-              onClick={retry}
-              title="Start a new run with the previous settings"
+              className="outline danger"
+              onClick={() => api('cancel', { id: job.id }).then(refresh).catch(report)}
             >
-              <Play />
-              {job.state === 'complete' ? 'Run again' : 'Retry with settings'}
+              <Square />
+              Cancel review
             </button>
-            {recovery?.available && (
+          ) : (
+            <>
+              {stopped && (
+                <button onClick={fresh} disabled={busy} title="New review with your current profile defaults">
+                  Start fresh
+                </button>
+              )}
               <button
-                className="primary"
-                disabled={busy || total < 1 || total > 86400 || individual < 1 || individual > 86400}
-                onClick={resume}
+                className={recovery?.available || job.state === 'complete' ? 'outline' : 'primary'}
+                disabled={busy}
+                onClick={retry}
+                title="Start a new run with the previous settings"
               >
-                {busy ? <LoaderCircle className="spin" /> : <Play />}Resume review
+                <Play />
+                {job.state === 'complete' ? 'Run again' : 'Retry with settings'}
               </button>
-            )}
-          </>
-        )}
+              {recovery?.available && (
+                <button
+                  className="primary"
+                  disabled={busy || total < 1 || total > 86400 || individual < 1 || individual > 86400}
+                  onClick={resume}
+                >
+                  {busy ? <LoaderCircle className="spin" /> : <Play />}Resume review
+                </button>
+              )}
+            </>
+          ))}
       </div>
     </Modal>
   )

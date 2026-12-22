@@ -220,6 +220,10 @@ export type Progress = {
 }
 export type Job = {
   id: string
+  ready: boolean
+  has_report: boolean
+  external: boolean
+  document_path?: string
   assignment: Assignment
   state: string
   run?: string
@@ -316,6 +320,7 @@ export type Chat = {
 }
 export type View = {
   session: any
+  reportId?: string
   document: boolean
   capabilities?: any
   comparison: string
@@ -328,8 +333,9 @@ export function rows(data: Inbox): Row[] {
   const key = (r: { organization: string; project: string; repository: string }) =>
     `${r.organization.replace(/\/+$/, '')}/${r.project}/${r.repository}`
   // A dismissed PR need not have a saved session or still match discovery.
+  const discovered = new Set(data.items.map((pr) => pr.url))
   for (const d of data.dismissed) {
-    if (data.items.some((pr) => pr.url === d.url)) continue
+    if (discovered.has(d.url)) continue
     all.set(d.url, {
       url: d.url,
       title: d.title,

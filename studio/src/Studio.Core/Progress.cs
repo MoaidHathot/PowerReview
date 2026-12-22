@@ -19,6 +19,8 @@ public sealed partial class StudioDesk
         private ReviewPlan? _plan;
         private Dictionary<string, string>? _locations;
         private DateTimeOffset _last;
+        public DateTimeOffset? Started { get; private set; }
+        public int Attempts { get; private set; }
         private string? _terminal;
         private object? _finished;
 
@@ -26,7 +28,8 @@ public sealed partial class StudioDesk
         {
             lock (_gate)
             {
-                if (finished && _finished != null) return (_finished, _terminal, _last);
+                if (finished && _finished != null && (_terminal == "completed" || !run.Events(_sequence).Any()))
+                    return (_finished, _terminal, _last);
                 _finished = null;
                 foreach (var e in run.Events(_sequence))
                 {
@@ -35,6 +38,8 @@ public sealed partial class StudioDesk
                     switch (e.Kind)
                     {
                         case "started":
+                            Started = e.At;
+                            Attempts++;
                             _tasks.Clear();
                             _recovering.Clear();
                             _roles.Clear();
@@ -125,14 +130,15 @@ public sealed partial class StudioDesk
         }
     }
 
-    private object[] QueueViews() => _queue.Items.Select(Describe).ToArray();
-
-    private object Describe(QueueItem job)
+    private object Describe(QueueItem job, HashSet<string> seen, StoredReview? linked = null)
     {
         object? progress = null;
         var state = job.State;
         var error = job.Error;
         var started = job.Started;
+        var ended = job.Ended;
+        var attempt = job.Attempt;
+        var hasReport = false;
         var profile = job.Assignment.Profile ?? _files.Reviewer.DefaultProfile;
         var limits = _files.Reviewer.Profiles?.GetValueOrDefault(profile)?.Budget ?? new();
         var seconds = job.Assignment.Seconds ?? limits.Seconds;
@@ -143,16 +149,29 @@ public sealed partial class StudioDesk
         {
             try
             {
-                var run = _api.Store.Open(id);
-                var header = run.Header;
+                var run = linked?.Run ?? _api.Store.Open(id);
+                var header = linked?.Header ?? run.Header;
                 profile = header.Request.Profile;
                 if (job.Attempt == 1) started = header.Started;
                 seconds = job.ResumeSeconds ?? header.Execution?.Seconds ?? job.Assignment.Seconds ?? PreviousReviewSeconds;
                 agentSeconds = job.ResumeAgentSeconds ?? header.Execution?.AgentSeconds ?? job.Assignment.AgentSeconds ?? PreviousAgentSeconds;
                 model ??= header.Execution?.Model ?? "auto";
                 effort ??= header.Execution?.Effort;
-                var trace = _traces.GetOrAdd(id, _ => new()).Snapshot(run, state != "running");
+                var reader = _traces.GetOrAdd(id, _ => new());
+                var trace = reader.Snapshot(run, state != "running");
                 progress = trace.Detail;
+                if (linked != null)
+                {
+                    attempt = Math.Max(1, reader.Attempts);
+                    started = reader.Started ?? header.Started;
+                    if (state != "running") ended = trace.Last == default ? started : trace.Last;
+                    if (state == "interrupted")
+                    {
+                        if (trace.Terminal is "cancelled" or "failed" or "timed_out") state = trace.Terminal;
+                        error = $"External review {state.Replace('_', ' ')}. Inspect it with PowerReviewer status {id}.";
+                    }
+                }
+                hasReport = state == "complete" && run.Completed;
                 // Legacy versions stored deadlines as generic task cancellations.
                 // Only reinterpret failures at the deadline, never an operator cancellation.
                 if (state == "failed" && trace.Terminal == "cancelled" && job.Started == null &&
@@ -168,7 +187,9 @@ public sealed partial class StudioDesk
             error = "Copilot Auto chooses its own reasoning. Choose a specific model before overriding effort.";
         if (OperatingSystem.IsWindows() && job.Attempt > 1 && error == "Azure CLI (az) is not installed or not in PATH.")
             error = "The previous attempt could not locate Azure CLI. Resume review will check Azure DevOps again.";
-        return new { job.Id, job.Assignment, job.Run, job.Created, job.Ended, job.Activity, job.Warnings, job.Outcome, state, error, started,
-            job.Attempt, profile, seconds, agentSeconds, model, effort, progress };
+        return new { job.Id, job.Assignment, job.Run, job.Created, ended, job.Activity, job.Warnings, job.Outcome, state, error, started,
+            attempt, profile, seconds, agentSeconds, model, effort, progress, hasReport,
+            ready = hasReport && job.Run != null && !seen.Contains(job.Run), external = linked != null,
+            documentPath = linked?.Header.Request.Target.Module == "article" ? linked.Header.Request.Target.Address : null };
     }
 }

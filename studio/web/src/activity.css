@@ -372,6 +372,64 @@ progress::-webkit-progress-value {
   background: var(--accent);
   border-radius: 7px;
 }
+.titlebar .ready-counter {
+  font-size: 12px;
+  padding: 5px 9px;
+  white-space: nowrap;
+  background: var(--citron);
+  color: #202523;
+  font-weight: 650;
+}
+.titlebar .ready-counter:hover {
+  color: #202523;
+  background: #efffc0;
+}
+.pr-row.awaiting {
+  background: color-mix(in srgb, var(--tint) 48%, var(--sheet));
+  box-shadow: inset 3px 0 var(--accent);
+}
+.badge.ready-badge,
+.tabs button span.ready-count {
+  color: var(--sheet);
+  background: var(--accent);
+  font-weight: 640;
+}
+.badge.ready-badge {
+  padding: 6px 9px;
+}
+.report-attention {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-weight: 600;
+}
+.report-attention svg {
+  width: 16px;
+}
+.report-attention button {
+  margin-left: auto;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.job-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.job-head > :not(.vertical, .grow) {
+  flex: none;
+}
+.job-head time {
+  margin-right: 8px;
+}
+.progress-footer {
+  flex-wrap: wrap;
+}
 .job-summary {
   display: flex;
   align-items: center;
@@ -510,6 +568,13 @@ progress::-webkit-progress-value {
   }
 }
 @media (max-width: 1020px) {
+  .repo-heading .overline {
+    margin-inline: 6px 1px;
+    letter-spacing: 1px;
+  }
+  .repo-heading button {
+    padding-inline: 4px;
+  }
   .pr-row {
     grid-template-columns: 16px minmax(145px, 1fr) 78px 96px 87px 45px 81px;
     column-gap: 5px;
@@ -523,6 +588,21 @@ progress::-webkit-progress-value {
   }
   .job-summary .active-count {
     display: none;
+  }
+}
+@media (max-height: 720px) {
+  .sidebar > button {
+    padding-block: 7px;
+  }
+  .space {
+    margin-bottom: 4px;
+    padding-block: 7px;
+  }
+  .rail-line {
+    margin-block: 7px 4px;
+  }
+  .sidebar .overline {
+    margin-block: 5px;
   }
 }
 .titlebar .brand {

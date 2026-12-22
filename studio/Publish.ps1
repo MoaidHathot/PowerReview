@@ -21,6 +21,7 @@ try {
         --nologo -v minimal -o $staging -p:DebugType=None -p:DebugSymbols=false "-p:Version=$Version"
     if ($LASTEXITCODE) { throw 'Studio publish failed.' }
     foreach ($file in 'PowerReviewer.Studio.exe','Studio.Core.dll','WebView2Loader.dll','coreclr.dll',
+        'PowerReviewer.exe','PowerReviewer.dll','PowerReviewer.runtimeconfig.json',
         'wwwroot/index.html','wwwroot/studio.js','wwwroot/studio.css','wwwroot/worker.js','wwwroot/THIRD-PARTY-NOTICES.txt') {
         if (!(Test-Path -LiteralPath (Join-Path $staging $file))) { throw "Missing $file in Studio distribution." }
     }

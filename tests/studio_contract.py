@@ -169,7 +169,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
     def call(msg):
         method=msg['method']
         try:
-            if method in ['ready','window','external']: data=True
+            if method in ['ready','window','external','attention']: data=True
             elif method=='browse': data=str(doc)
             elif method=='models':data=[dict(id='auto', name='Auto', efforts=[]),
                 dict(id='gpt-6.3-astra',name='GPT-6.3 Astra',efforts=['medium','xhigh','max'],default_effort='medium'),dict(id='test-large',name='Example Large',
@@ -526,6 +526,79 @@ def inbox_contract(root,env):
         assert discover(4567,Reasons=['team'],Mentions=[])=={4567}
         assert not discover(4567,ObservedAt='2099-01-02T00:00:00Z',Reasons=['assigned'])
         assert d.request('open',url=url)['saved']
+        # Pin the disposable Azure comparison via the same path as a discussion.
+        snapshot=d.request('chat',url=url,topic='review',question='Check the condition')[-1]['source']
+        assert not d.request('queue'), 'A chat should not be listed as a review'
+    finally:d.close()
+    external_review_contract(work,env,url,snapshot)
+
+
+def external_review_contract(work,env,url,snapshot):
+    # No Studio process exists when the CLI executes. The fixture profile uses a
+    # local test worker and the pinned snapshot instead of an Azure refresh.
+    cli=['dotnet',str(DLL.with_name('PowerReviewer.dll'))]
+    def invoke(*args):
+        result=subprocess.run([*cli,*args,'--workspace','default'],cwd=work,env=env,capture_output=True,text=True,encoding='utf-8',timeout=30)
+        assert result.returncode==0,result.stderr
+        return json.loads(result.stdout)
+    args=[url,'--snapshot',snapshot,'--independent','--quiet']
+    invoke('plan',*args)
+    report=invoke('review',*args)
+    run=report['run_id']
+    def review_ui(page,click,screen):
+        page.locator('.ready-counter').wait_for()
+        assert '#4242' in page.locator('.subject').first.inner_text()
+        assert page.locator('.pr-row.awaiting').count()==1
+        screen('ai-ready')
+        page.locator('.feed-meta button',has_text='AI ready').click()
+        assert page.locator('.subject').count()==1
+        page.get_by_title('View AI results').click()
+        page.get_by_text('Avoid the second pass',exact=True).first.wait_for()
+        assert page.get_by_label('Review run',exact=True).input_value()==run
+        screen('ai-report');page.get_by_title('Close PR view').click()
+        page.locator('.sidebar button',has_text='Review queue').click()
+        page.locator('.job').get_by_text('Open PR',exact=True).wait_for();screen('external-queue')
+        assert not page.locator('.job').get_by_text('Cancel',exact=True).count()
+        click('Open PR');page.get_by_title('Close PR view').click()
+        page.locator('.job-summary').click();page.locator('dialog').get_by_text('Open PR',exact=True).wait_for()
+        screen('external-details');page.locator('dialog').get_by_text('Open PR',exact=True).click()
+        page.get_by_title('Close PR view').click()
+        page.set_viewport_size(dict(width=950,height=620));screen('compact-queue')
+        click('View results');page.locator('.report-attention').wait_for()
+        assert page.get_by_label('Review run',exact=True).input_value()==run
+        click('Mark seen');page.locator('.ready-counter').wait_for(state='detached')
+        page.get_by_title('Close PR view').click()
+    d=Desk(env)
+    try:
+        job,=d.request('queue')
+        assert job['external'] and job['run']==run and job['ready'] and job['state']=='complete',job
+        assert job['activity']==report['summary'] and job['assignment']['address']==url and job['progress']['agents']>0
+        assert d.request('report',url=url,id=run)['report']['run_id']==run
+        if '--browser' in sys.argv:browser(d,url,None,CAPTURES,scenario=review_ui)
+        else:d.request('review_seen',id=run)
+    finally:d.close()
+    d=Desk(env)
+    try:
+        assert not d.request('queue')[0]['ready']
+        (work/'block').touch()
+        p=subprocess.Popen([*cli,'review',*args],env=dict(env,STUDIO_RECOVERY_TEST=str(work)),cwd=work,
+                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf-8')
+        try:
+            live=json.loads(p.stderr.readline())['run_id']
+            assert live!=run
+            job=d.request('queue')[0]
+            assert job['run']==live and job['state']=='running' and not job['ready'],job
+            invoke('cancel',live)
+            p.communicate(timeout=15)
+            assert d.request('queue')[0]['state']=='cancelled'
+        finally:
+            if p.poll() is None:p.kill();p.wait()
+            (work/'block').unlink()
+        invoke('resume',live,'--quiet')
+        jobs=d.request('queue')
+        assert len(jobs)==2 and jobs[0]['state']=='complete' and jobs[0]['ready'] and not jobs[1]['ready']
+        assert jobs[0]['attempt']==2
+        assert not (work/'PowerReview/studio/queue.json').exists()
     finally:d.close()
 
 
@@ -740,7 +813,7 @@ def main():
         finally:d.close()
         inbox_contract(root,env)
         recovery_contract(root,env)
-        print('Studio contract passed: real Git, pinned iterations, local notes, delegates, evidence, C# experiment, concurrent queue, restart, discard and checkpoint recovery.')
+        print('Studio contract passed: repository filters, dismissals, CLI runs, AI ready, Git, iterations, notes, delegates, evidence, experiments, queue, restart, discard and recovery.')
 
 
 if __name__=='__main__':

@@ -78,7 +78,17 @@ foreach ($package in $Packages) {
         if ($process.ExitCode -ne 0 -or !(Test-Path $capture) -or (Get-Item $capture).Length -lt 10000) {
             throw "Studio did not start from $kind. Check $capture.error."
         }
-        Write-Host "Verified $count files and captured Studio from $kind."
+        $start.FileName = Join-Path $app 'PowerReviewer.exe'
+        $start.ArgumentList.Clear()
+        $start.ArgumentList.Add('list')
+        $start.RedirectStandardOutput = $true
+        $start.CreateNoWindow = $true
+        $cli = [Diagnostics.Process]::Start($start)
+        if (!$cli.WaitForExit(15000)) { $cli.Kill($true); throw "${kind}: PowerReviewer CLI didn't respond." }
+        if ($cli.ExitCode -ne 0 -or $cli.StandardOutput.ReadToEnd().Trim() -ne '[]') {
+            throw "PowerReviewer CLI could not list reviews in the disposable workspace from $kind."
+        }
+        Write-Host "Verified $count files, captured Studio and ran PowerReviewer CLI from $kind."
     } finally {
         Remove-Item -LiteralPath $temp -Force -Recurse
     }

@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Shell;
 
 namespace PowerReviewer.Studio;
@@ -123,6 +124,24 @@ public sealed class Program : Window
             Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
     }
 
+    private void ShowAttention(int count)
+    {
+        var app = $"PowerReviewer Studio v{StudioDesk.Version}";
+        Title = count > 0 ? $"{count} AI ready · {app}" : app;
+        TaskbarItemInfo ??= new();
+        TaskbarItemInfo.Description = Title;
+        if (count <= 0) { TaskbarItemInfo.Overlay = null; return; }
+        var badge = new DrawingGroup();
+        using (var canvas = badge.Open())
+        {
+            canvas.DrawEllipse(new SolidColorBrush(Color.FromRgb(96, 70, 219)), new Pen(Brushes.White, 1), new(8, 8), 7.5, 7.5);
+            var check = new Pen(Brushes.White, 2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            canvas.DrawLine(check, new(4, 8), new(7, 11));
+            canvas.DrawLine(check, new(7, 11), new(12, 5));
+        }
+        TaskbarItemInfo.Overlay = new DrawingImage(badge);
+    }
+
     private async void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         if (_closing || e.Source != Origin + "/index.html") return;
@@ -164,6 +183,7 @@ public sealed class Program : Window
                     data = folder.ShowDialog(this) == true ? folder.FolderName : null;
                     break;
                 case "external": OpenExternal(p.Required("url")); break;
+                case "attention": ShowAttention(p.GetProperty("count").GetInt32()); break;
                 case "switch": Select(p.Required("workspace")); break;
                 default:
                     bool publishing = method is "vote" or "submit";

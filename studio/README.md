@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Settings** show the running version. From a local checkout with the published 0.3.3 payload, close any previous Studio window and run:
+The title bar and **Settings** show the running version. From a local checkout with the published 0.4.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.3.3\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.4.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -45,6 +45,24 @@ By default, new repositories appear automatically. To see only a few, choose **H
 ## Working with PowerReviewer
 
 Choose **Run review** or the sparkle button in a list. Use repository rules or select a profile, planning mode, specialist, model, reasoning effort and delivery mode. A collaborative review can produce local drafts or just an assessment. Report-only and independent reviews appear under **Agent**. Independent reviews skip reconciliation with other reviewers. A completed collaborative baseline can be used to re-review subsequent changes. The **Review queue** processes different subjects concurrently and serializes work on the same subject within the workspace. Cancel, retry or open a review while other work proceeds. Keep Studio open for background work. Waiting jobs are persisted. Review interrupted work before retrying it.
+
+### Finding finished reviews
+
+With **Attention** sorting, PRs with new AI results rise to the top, most recently finished first. Select **AI ready** to filter the list. The title bar shows the count for the inbox and the Windows taskbar icon gets a check mark. Select a highlighted result to go straight to its **Agent** report. **Mark seen** clears the highlight for that run across restarts. Opening a PR, inspecting progress or marking results seen doesn't vote or publish feedback.
+
+In **Review queue** and **Details**, choose **Open PR** to enter the review, **View results** for that particular report, or the external-link button for Azure DevOps. The **Agent** run picker also includes earlier reviews. Check the coverage and any limitations, especially for partial reviews.
+
+### Running a review with Studio closed
+
+The distribution includes `PowerReviewer.exe`. Run it in PowerShell from the application directory with a full Azure PR URL. Use the same workspace and PowerReview data directory as Studio:
+
+```powershell
+.\PowerReviewer.exe review 'https://dev.azure.com/contoso/Commerce/_git/Orders/pullrequest/123' --workspace default --drafts --progress
+```
+
+Keep the CLI process running until it finishes. Open Studio during the run or afterwards. **Review queue** shows the external run's status, progress and results. For a PR in the inbox, its finished report gets the same **AI ready** treatment as a Studio review. Local Git comparisons and local article reviews also appear in the queue. Plans and private conversations are omitted.
+
+`--drafts` prepares local drafts and an assessment. Use `--report-only` for a private report. The CLI uses `powerreviewer.json` and its configured source permissions; pass `--config <path>` if you selected a custom file in Studio. The CLI owns execution and its own concurrency. Use `PowerReviewer.exe status`, `cancel` or `resume` followed by the run ID and `--workspace <name>` to manage external runs. Closing Studio during a Studio-launched review can interrupt it.
 
 ### Choosing a review
 
