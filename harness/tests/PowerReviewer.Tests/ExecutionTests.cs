@@ -16,17 +16,34 @@ public sealed class ExecutionTests : IDisposable
             Interlocked.Increment(ref Calls);
             var tool = Assert.Single(request.Tools);
             Assert.Equal("measure", tool.Name);
-            var args = JsonSerializer.SerializeToElement(new { sample = 1 });
-            var pair = await Task.WhenAll(tool.Call(args, ct), tool.Call(args, ct));
+            var args = JsonSerializer.SerializeToElement(new { sample = 1, environment = "test" });
+            var same = JsonSerializer.SerializeToElement(new { environment = "test", sample = 1 });
+            var pair = await Task.WhenAll(tool.Call(args, ct), tool.Call(same, ct));
             Assert.Equal(pair[0], pair[1]);
             return new("true", 10, 2);
         }
     }
 
-    private sealed class Strategy : IReviewStrategy, IContextProvider
+    private sealed class Strategy : IReviewStrategy, IContextProvider, IReviewPublisher
     {
         public int Measured;
         public bool Block = true;
+        public int Reviews;
+        public int Deliveries;
+        public bool Conflict;
+
+        public Task<Discussions> DiscussionsAsync(Subject subject, CancellationToken ct) =>
+            Task.FromResult(new Discussions(1, []));
+
+        public Task<DeliveryReceipt> DeliverAsync(Subject subject, ReviewReport report, DeliveryMode mode, CancellationToken ct)
+        {
+            if (++Deliveries == 1)
+            {
+                if (Conflict) throw new FeedbackChangedException("New feedback", new IOException());
+                throw new IOException("Lost response");
+            }
+            return Task.FromResult(new DeliveryReceipt([], report.RunId));
+        }
         public TaskCompletionSource Reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<IReadOnlyList<ReviewTool>> ToolsAsync(string runId, Subject subject, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<ReviewTool>>([new("measure", "Measure", async (_, token) =>
@@ -38,12 +55,34 @@ public sealed class ExecutionTests : IDisposable
 
         public async Task<ReviewReport> ReviewAsync(ReviewContext c, CancellationToken ct)
         {
+            Reviews++;
             var result = await c.AskAsync<bool>("agent1", "test", "test", c.Subject, ct);
             Assert.True(result.Private);
             Reached.TrySetResult();
             if (Block) await Task.Delay(Timeout.Infinite, ct);
             return new(c.Header.Id, c.Options.Reviewer, c.Subject.Version, c.Subject.Snapshot, "ok", "test", new("check", []), [], [], [], [], []);
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResumeReconcilesOnlyKnownConflictsAndRetriesUncertainPayloadExactly(bool conflict)
+    {
+        var runtime = new Runtime();
+        var strategy = new Strategy { Block = false, Conflict = conflict };
+        var article = Path.Combine(_temp, "contract.md");
+        await File.WriteAllTextAsync(article, "# Example");
+        var harness = new ReviewHarness(new(_temp), new("reader", new(), new() { ["test"] = new(Tools: ["measure"]) }, "config1"),
+            [new ArticleModule()], strategy, new Dictionary<string, IAgentRuntime> { ["copilot"] = runtime }, [strategy], strategy);
+        var run = harness.Start(new(new("article", article), Delivery: DeliveryMode.Assessment));
+        if (conflict) await Assert.ThrowsAsync<FeedbackChangedException>(() => run.Completion);
+        else await Assert.ThrowsAsync<IOException>(() => run.Completion);
+        var saved = await harness.ResumeAsync(run.Id);
+        Assert.Equal(run.Id, saved.Receipt?.AssessmentId);
+        Assert.Equal(conflict ? 2 : 1, strategy.Reviews);
+        Assert.Equal(1, runtime.Calls);
+        Assert.Equal(2, strategy.Deliveries);
     }
 
     [Fact]

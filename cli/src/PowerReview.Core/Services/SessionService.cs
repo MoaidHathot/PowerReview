@@ -150,7 +150,7 @@ public sealed class SessionService
             _store.ReadSnapshot(sessionId, assessment.Snapshot).Comparison != assessment.Comparison)
             throw new SessionServiceException("The reviewed comparison changed. Review the new comparison first.");
         if (expectedRevision != session.Revision)
-            throw new SessionServiceException("Session changed. Reconcile the latest discussions before delivery.");
+            throw new SessionServiceException("Session changed. Reconcile the latest discussions before delivery.") { ReconcileRequired = true };
         var ids = new List<string>();
         foreach (var request in drafts)
         {
@@ -776,6 +776,7 @@ public static class DraftMetadataCompatibilityExtensions
 
 public sealed class SessionServiceException : Exception
 {
+    public bool ReconcileRequired { get; init; }
     public SessionServiceException(string message) : base(message) { }
     public SessionServiceException(string message, Exception inner) : base(message, inner) { }
 }

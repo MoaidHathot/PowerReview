@@ -75,6 +75,7 @@ public sealed partial class PullRequestModule : IReviewModule, IContextProvider,
             overview.AppendLine($"Re-review since {target.Since}. No longer in change: {string.Join(", ", delta.RemovedFiles)}.");
         }
         var parts = new List<ReviewPart>();
+        var hostedWithoutGit = snap.Provider.Type != ProviderType.Local && !Reviews.GetBrief(url).Capabilities.RepositoryAccess;
         foreach (var file in snap.Files)
         {
             ct.ThrowIfCancellationRequested();
@@ -86,18 +87,56 @@ public sealed partial class PullRequestModule : IReviewModule, IContextProvider,
             }
             try
             {
+                if (hostedWithoutGit)
+                {
+                    await AddHostedFileAsync(parts, url, id, file, topic, ct);
+                    continue;
+                }
                 var hunks = await Reviews.GetSnapshotHunksAsync(url, id, file.Path, ct);
                 foreach (var hunk in hunks) AddHunk(parts, file.Path, topic, hunk.Patch);
                 if (hunks.Length == 0)
                     parts.Add(new($"p{parts.Count + 1}", new(file.Path), topic,
                         file.ChangeType == ChangeType.Rename ? null : "No text hunk (binary, metadata or empty file)", Topic: topic));
             }
-            catch (Exception e) when (e is GitException or ReviewServiceException or InvalidDataException)
+            catch (Exception e) when (e is GitException or ReviewServiceException or InvalidDataException or HttpRequestException)
             {
                 parts.Add(new($"p{parts.Count + 1}", new(file.Path), topic, "Pinned patch unavailable: " + e.GetType().Name, Topic: topic));
             }
         }
         return new(snap.Comparison, id, snap.PullRequest.Title, overview.ToString(), parts.ToArray(), references.ToArray(), meta);
+    }
+
+    // The hosted provider can serve blobs at immutable revisions without a local
+    // repository. Show both complete versions explicitly; don't invent a patch.
+    private async Task AddHostedFileAsync(List<ReviewPart> parts, string url, string id, ChangedFile file, string topic, CancellationToken ct)
+    {
+        var versions = new List<(string side, string content)>();
+        async Task Read(string side, string path)
+        {
+            var text = await Reviews.GetSnapshotFileAsync(url, id, path, side, ct: ct);
+            if (text.IsError || text.Content == null) throw new InvalidDataException("Unavailable text.");
+            versions.Add((side, text.Content));
+        }
+        if (file.ChangeType != ChangeType.Add) await Read("left", file.OriginalPath ?? file.Path);
+        if (file.ChangeType != ChangeType.Delete) await Read("right", file.Path);
+        foreach (var (side, content) in versions)
+        {
+            var lines = content.ReplaceLineEndings("\n").Split('\n');
+            int number = 1;
+            while (number <= lines.Length)
+            {
+                int first = number;
+                var block = new StringBuilder();
+                do
+                {
+                    string line = lines[number - 1];
+                    if (line.Length > 6000) throw new InvalidDataException("Oversized source line.");
+                    block.Append(number++).Append(": ").AppendLine(line);
+                } while (number <= lines.Length && block.Length + lines[number - 1].Length < 6000);
+                parts.Add(new($"p{parts.Count + 1}", new(file.Path, first, number - 1, side), block.ToString(),
+                    Topic: topic + " (hosted full " + side + " version, absolute lines; compare with other side)"));
+            }
+        }
     }
 
     // Split large hunks on whole diff lines. A deletion retains its original-side

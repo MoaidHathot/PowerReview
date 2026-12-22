@@ -85,6 +85,7 @@ public sealed class ReviewRun
 
     public void Cancel() => Write("cancel", true);
     internal void ClearCancellation() => File.Delete(FileName("cancel"));
+    internal void DiscardUncommittedDelivery() => File.Delete(FileName("prepared"));
     public ReviewStatus Status => new(Header, Events().LastOrDefault(), Running);
     public Evidence GetEvidence(string id) => id.Length == 64 && id.All(char.IsAsciiHexDigit)
         ? Read<Evidence>("evidence/" + id) : throw new ArgumentException("Expected an evidence ID.");

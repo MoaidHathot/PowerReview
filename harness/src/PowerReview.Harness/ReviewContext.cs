@@ -104,6 +104,7 @@ public sealed class ReviewContext : IDisposable
                 {
                     if (Interlocked.Increment(ref _agents) > Budget.MaxAgents) throw new ReviewLimitException("Agent budget exhausted.");
                     Emit("agent", id);
+                    Emit("role", $"{id}: {role} ({settings.Runtime}/{settings.Model}, effort {settings.Effort ?? "default"})");
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(Budget.AgentSeconds));
                     var reads = new ConcurrentDictionary<string, bool>();
@@ -147,10 +148,12 @@ public sealed class ReviewContext : IDisposable
     {
         ct.ThrowIfCancellationRequested();
         var tool = Allowed(role).FirstOrDefault(t => t.Name == name) ?? throw new InvalidOperationException($"Tool '{name}' unavailable to {role}.");
-        if (input.ValueKind != JsonValueKind.Object) throw new ArgumentException("Expected tool input object.");
+        if (input.ValueKind != JsonValueKind.Object || input.GetRawText().Length > Budget.MaxInputChars)
+            throw new ArgumentException("Expected a bounded tool input object.");
         if (Interlocked.Increment(ref _calls) > Budget.MaxTools) throw new ReviewLimitException("Tool budget exhausted.");
         Emit("tool", name);
-        var id = ReviewJson.Hash(new { Subject.Snapshot, Header.ConfigurationId, name, input, nonce = tool.Cache ? null : Guid.NewGuid().ToString() });
+        var id = ReviewJson.Hash(new { Subject.Snapshot, Header.ConfigurationId, name, input = ReviewJson.Canonical(input),
+            nonce = tool.Cache ? null : Guid.NewGuid().ToString() });
         if (Run.Has("evidence/" + id)) return Run.GetEvidence(id);
         var task = _pending.GetOrAdd(id, _ => new(() => CaptureAsync(id, tool, input.Clone(), ct)));
         try { return await task.Value.WaitAsync(ct); }

@@ -9,7 +9,7 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
     public string Name => "changes";
     private readonly string _root = Directory.CreateTempSubdirectory().FullName;
     private readonly ConcurrentQueue<AgentAssignment> _calls = new();
-    private bool _missing, _peer, _private;
+    private bool _missing, _peer, _private, _delegate;
     private FindingState _decision = FindingState.Confirmed;
     private string _citation = "order";
     private readonly Location _anchor = new("Orders.cs", 5, 5, "right");
@@ -52,7 +52,8 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
                 result = new Inspection("Checked", _missing ? ids.Except(["docs"]).ToArray() : ids, reports ?
                     [new("Unit error", "At checkout,", assignment.Role == "whole" ? "expiry is in seconds." : "the units disagree.",
                         "Orders expire immediately.", "Convert using 1000.", Severity.High, "contract", _anchor, ["order", "api"],
-                        "expires = (OrderClock.Now + 60) * 1000;")] : []);
+                        "expires = (OrderClock.Now + 60) * 1000;")] : [], _delegate ?
+                        [new("Confirm source", ["api"], "extra"), new("Unauthorized", ["order"], "forbidden")] : null);
                 break;
             }
         }
@@ -94,6 +95,19 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
         Assert.Empty(newCheck.Drafts);
         Assert.Equal(FindingState.Dismissed, Assert.Single(newCheck.Findings).State);
         Assert.DoesNotContain(_calls, c => c.Role == "investigator");
+    }
+
+    [Fact]
+    public async Task DelegationUsesAllowedRolesBoundedDepthAndOneWorkerWithoutDeadlocking()
+    {
+        _delegate = true;
+        var harness = new ReviewHarness(new(_root), new("nested", new(Parallelism: 1, MaxDelegationDepth: 1),
+            new() { ["default"] = new(DelegateTo: ["extra"]) }, "profile"), [this], new VerifiedReview(),
+            new Dictionary<string, IAgentRuntime> { ["copilot"] = this });
+        var result = await harness.Start(Request).Completion.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("whole", Assert.Single(result.Plan.Slices, s => s.Role == "extra").Parent);
+        Assert.Single(_calls, a => a.Role == "extra");
+        Assert.DoesNotContain(_calls, a => a.Role == "forbidden");
     }
 
     [Fact]

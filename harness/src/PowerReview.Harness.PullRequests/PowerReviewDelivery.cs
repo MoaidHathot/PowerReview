@@ -76,7 +76,14 @@ public sealed partial class PullRequestModule
             report.Coverage.Count(c => c.State == CoverageState.Reviewed), report.Coverage.Length,
             report.Findings.Count(f => f.State == FindingState.Confirmed),
             report.Findings.Count(f => f.State is FindingState.Lead or FindingState.Question));
-        var saved = service.RecordAssessment(subject.Metadata["resource"], assessment, drafts, report.DiscussionRevision.Value);
-        return Task.FromResult(new DeliveryReceipt(saved.DraftIds, report.RunId));
+        try
+        {
+            var saved = service.RecordAssessment(subject.Metadata["resource"], assessment, drafts, report.DiscussionRevision.Value);
+            return Task.FromResult(new DeliveryReceipt(saved.DraftIds, report.RunId));
+        }
+        catch (SessionServiceException e) when (e.ReconcileRequired)
+        {
+            throw new FeedbackChangedException($"Another reviewer updated the session. Run powerreviewer resume {report.RunId} to reconcile.", e);
+        }
     }
 }

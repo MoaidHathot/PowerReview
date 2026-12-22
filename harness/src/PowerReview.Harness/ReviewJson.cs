@@ -31,6 +31,14 @@ public static class ReviewJson
     public static string Schema<T>() => Options.GetJsonSchemaAsNode(typeof(T)).ToJsonString();
     public static string Hash<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, Options)));
 
+    internal static object Canonical(JsonElement input) => input.ValueKind switch
+    {
+        JsonValueKind.Object => input.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal)
+            .ToDictionary(p => p.Name, p => Canonical(p.Value)),
+        JsonValueKind.Array => input.EnumerateArray().Select(Canonical).ToArray(),
+        _ => input
+    };
+
     public static string Required(this JsonElement element, string key) => element.ValueKind == JsonValueKind.Object &&
         element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
         ? value.GetString()! : throw new ArgumentException($"Missing '{key}'.");

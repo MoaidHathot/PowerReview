@@ -96,9 +96,16 @@ public sealed class ExperimentRunner(PullRequestModule module, PowerReviewConfig
             start.FileName = command[0];
             foreach (var arg in command.Skip(1)) start.ArgumentList.Add(arg);
             start.Environment.Clear();
-            foreach (var key in new[] { "PATH", "SystemRoot", "TEMP", "TMP", "DOTNET_ROOT", "LANG" })
+            foreach (var key in new[] { "PATH", "SystemRoot", "DOTNET_ROOT", "LANG", "ProgramFiles", "ProgramFiles(x86)",
+                "ProgramW6432", "ComSpec", "PATHEXT", "PROCESSOR_ARCHITECTURE" })
                 if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
-            start.Environment["HOME"] = start.Environment["USERPROFILE"] = start.Environment["DOTNET_CLI_HOME"] = dir;
+            // MSBuild/NuGet require platform discovery variables even on an isolated
+            // restore. Redirect user state and build-server data to the trial.
+            var home = Directory.CreateDirectory(Path.Combine(dir, ".trial-home")).FullName;
+            foreach (var name in new[] { "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "DOTNET_CLI_HOME", "TMP", "TEMP", "TMPDIR" })
+                start.Environment[name] = home;
+            start.Environment["NUGET_PACKAGES"] = Path.Combine(home, "packages");
+            start.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
             start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
             start.Environment["DOTNET_NOLOGO"] = "1";
         }

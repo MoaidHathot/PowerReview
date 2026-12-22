@@ -104,8 +104,18 @@ public sealed class ReviewHarness : IReviewHarness
                 // Freeze the exact input to delivery before the first attempt, including rendered prose.
                 run.Write("prepared", result);
                 run.Emit("delivering", "publish");
-                var receipt = await _publisher.DeliverAsync(subject, result, request.Delivery, ct);
-                result = result with { Receipt = receipt };
+                try
+                {
+                    var receipt = await _publisher.DeliverAsync(subject, result, request.Delivery, ct);
+                    result = result with { Receipt = receipt };
+                }
+                catch (FeedbackChangedException)
+                {
+                    // A definite precondition rejection may be re-planned on resume.
+                    // An uncertain failure must always reuse the exact prepared payload.
+                    run.DiscardUncommittedDelivery();
+                    throw;
+                }
             }
             run.Write("report", result);
             run.Emit("completed", result.Conclusion);

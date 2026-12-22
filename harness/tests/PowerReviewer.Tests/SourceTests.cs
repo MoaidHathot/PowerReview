@@ -21,6 +21,42 @@ public sealed class SourceTests : IDisposable
     }
 
     [Fact]
+    public async Task RealDotnetTrialMeasuresShortCircuitingWithoutPersistingThePatch()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(_temp, "fixture")).FullName;
+        await GitOperations.RunAsync(["init", "-b", "main"], root);
+        await File.WriteAllTextAsync(Path.Combine(root, "Orders.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>
+            <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
+            <RestoreSources>$(MSBuildProjectDirectory)</RestoreSources><NuGetAudit>false</NuGetAudit>
+            </PropertyGroup></Project>
+            """);
+        const string program = """
+            using System.Linq;
+            int calls = 0;
+            bool IsActive(int id) { calls++; return id == 0; }
+            bool result = Enumerable.Range(0, 10000).Count(IsActive) > 0;
+            System.Console.WriteLine($"active={result}; calls={calls}!");
+            """;
+        await File.WriteAllTextAsync(Path.Combine(root, "Program.cs"), program);
+        await GitOperations.RunAsync(["add", "."], root);
+        var config = new PowerReviewConfig { DataDir = Path.Combine(_temp, "store") };
+        using var module = new PullRequestModule(config);
+        var session = (await module.Reviews.OpenLocalAsync(root, new("staged", null, null))).Session;
+        var subject = await module.CaptureAsync(new("pr", session.PullRequest.Url), default);
+        var runner = new ExperimentRunner(module, config, new(new()
+        {
+            ["run"] = ["dotnet", "run", "--disable-build-servers", "-c", "Release", "--project", "Orders.csproj"]
+        }, "trusted-local"));
+        var test = await runner.RunAsync(subject, new("run", "Does enumeration stop early?",
+            [new("Program.cs", ".Any(IsActive)", ".Count(IsActive) > 0")]), default);
+        Assert.All(test.Measurements, m => Assert.True(m.ExitCode == 0, m.Output));
+        Assert.Contains("active=True; calls=10000!", test.Measurements[0].Output);
+        Assert.Contains("active=True; calls=1!", test.Measurements[1].Output);
+        Assert.Equal(program, await File.ReadAllTextAsync(Path.Combine(root, "Program.cs")));
+    }
+
+    [Fact]
     public async Task PinnedSearchAndTrialSeeTheIndexAndNeverTouchDirtyEditorBuffers()
     {
         var root = Directory.CreateDirectory(Path.Combine(_temp, "project")).FullName;

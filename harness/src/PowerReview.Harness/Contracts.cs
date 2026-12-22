@@ -22,7 +22,7 @@ public sealed record Reference(string Name, string Source, string Content, bool 
 public sealed record Subject(string Version, string Snapshot, string Title, string Overview,
     ReviewPart[] Parts, Reference[] References, Dictionary<string, string> Metadata);
 
-public sealed record Slice(string Topic, string[] Parts, string Role = "investigator");
+public sealed record Slice(string Topic, string[] Parts, string Role = "investigator", string? Parent = null);
 public sealed record ReviewPlan(string Intent, Slice[] Slices);
 public sealed record Coverage(string Part, CoverageState State, string? Reason = null);
 public sealed record Concern(string Title, string Condition, string Claim, string Impact, string Recommendation,
@@ -42,18 +42,19 @@ public sealed record ReviewReport(string RunId, string Reviewer, string Version,
     Draft[] Drafts, string[] Limitations, long? DiscussionRevision = null, RunUsage? Usage = null, DeliveryReceipt? Receipt = null);
 
 public sealed record Budget(int MaxAgents = 64, int Parallelism = 3, int MaxTools = 128, int MaxExperiments = 4,
-    int Seconds = 1200, int AgentSeconds = 240, int MaxInputChars = 96000, int MaxEvidenceChars = 20000)
+    int Seconds = 1200, int AgentSeconds = 240, int MaxInputChars = 96000, int MaxEvidenceChars = 20000,
+    int MaxDelegationDepth = 2)
 {
     public void Validate()
     {
-        if (MaxAgents < 1 || Parallelism is < 1 or > 64 || MaxTools < 0 || MaxExperiments < 0 ||
+        if (MaxAgents < 1 || Parallelism is < 1 or > 64 || MaxTools < 0 || MaxExperiments < 0 || MaxDelegationDepth is < 0 or > 8 ||
             Seconds is < 1 or > 86400 || AgentSeconds is < 1 or > 86400 || MaxInputChars < 4000 || MaxEvidenceChars < 256)
             throw new ArgumentException("Invalid review budget.");
     }
 }
 
 public sealed record AgentSettings(string Runtime = "copilot", string Model = "auto", string? Effort = null,
-    string? Instructions = null, string[]? Tools = null);
+    string? Instructions = null, string[]? Tools = null, string[]? DelegateTo = null);
 public sealed record HarnessOptions(string Reviewer, Budget Budget, Dictionary<string, AgentSettings> Agents,
     string ConfigurationId, int Retries = 1);
 
@@ -103,4 +104,6 @@ public interface IAgentRuntime
 }
 
 public sealed class ReviewLimitException(string message) : Exception(message);
+/// <summary>Use only if the publisher knows that nothing was committed and feedback changed.</summary>
+public sealed class FeedbackChangedException(string message, Exception inner) : Exception(message, inner);
 public sealed class AgentOutputException(string message, Exception? inner = null) : Exception(message, inner);

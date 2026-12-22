@@ -4,7 +4,7 @@ using PowerReview.Harness.Articles;
 
 namespace PowerReviewer.Strategies;
 
-public sealed record Inspection(string Summary, string[] Examined, Concern[] Concerns);
+public sealed record Inspection(string Summary, string[] Examined, Concern[] Concerns, Slice[]? Delegations = null);
 public sealed record Verification(FindingState State, string Reason, double Confidence, string[] Evidence);
 public sealed record Answer(string Text, string[] Evidence);
 
@@ -36,6 +36,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
         For a change, focus on issues introduced here. Give a concrete triggering input, effect and minimal recommendation.
         Skip speculative style nits. Use aspect right for new code, left for removed code, text for articles.
         Use a replacement only for an exact, complete replacement of the cited new lines. Cite part or tool evidence IDs.
+        If delegate_to contains roles, you may request focused child investigations in delegations, giving each its role, topic and part IDs.
         Return only IDs actually examined in examined. Zero concerns is a valid result.
         """;
 
@@ -98,7 +99,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
     }
 
     private sealed record Discovery(ReviewPlan Plan, Coverage[] Coverage, Observation[] Observations);
-    private sealed record Pass(Inspection Inspection, Observation[] Observations);
+    private sealed record Pass(Inspection Inspection, Observation[] Observations, Slice[] Children);
 
     private async Task<Discovery> DiscoverAsync(ReviewContext context, ChangeMap map, ConcurrentQueue<string> limits, CancellationToken ct)
     {
@@ -128,12 +129,13 @@ public sealed partial class VerifiedReview : IReviewStrategy
         context.Emit("planned", $"{plan.Slices.Length} slices");
         var examined = new ConcurrentDictionary<string, byte>();
         var all = Limited(map.Parts, context.Budget.MaxInputChars / 2);
-        async Task<Pass> Investigate(string id, string role, string goal, ReviewPart[] parts, bool counts, object? related = null)
+        async Task<Pass> Investigate(string id, string role, string goal, ReviewPart[] parts, bool counts, object? related = null, int depth = 0)
         {
             try
             {
+                var delegateTo = depth >= context.Budget.MaxDelegationDepth ? [] : context.Settings(role).DelegateTo ?? [];
                 var response = await context.AskAsync<Inspection>(id, role, Inspect,
-                    new { map.Brief, plan.Intent, goal, parts, related }, ct, validate: Valid);
+                    new { map.Brief, plan.Intent, goal, parts, related, delegateTo }, ct, validate: Valid);
                 var allowed = parts.Select(p => p.Id).ToHashSet();
                 foreach (var key in response.Evidence)
                 {
@@ -149,16 +151,20 @@ public sealed partial class VerifiedReview : IReviewStrategy
                     return new Observation($"{id}:{index + 1}", id, c with { Evidence = citations.Distinct().ToArray() },
                         response.Private || privatePlan);
                 }).ToArray();
-                return new(response.Private ? response.Value with { Summary = "Restricted investigation" } : response.Value, observations);
+                var children = (response.Value.Delegations ?? []).Where(child => child?.Parts != null &&
+                        delegateTo.Contains(child.Role) && !string.IsNullOrWhiteSpace(child.Topic) && !response.Private)
+                    .SelectMany(child => map.Pack(child.Parts, ChangeMap.Clip(child.Topic, 500), child.Role))
+                    .Take(6).Select(s => s with { Parent = id }).ToArray();
+                return new(response.Private ? response.Value with { Summary = "Restricted investigation" } : response.Value, observations, children);
             }
             catch (Exception e) when (Recoverable(e))
             {
                 limits.Enqueue($"{id}: {e.GetType().Name}");
-                return new(new("Unavailable", [], []), []);
+                return new(new("Unavailable", [], []), [], []);
             }
         }
 
-        async Task<Pass> SliceAsync(Slice slice, int index)
+        async Task<Pass> SliceAsync(Slice slice, int index, int depth)
         {
             var parts = map.Select(slice);
             object? sections = null;
@@ -177,18 +183,33 @@ public sealed partial class VerifiedReview : IReviewStrategy
                     limits.Enqueue("article: full document context unavailable for " + path);
                 }
             }
-            return await Investigate($"slice-{index + 1}", slice.Role, slice.Topic, parts, true, sections);
+            return await Investigate($"slice-{index + 1}", slice.Role, slice.Topic, parts, true, sections, depth);
         }
         if (map.Parts.Length == 0) return new(plan, CoverageOf(subject, examined), []);
         var whole = Investigate("whole", "whole", "Assess the whole subject independently. Check interactions, compatibility, intent and omissions across slices. " +
             "Use part_read for omitted text.", all, _settings.Planning == PlanningMode.WholeOnly,
             plan.Slices.Take(24).Select(s => s.Topic));
-        var passes = await Task.WhenAll(plan.Slices.Select(SliceAsync).Prepend(whole));
+        var passes = await Task.WhenAll(plan.Slices.Select((s, i) => SliceAsync(s, i, 0)).Prepend(whole));
+        // Release parent runtime slots before admitting child work. A concurrency
+        // budget of one must never deadlock nested investigations.
+        var wave = passes;
+        static string Identity(Slice s) => ReviewJson.Hash(new { s.Role, s.Topic, ids = s.Parts.Order() });
+        var seen = plan.Slices.Select(Identity).ToHashSet();
+        for (int depth = 1; depth <= context.Budget.MaxDelegationDepth; depth++)
+        {
+            int start = plan.Slices.Length;
+            var children = wave.SelectMany(p => p.Children).Where(c => seen.Add(Identity(c)))
+                .Take(Math.Max(0, context.Budget.MaxAgents - start - 1)).ToArray();
+            if (children.Length == 0) break;
+            plan = plan with { Slices = [.. plan.Slices, .. children] };
+            wave = await Task.WhenAll(children.Select((s, i) => SliceAsync(s, start + i, depth)));
+            passes = [.. passes, .. wave];
+        }
         if (_settings.IntegrationPass && plan.Slices.Length > 1)
         {
             var related = passes.Take(32).Select(p => ChangeMap.Clip(p.Inspection.Summary, 400)).ToArray();
             var integration = await Investigate("integration", "integrator", "Reconcile the behaviors across these investigations. Look for interactions missed by individual slices.",
-                Limited(map.Parts, map.SliceChars), false, related);
+                Limited(map.Parts, map.SliceChars), false, related, context.Budget.MaxDelegationDepth);
             passes = [.. passes, integration with { Observations = integration.Observations.Select(o => o with
                 { Private = o.Private || passes.Any(p => p.Observations.Any(x => x.Private)) }).ToArray() }];
         }
