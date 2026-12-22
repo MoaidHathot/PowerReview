@@ -18,6 +18,8 @@ public sealed class AzCliAuth : IAuthStrategy
     /// Azure DevOps resource ID for OAuth token scoping.
     /// </summary>
     private const string AzDoResourceId = "499b84ac-1321-427f-aa17-267ca6975798";
+    private const string TokenArguments = $"account get-access-token --resource {AzDoResourceId} --query accessToken -o tsv";
+    private const string MissingCli = "Azure CLI (az) could not be located. Install it or add its directory to PATH, then restart the application.";
 
     private readonly TimeSpan _timeout;
     private readonly int _maxRetries;
@@ -120,23 +122,45 @@ public sealed class AzCliAuth : IAuthStrategy
         return TimeSpan.FromMilliseconds(jittered);
     }
 
+    // cmd.exe ignores inherited environment variables longer than 8191 characters.
+    // Resolve the launcher in .NET before starting cmd, even when az is early in PATH.
+    internal static ProcessStartInfo WindowsCommand(string? searchPath, IEnumerable<string> programFiles)
+    {
+        var dirs = (searchPath ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(entry => entry.Trim('"'))
+            .Concat(programFiles.Select(root => Path.Combine(root, "Microsoft SDKs", "Azure", "CLI2", "wbin")))
+            .Where(Path.IsPathFullyQualified).Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var directory in dirs)
+        {
+            foreach (var name in new[] { "az.exe", "az.cmd", "az.bat" })
+            {
+                var launcher = Path.Combine(directory, name);
+                if (!File.Exists(launcher)) continue;
+                if (name == "az.exe") return new(launcher, TokenArguments);
+
+                // The MSI installs a command file. Pass its path separately from the
+                // command text so spaces, percent signs and ampersands stay literal.
+                var command = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                    $"/d /v:off /s /c \"\"%POWERREVIEW_AZ_LAUNCHER%\" {TokenArguments}\"");
+                command.Environment["POWERREVIEW_AZ_LAUNCHER"] = launcher;
+                return command;
+            }
+        }
+        throw new AuthenticationException(MissingCli);
+    }
+
     private async Task<string> RunOnceAsync(CancellationToken cancellationToken)
     {
-        var azArgs = $"account get-access-token --resource {AzDoResourceId} --query accessToken -o tsv";
-        var isWindows = OperatingSystem.IsWindows();
-
-        var psi = new ProcessStartInfo
-        {
-            // On Windows, 'az' is actually 'az.cmd' which cannot be started directly
-            // with UseShellExecute=false. We must invoke it through cmd.exe.
-            FileName = isWindows ? "cmd.exe" : "az",
-            Arguments = isWindows ? $"/c az {azArgs}" : azArgs,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
+        var psi = OperatingSystem.IsWindows()
+            ? WindowsCommand(Environment.GetEnvironmentVariable("PATH"), [
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)])
+            : new ProcessStartInfo("az", TokenArguments);
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.RedirectStandardInput = true;
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
 
         using var process = new Process { StartInfo = psi };
 
@@ -145,13 +169,11 @@ public sealed class AzCliAuth : IAuthStrategy
             process.Start();
             process.StandardInput.Close();
         }
-        catch (System.ComponentModel.Win32Exception)
+        catch (System.ComponentModel.Win32Exception ex)
         {
-            // Missing executable is not transient — fail fast.
-            throw new AuthenticationException(
-                "Azure CLI (az) is not installed or not in PATH. " +
-                "Install from https://learn.microsoft.com/cli/azure/install-azure-cli",
-                isTransient: false);
+            if (!OperatingSystem.IsWindows() && ex.NativeErrorCode == 2)
+                throw new AuthenticationException(MissingCli, ex);
+            throw new AuthenticationException($"Could not start Azure CLI (OS error {ex.NativeErrorCode}): {ex.Message}", ex);
         }
 
         var stdout = new StringBuilder();
@@ -196,14 +218,6 @@ public sealed class AzCliAuth : IAuthStrategy
 
         if (process.ExitCode != 0)
         {
-            if (stderrText.Contains("not recognized", StringComparison.OrdinalIgnoreCase) ||
-                stderrText.Contains("not found", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new AuthenticationException(
-                    "Azure CLI (az) is not installed or not in PATH.",
-                    isTransient: false);
-            }
-
             if (stderrText.Contains("az login", StringComparison.OrdinalIgnoreCase) ||
                 stderrText.Contains("AADSTS", StringComparison.OrdinalIgnoreCase))
             {

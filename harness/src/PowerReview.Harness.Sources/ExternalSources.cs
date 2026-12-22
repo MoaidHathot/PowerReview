@@ -7,6 +7,29 @@ namespace PowerReview.Harness.Sources;
 public sealed record McpSourceSettings(string Name, string[] Tools, string? Command = null, string[]? Arguments = null,
     string? Url = null, Dictionary<string, string>? HeaderEnvironment = null, string[]? Roles = null, bool Private = true);
 
+internal static class LocalMcpCommand
+{
+    // The Windows MCP transport may use cmd.exe even for a bare executable
+    // name. Resolve it before cmd drops an inherited PATH longer than 8191 chars.
+    public static string Resolve(string name, string? path = null)
+    {
+        if (!OperatingSystem.IsWindows() || Path.GetFileName(name) != name) return name;
+        string[] names = Path.HasExtension(name) ? [name] : [name + ".exe", name + ".cmd", name + ".bat"];
+        path ??= Environment.GetEnvironmentVariable("PATH") ?? "";
+        foreach (var entry in path.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var dir = entry.Trim('"');
+            if (!Path.IsPathFullyQualified(dir)) continue;
+            foreach (var file in names)
+            {
+                var candidate = Path.Combine(dir, file);
+                if (File.Exists(candidate)) return candidate;
+            }
+        }
+        return name;
+    }
+}
+
 /// <summary>Resolve only explicitly bound, read-only MCP capabilities. A profile owns
 /// the server endpoint and the mapping from environment variables to headers.</summary>
 public sealed class McpSource(McpSourceSettings settings, ServiceTimeouts? timeouts = null) : IContextProvider, IAsyncDisposable
@@ -40,7 +63,7 @@ public sealed class McpSource(McpSourceSettings settings, ServiceTimeouts? timeo
     private IClientTransport Transport()
     {
         if (settings.Command != null)
-            return new StdioClientTransport(new() { Name = settings.Name, Command = settings.Command, Arguments = settings.Arguments });
+            return new StdioClientTransport(new() { Name = settings.Name, Command = LocalMcpCommand.Resolve(settings.Command), Arguments = settings.Arguments });
         var uri = new Uri(settings.Url!);
         if (uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback)) throw new ArgumentException("Use HTTPS or localhost for MCP.");
         var headers = settings.HeaderEnvironment?.ToDictionary(e => e.Key,

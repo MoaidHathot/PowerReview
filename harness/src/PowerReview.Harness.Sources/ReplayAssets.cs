@@ -14,7 +14,7 @@ internal static class ReplayAssets
     {
         // dnx is a .cmd shim on Windows; use its executable entry point so
         // individual argument values never pass through a command shell.
-        var start = new ProcessStartInfo("dotnet")
+        var start = new ProcessStartInfo(LocalMcpCommand.Resolve("dotnet"))
         {
             ArgumentList = { "tool", "exec", "Zakira.Replay", "--yes", "--", "frames", "--output-format", "json" },
             WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),

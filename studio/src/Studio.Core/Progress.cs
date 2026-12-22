@@ -166,6 +166,8 @@ public sealed partial class StudioDesk
         }
         if (error?.Contains("Reasoning effort is not supported when using the", StringComparison.OrdinalIgnoreCase) == true)
             error = "Copilot Auto chooses its own reasoning. Choose a specific model before overriding effort.";
+        if (OperatingSystem.IsWindows() && job.Attempt > 1 && error == "Azure CLI (az) is not installed or not in PATH.")
+            error = "The previous attempt could not locate Azure CLI. Resume review will check Azure DevOps again.";
         return new { job.Id, job.Assignment, job.Run, job.Created, job.Ended, job.Activity, job.Warnings, job.Outcome, state, error, started,
             job.Attempt, profile, seconds, agentSeconds, model, effort, progress };
     }

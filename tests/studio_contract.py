@@ -443,6 +443,13 @@ def main():
         root=Path(tmp); cfg=root/'PowerReview';cfg.mkdir()
         (cfg/'studio.json').write_text(json.dumps({'concurrency':1,'refresh_minutes':0,'connections':['zakira-replay','calendar']}))
         server = dict(type='local', command=[sys.executable, str(Path(__file__).resolve()), '--mcp'])
+        if os.name == 'nt':
+            # Same Windows launch shape as dnx.cmd on a desktop with a long PATH.
+            tools = root / 'Local tools'
+            tools.mkdir()
+            (tools/'studio-fixture.cmd').write_text(f'@"{sys.executable}" "{Path(__file__).resolve()}" --mcp\n')
+            server = dict(type='local', command=['studio-fixture'],
+                          environment={'PATH': str(tools) + ';' + 'C:\\long-test-path;' * 520})
         settings = dict(mcp=dict(servers={'zakira-replay':server, 'calendar':dict(type='remote', disabled=True,
                         url='https://example.org/{env:STUDIO_FAKE_TENANT}/calendar', oauth={}), 'other':server}))
         (root/'opencode').mkdir()

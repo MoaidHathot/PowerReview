@@ -100,9 +100,11 @@ public sealed partial class StudioDesk
         {
             if (recovery != null && !IsDocument(item.Address))
             {
+                progress(UrlParser.DetectProvider(item.Address) == ProviderType.AzDo ? "Refreshing Azure PR" : "Checking Git snapshot");
                 await Reviews.RefreshAsync(item.Address, ct);
                 ValidateSnapshot(item.Address, recovery.Run);
             }
+            progress("Checking review model");
             await ValidateModelAsync(profile, item, ct);
             progress("Checking research connections");
             var sources = await ConnectionsAsync(_files.Reviewer.Resolve(request.Profile), ct);

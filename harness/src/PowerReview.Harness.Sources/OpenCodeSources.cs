@@ -144,7 +144,8 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                         .FirstOrDefault(File.Exists);
                     if (node != null) vars["PLAYWRIGHT_NODEJS_PATH"] = node;
                 }
-                return new StdioClientTransport(new() { Name = Info.Name, Command = argv[0], Arguments = argv[1..],
+                var path = vars.FirstOrDefault(p => p.Key.Equals("PATH", StringComparison.OrdinalIgnoreCase)).Value;
+                return new StdioClientTransport(new() { Name = Info.Name, Command = LocalMcpCommand.Resolve(argv[0], path), Arguments = argv[1..],
                     EnvironmentVariables = vars, WorkingDirectory = _definition.Optional("cwd") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) });
             }
             var endpoint = new Uri(Expand(_definition.Required("url")));

@@ -338,6 +338,8 @@ When `method` is `"auto"` (default), the CLI tries in order:
 1. **Azure CLI** (`az account get-access-token`) -- recommended, no config needed if you're logged in
 2. **PAT** -- set via the environment variable named in `auth.azdo.pat_env_var` (default: `AZDO_PAT`)
 
+On Windows, PowerReview resolves Azure CLI directly from the process PATH, then checks the standard 64-bit and 32-bit MSI install directories. This also works when the inherited PATH is longer than `cmd.exe` supports. Restart Studio after installing Azure CLI or changing PATH.
+
 For organization-specific accounts or Server collections see [Azure profiles](doc/workspace.md#azure-profiles-and-inbox).
 
 ## Commands

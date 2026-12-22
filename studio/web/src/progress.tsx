@@ -13,8 +13,15 @@ import {
 import { active, api, pretty, report, useLoad, type Job, type Recovery } from './api'
 import { Modal } from './ui'
 
+function previousAttempt(job: Job) {
+  return (
+    job.attempt > 1 && job.started && job.progress && Date.parse(job.progress.last) < Date.parse(job.started)
+  )
+}
+
 export function jobTitle(job: Job) {
   if (job.outcome === 'incomplete') return 'Review incomplete'
+  if (job.state === 'running' && previousAttempt(job)) return job.activity || 'Restoring review'
   if (job.state === 'running') return job.progress?.phase || job.activity || 'Preparing review'
   return job.state === 'complete'
     ? 'Review complete'
@@ -141,6 +148,7 @@ export function ProgressDialog({
           <span>
             <Clock /> <Elapsed job={job} />
           </span>
+          {job.attempt > 1 && <strong>{previousAttempt(job) ? 'Previous work' : 'Run totals'}</strong>}
           <span>{p?.agents || 0} agent calls</span>
           <span>{p?.tools || 0} tools</span>
           <span>{p?.retries || 0} retries</span>

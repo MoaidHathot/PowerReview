@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PowerReview.Core.Auth;
 
 namespace PowerReview.Core.Tests;
@@ -126,6 +127,49 @@ public class AzCliAuthTests
         });
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => auth.GetTokenAsync(cts.Token));
+    }
+
+    [Fact]
+    public async Task WindowsLauncherRunsEvenWhenCmdDropsAnOversizedPath()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var root = Directory.CreateTempSubdirectory("studio-az-");
+        try
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(root.FullName, "Azure CLI & tools (test)"));
+            await File.WriteAllTextAsync(Path.Combine(dir.FullName, "az.cmd"),
+                "@echo off\nif not \"%~1 %~2\"==\"account get-access-token\" exit /b 9\necho fixture-ok\n");
+            var path = $"\"{dir.FullName}\";" + string.Concat(Enumerable.Repeat(@"C:\long-test-path;", 520));
+            var start = AzCliAuth.WindowsCommand(path, []);
+            start.Environment["PATH"] = path;
+            start.UseShellExecute = false;
+            start.RedirectStandardOutput = true;
+            start.CreateNoWindow = true;
+            using var process = Process.Start(start)!;
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(0, process.ExitCode);
+            Assert.Equal("fixture-ok", (await process.StandardOutput.ReadToEndAsync()).Trim());
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public void WindowsLauncherFallsBackToTheMsiInstallAndPrefersAnExplicitPathEntry()
+    {
+        var root = Directory.CreateTempSubdirectory("studio-az-");
+        try
+        {
+            var installed = Path.Combine(root.FullName, "Microsoft SDKs", "Azure", "CLI2", "wbin", "az.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(installed)!);
+            File.WriteAllText(installed, "");
+            Assert.Equal(installed, AzCliAuth.WindowsCommand(null, [root.FullName]).FileName);
+            var alternate = Path.Combine(root.FullName, "az.exe");
+            File.WriteAllText(alternate, "");
+            Assert.Equal(alternate, AzCliAuth.WindowsCommand(root.FullName, [root.FullName]).FileName);
+            var missing = Assert.Throws<AuthenticationException>(() => AzCliAuth.WindowsCommand(".;relative", []));
+            Assert.False(missing.IsTransient);
+        }
+        finally { root.Delete(true); }
     }
 
     // --- Token validation ---

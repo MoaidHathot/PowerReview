@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Settings** show the running version. From a local checkout with the published 0.3.1 payload, close any previous Studio window and run:
+The title bar and **Settings** show the running version. From a local checkout with the published 0.3.2 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.3.1\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.3.2\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
