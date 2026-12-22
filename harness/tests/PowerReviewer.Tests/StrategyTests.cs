@@ -4,12 +4,12 @@ using PowerReviewer.Strategies;
 
 namespace PowerReviewer.Tests;
 
-public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, IReviewPublisher
+public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, IReviewPublisher, IContextProvider
 {
     public string Name => "changes";
     private readonly string _root = Directory.CreateTempSubdirectory().FullName;
     private readonly ConcurrentQueue<AgentAssignment> _calls = new();
-    private bool _missing, _peer, _private, _delegate, _readPart;
+    private bool _missing, _peer, _private, _delegate, _readPart, _markdown;
     private FindingState _decision = FindingState.Confirmed;
     private string _citation = "order";
     private readonly Location _anchor = new("Orders.cs", 5, 5, "right");
@@ -18,8 +18,16 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
         "v42", "s1", "Order expiry", "Verify the order expiry contract.", [
             new("order", _anchor, "expires = OrderClock.Now + 60;"),
             new("api", new("Contracts.fs", 9, 10, "right"), "OrderClock.Now returns Unix seconds. Expiry uses milliseconds."),
-            new("docs", new("other.txt", 2, 2, "right"), "Independent change.")
-        ], [new("private", "company:standards", "Private implementation")], new() { ["provider"] = "AzDo" }));
+            new("docs", new(_markdown ? "other.md" : "other.txt", 501, 501, "right"), "Independent change.")
+        ], [new("private", "company:standards", "Private implementation")], new() { ["provider"] = "AzDo", ["kind"] = "pr" }));
+
+    public Task<IReadOnlyList<ReviewTool>> ToolsAsync(string runId, Subject subject, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<ReviewTool>>([new("source_read", "read", (args, _) =>
+        {
+            var lines = Enumerable.Range(args.GetProperty("offset").GetInt32(), args.GetProperty("limit").GetInt32())
+                .Select(n => $"line {n} " + new string('x', 260));
+            return Task.FromResult(new ToolResult("other.md", ReviewJson.Write(new { content = string.Join('\n', lines) })));
+        })]);
 
     public async Task<AgentResponse> ExecuteAsync(AgentAssignment assignment, CancellationToken ct)
     {
@@ -110,6 +118,17 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
         Assert.Equal("whole", Assert.Single(result.Plan.Slices, s => s.Role == "extra").Parent);
         Assert.Single(_calls, a => a.Role == "extra");
         Assert.DoesNotContain(_calls, a => a.Role == "forbidden");
+    }
+
+    [Fact]
+    public async Task LongMarkdownUsesBoundedValidContextAroundTheHunk()
+    {
+        _markdown = true;
+        var report = await Harness().Start(Request).Completion;
+        Assert.Empty(report.Limitations);
+        var request = Assert.Single(_calls, c => c.Role == "article");
+        using var input = JsonDocument.Parse(request.Input);
+        Assert.Contains("line 501 ", input.RootElement.GetProperty("related")[0].GetProperty("text").GetString());
     }
 
     [Fact]

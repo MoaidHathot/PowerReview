@@ -150,7 +150,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
                 var observations = response.Value.Concerns.Select((c, index) =>
                 {
                     var anchor = map.Parts.FirstOrDefault(p => allowed.Contains(p.Id) && Contains(p, c.Location));
-                    var citations = c.Evidence.Where(allowed.Contains).Concat(response.Evidence).ToList();
+                    var citations = c.Evidence.Where(key => allowed.Contains(key) || response.Evidence.Contains(key)).ToList();
                     if (anchor != null) citations.Add(anchor.Id);
                     return new Observation($"{id}:{index + 1}", id, c with { Evidence = citations.Distinct().ToArray() },
                         response.Private || privatePlan);
@@ -174,17 +174,32 @@ public sealed partial class VerifiedReview : IReviewStrategy
             object? sections = null;
             if (slice.Role == "article" && context.Tools.Contains("source_read"))
             {
-                var path = parts[0].Location.Resource;
+                var location = parts[0].Location;
+                var path = location.Resource;
                 try
                 {
-                    var read = await context.ObserveAsync(slice.Role, "source_read", JsonSerializer.SerializeToElement(new { path, limit = 400 }), ct);
-                    using var json = JsonDocument.Parse(read.Result.Content);
-                    var article = ArticleModule.Capture(path, json.RootElement.Required("content"));
-                    sections = Limited(article.Parts, map.SliceChars / 2);
+                    // Evidence is capped in characters, not lines. Narrow the window
+                    // around the actual hunk instead of parsing a truncated JSON envelope.
+                    for (int limit = 160; limit > 0; limit /= 2)
+                    {
+                        int offset = Math.Max(1, (location.Start ?? 1) - limit / 4);
+                        var input = JsonSerializer.SerializeToElement(new { path, side = location.Aspect ?? "right", offset, limit });
+                        var read = await context.ObserveAsync(slice.Role, "source_read", input, ct);
+                        if (read.Result.Content.EndsWith("\n[truncated]", StringComparison.Ordinal)) continue;
+                        using var json = JsonDocument.Parse(read.Result.Content);
+                        var article = ArticleModule.Capture(path, json.RootElement.Required("content"));
+                        var positioned = article.Parts.Select(p => p with
+                        {
+                            Location = p.Location with { Start = p.Location.Start + offset - 1, End = p.Location.End + offset - 1 }
+                        });
+                        sections = Limited(positioned.OrderBy(p => Math.Abs((p.Location.Start ?? 1) - (location.Start ?? 1))), map.SliceChars / 2);
+                        break;
+                    }
+                    if (sections == null) throw new InvalidDataException("No complete text window.");
                 }
                 catch (Exception e) when (e is not OperationCanceledException && e is not OutOfMemoryException)
                 {
-                    limits.Enqueue("article: full document context unavailable for " + path);
+                    limits.Enqueue("article: document context unavailable for " + path);
                 }
             }
             return await Investigate($"slice-{index + 1}", slice.Role, slice.Topic, parts, true, sections, depth);

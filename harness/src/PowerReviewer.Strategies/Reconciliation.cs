@@ -98,7 +98,8 @@ public sealed partial class VerifiedReview
                     state = FindingState.Lead;
                     reason = (!supported ? "Missing or unknown evidence. " : "Below confidence threshold. ") + reason;
                 }
-                return new(id, concern with { Evidence = known }, state, reason, check.Confidence, ids, edges.ToArray(), restricted);
+                var cited = evidence.Concat(check.Evidence.Where(known.Contains)).Distinct().ToArray();
+                return new(id, concern with { Evidence = cited }, state, reason, check.Confidence, ids, edges.ToArray(), restricted);
             }
             catch (Exception e) when (Recoverable(e))
             {
