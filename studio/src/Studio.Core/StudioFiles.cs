@@ -44,10 +44,11 @@ public sealed class StudioFiles
         var configured = profiles.GetValueOrDefault(Reviewer.DefaultProfile) ?? profiles["default"];
         string[] roles = ["investigator", "whole", "verifier", "ask", "followup", "tests", "performance", "correctness", "compatibility"];
         profiles.TryAdd("quick", configured with { Strategy = new(PlanningMode.WholeOnly, ArticleReview: false, IntegrationPass: false), Experiments = null });
-        profiles.TryAdd("local-csharp", configured with { Experiments = new(Runner: "local", Roles: roles, ScratchRecipes: new()
+        var experimentSeconds = Reviewer.Services.ExperimentSeconds;
+        profiles.TryAdd("local-csharp", configured with { Experiments = new(Runner: "local", Seconds: experimentSeconds, Roles: roles, ScratchRecipes: new()
             { ["csharp"] = ["dotnet", "run", "--file", "Program.cs"] }) });
         if (Platform.TestCommand.Count > 0) profiles.TryAdd("project-tests", configured with { Experiments = new(new()
-            { ["test"] = Platform.TestCommand.ToArray() }, Runner: "local", Roles: roles) });
+            { ["test"] = Platform.TestCommand.ToArray() }, Runner: "local", Seconds: experimentSeconds, Roles: roles) });
         Reviewer = Reviewer with { Profiles = profiles };
         DirectoryPath = Path.Combine(ConfigLoader.GetWorkspaceDir(Platform), "studio");
         Directory.CreateDirectory(DirectoryPath);

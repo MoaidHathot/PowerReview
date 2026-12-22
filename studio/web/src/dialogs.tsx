@@ -409,18 +409,19 @@ export function ReviewDialog({
             </label>
           </div>
           <small>
-            The total includes planning, parallel investigations, retries and verification. A slow assignment
-            can retry once without tools.
+            Up to {chosen.parallelism} agents can work at once. Each attempt gets its own clock when it starts.
+            Planning, waiting for a slot, retries and verification all count toward the review deadline.
           </small>
-          {(total < 7200 || individual < 1200) && (
+          {(total !== chosen.seconds || individual !== chosen.agent_seconds) && (
             <button
               className="text-btn"
               onClick={() => {
-                budget(Math.max(7200, total))
-                perAgent(Math.max(1200, individual))
+                budget(undefined)
+                perAgent(undefined)
               }}
             >
-              Allow at least 2 hours total and 20 minutes per assignment
+              Reset to profile limits · {chosen.seconds / 60} min total, {chosen.agent_seconds / 60} min per
+              assignment
             </button>
           )}
         </details>

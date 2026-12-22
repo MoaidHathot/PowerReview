@@ -207,7 +207,7 @@ def browser(desk, url, doc, output, after=False, recovery=False):
             if recovery:
                 page.locator('.sidebar button',has_text='Review queue').click()
                 click('Resume / retry…');page.get_by_text('2 saved steps available',exact=True).wait_for()
-                assert '120 min total' in page.locator('.recovery-card').inner_text()
+                assert '120 min total · 40 min per assignment' in page.locator('.recovery-card').inner_text()
                 screen('resume');click('Resume review')
                 page.get_by_text('2 steps restored',exact=True).wait_for()
                 page.get_by_role('button',name='Run again',exact=True).last.wait_for()
@@ -233,6 +233,14 @@ def browser(desk, url, doc, output, after=False, recovery=False):
                 click('Queue instead');page.get_by_text('Run PowerReviewer',exact=True).wait_for()
                 page.get_by_text('calendar: Set STUDIO_FAKE_TENANT first.',exact=False).first.wait_for()
                 assert 'gpt-6.3-astra' in page.get_by_label('Review model').input_value()
+                page.get_by_label('Review profile').select_option('short')
+                page.locator('details.time-budget summary').click()
+                assert page.get_by_label('Review limit · minutes').input_value()=='75'
+                assert page.get_by_label('Per assignment · minutes').input_value()=='12'
+                page.get_by_label('Per assignment · minutes').fill('10')
+                page.get_by_text('Reset to profile limits',exact=False).click()
+                assert page.get_by_label('Per assignment · minutes').input_value()=='12'
+                page.get_by_label('Review profile').select_option('default')
                 page.get_by_label('Review model').fill('auto')
                 page.locator('.model-list').get_by_role('option',name='Auto',exact=False).first.click()
                 assert page.get_by_label('Reasoning',exact=True).is_disabled()
@@ -243,7 +251,7 @@ def browser(desk, url, doc, output, after=False, recovery=False):
                 page.get_by_label('Reasoning',exact=True).select_option('max')
                 page.get_by_label('Specialist').select_option('performance');page.get_by_label('Specialist').select_option('tests')
                 assert page.get_by_label('Review limit · minutes').input_value()=='120'
-                assert page.get_by_label('Per assignment · minutes').input_value()=='20'
+                assert page.get_by_label('Per assignment · minutes').input_value()=='40'
                 page.get_by_label('Review limit · minutes').fill('150')
                 click('Manage connections');page.locator('dialog').last.get_by_role('button',name='Cancel',exact=True).click()
                 assert page.get_by_label('Reasoning',exact=True).input_value()=='max'
@@ -383,10 +391,10 @@ def recovery_contract(root, env):
     d=Desk(env)
     try:
         info=d.request('init');defaults=next(p for p in info['profiles'] if p['name']=='default')
-        assert (defaults['model'],defaults['effort'],defaults['seconds'],defaults['agent_seconds'])==('gpt-6.3-astra','xhigh',7200,1200)
+        assert (defaults['model'],defaults['effort'],defaults['seconds'],defaults['agent_seconds'])==('gpt-6.3-astra','xhigh',7200,2400)
         address=d.request('document',path=str(doc))['address']
         (work/'block').touch()
-        queued=d.request('enqueue',assignment=dict(address=address,title='Check the guide',mode='report',seconds=4))
+        queued=d.request('enqueue',assignment=dict(address=address,title='Check the guide',mode='report',seconds=4,agent_seconds=1200))
         key=queued['id'];first=wait_job(d,key)
         assert first['state']=='timed_out' and first['progress']['completed']==1,first
         assert first['seconds']==4 and first['progress']['restored']==0
@@ -399,19 +407,19 @@ def recovery_contract(root, env):
         try:d.request('resume',id=key);assert False
         except ValueError as e:assert 'settings' in str(e)
     finally:d.close()
-    configure(profile)
+    configure({**profile,'budget':dict(seconds=7200,agent_seconds=2400,parallelism=3)})
     d=Desk(env)
     try:
         doc.write_text('Changed');d.request('refresh',url=address)
         assert not d.request('recovery',id=key)['available']
         doc.write_text(original);d.request('refresh',url=address)
         saved=d.request('recovery',id=key)
-        assert saved['available'] and saved['checkpoints']==2 and saved['seconds']==7200,saved
+        assert saved['available'] and saved['checkpoints']==2 and saved['seconds']==7200 and saved['agent_seconds']==2400,saved
         if '--browser' in sys.argv:browser(d,address,doc,CAPTURES,recovery=True)
         else:d.request('resume',id=key)
         second=wait_job(d,key)
         assert second['state']=='complete' and second['attempt']==2 and second['run']==first['run'],second
-        assert second['progress']['restored']==2 and second['seconds']==7200,second
+        assert second['progress']['restored']==2 and second['seconds']==7200 and second['agent_seconds']==2400,second
         assert len(d.request('runs',url=address))==1
         calls=(work/'calls.txt').read_text().splitlines()
         assert calls.count('plan')==calls.count('slice-1')==1 and calls.count('whole')==2,calls
@@ -440,7 +448,9 @@ def main():
         (root/'opencode').mkdir()
         (root/'opencode/opencode.jsonc').write_text('// test configuration\n'+json.dumps(settings))
         profile=dict(agents={'default':dict(runtime='test')},processes={'test':[sys.executable,str(Path(__file__).resolve()),'--agent']})
-        (cfg/'powerreviewer.json').write_text(json.dumps(dict(profiles=dict(default=profile))))
+        short={**profile,'budget':dict(seconds=4500,agent_seconds=720,parallelism=2)}
+        (cfg/'powerreviewer.json').write_text(json.dumps(dict(profiles=dict(default=profile,short=short),
+            timeouts=dict(connection_check_seconds=10,model_discovery_seconds=8,mcp_catalog_seconds=25,experiment_seconds=90))))
         env=dict(os.environ,XDG_CONFIG_HOME=tmp,XDG_DATA_HOME=tmp)
         for var in ['POWERREVIEW_STUDIO_CONFIG','POWERREVIEW_WORKSPACE','POWERREVIEWER_OPENCODE_CONFIG','STUDIO_TEST_VIDEO','STUDIO_FAKE_TENANT']: env.pop(var,None)
         (root/'review.png').write_bytes(base64.b64decode(DOT))

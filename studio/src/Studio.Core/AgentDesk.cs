@@ -87,7 +87,7 @@ public sealed partial class StudioDesk
         {
             if (e.Kind == "connection_issue") progress?.Invoke("warning:" + e.Step);
             if (e.Kind is "agent" or "planned" or "experiment" or "recovering" or "retry_without_tools") progress?.Invoke(e.Step);
-        }], openCodeConfig: _files.Reviewer.OpenCodeConfig, legacyPlanning: legacyPlanning);
+        }], openCodeConfig: _files.Reviewer.OpenCodeConfig, legacyPlanning: legacyPlanning, timeouts: _files.Reviewer.Services);
     }
 
     private async Task<ReviewReport> ExecuteAsync(QueueItem job, Action<string> started, Action<string> progress, CancellationToken ct)

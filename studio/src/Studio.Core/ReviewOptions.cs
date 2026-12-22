@@ -35,8 +35,9 @@ public sealed partial class StudioDesk
             if (!reload && _models.TryGetValue(key, out var cached) && DateTimeOffset.UtcNow - cached.Created < TimeSpan.FromMinutes(10))
                 return cached.Models;
             using var bound = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            bound.CancelAfter(TimeSpan.FromSeconds(25));
-            await using var runtime = new CopilotRuntime(profile.CopilotPath, tempDirectory: profile.TempDirectory);
+            bound.CancelAfter(TimeSpan.FromSeconds(_files.Reviewer.Services.ModelDiscoverySeconds));
+            await using var runtime = new CopilotRuntime(profile.CopilotPath, tempDirectory: profile.TempDirectory,
+                timeouts: _files.Reviewer.Services);
             var models = await runtime.ListModelsAsync(bound.Token);
             _models[key] = (DateTimeOffset.UtcNow, models);
             return models;
@@ -78,7 +79,7 @@ public sealed partial class StudioDesk
             var checks = await Task.WhenAll(pending.Select(async name =>
             {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                deadline.CancelAfter(TimeSpan.FromSeconds(12));
+                deadline.CancelAfter(TimeSpan.FromSeconds(_files.Reviewer.Services.ConnectionCheckSeconds));
                 try { return await sources.ProbeAsync(name, false, deadline.Token); }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new ConnectorStatus(name,false,[],"Connection timed out"); }
             }));

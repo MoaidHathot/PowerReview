@@ -47,28 +47,27 @@ public sealed partial class StudioDesk
         var seconds = original?.Seconds ?? item.Seconds ?? PreviousReviewSeconds;
         var agentSeconds = original?.AgentSeconds ?? item.AgentSeconds ?? PreviousAgentSeconds;
         var pinnedItem = item with { Seconds = seconds, AgentSeconds = agentSeconds };
-        var profile = ComposeProfile(request, pinnedItem);
+        var current = ComposeProfile(request, pinnedItem);
+        var profile = ReviewerHost.MatchForResume(current, header);
         var legacyPlanning = false;
-        bool Matches(ReviewerProfile candidate) => ReviewerHost.ConfigurationId(candidate) == header.ConfigurationId &&
-            (candidate.Reviewer ?? $"PowerReviewer/{request.Profile}") == header.Reviewer;
 
         // Studio 0.1 used a null budget for implicit defaults and a different
         // planner payload. Explicit model overrides added the default role last.
         // Only select that pipeline if it reproduces the exact stored identity.
-        if (!Matches(profile) && original == null)
+        if (profile == null && original == null)
         {
             var older = ComposeProfile(request, item, legacyPlanning: true);
-            foreach (var candidate in new[] { profile, older })
+            foreach (var candidate in new[] { current, older })
             {
                 var ordered = (candidate.Agents ?? []).OrderBy(p => p.Key == "default" ? 1 : 0).ToDictionary();
                 var alternative = candidate with { Agents = ordered };
-                if (!Matches(candidate) && !Matches(alternative)) continue;
+                profile = ReviewerHost.MatchForResume(candidate, header) ?? ReviewerHost.MatchForResume(alternative, header);
+                if (profile == null) continue;
                 legacyPlanning = ReferenceEquals(candidate, older);
-                profile = Matches(candidate) ? candidate : alternative;
                 break;
             }
         }
-        if (!Matches(profile)) throw new InvalidOperationException("The original reviewer settings or source permissions changed. Retry with current settings.");
+        if (profile == null) throw new InvalidOperationException("The original reviewer settings or source permissions changed. Retry with current settings.");
 
         var configured = _files.Reviewer.Resolve(request.Profile).Budget ?? new();
         var clocks = configured with
