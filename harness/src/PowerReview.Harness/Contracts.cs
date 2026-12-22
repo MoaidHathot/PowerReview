@@ -12,7 +12,7 @@ public sealed record ReviewTarget(string Module, string Address, string Workspac
     string? Snapshot = null, string? Since = null);
 public sealed record ReviewRequest(ReviewTarget Target, string Profile = "default", DeliveryMode Delivery = DeliveryMode.Report,
     string? Question = null, Location? Selection = null, string? Overlay = null,
-    string? Parent = null, ReplayStage From = ReplayStage.Investigate, bool PlanOnly = false);
+    string? Parent = null, ReplayStage From = ReplayStage.Investigate, bool PlanOnly = false, bool Independent = false);
 
 // Resource and aspect have module-defined meanings. Ranges, when present, are 1-based and inclusive.
 public sealed record Location(string Resource, int? Start = null, int? End = null, string? Aspect = null);
@@ -43,11 +43,11 @@ public sealed record ReviewReport(string RunId, string Reviewer, string Version,
 
 public sealed record Budget(int MaxAgents = 64, int Parallelism = 3, int MaxTools = 128, int MaxExperiments = 4,
     int Seconds = 1200, int AgentSeconds = 240, int MaxInputChars = 96000, int MaxEvidenceChars = 20000,
-    int MaxDelegationDepth = 2)
+    int MaxDelegationDepth = 2, int MaxToolsPerAgent = 12)
 {
     public void Validate()
     {
-        if (MaxAgents < 1 || Parallelism is < 1 or > 64 || MaxTools < 0 || MaxExperiments < 0 || MaxDelegationDepth is < 0 or > 8 ||
+        if (MaxAgents < 1 || Parallelism is < 1 or > 64 || MaxTools < 0 || MaxToolsPerAgent < 0 || MaxExperiments < 0 || MaxDelegationDepth is < 0 or > 8 ||
             Seconds is < 1 or > 86400 || AgentSeconds is < 1 or > 86400 || MaxInputChars < 4000 || MaxEvidenceChars < 256)
             throw new ArgumentException("Invalid review budget.");
     }

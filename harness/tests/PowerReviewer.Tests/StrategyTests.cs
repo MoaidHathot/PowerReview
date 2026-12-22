@@ -9,7 +9,7 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
     public string Name => "changes";
     private readonly string _root = Directory.CreateTempSubdirectory().FullName;
     private readonly ConcurrentQueue<AgentAssignment> _calls = new();
-    private bool _missing, _peer, _private, _delegate;
+    private bool _missing, _peer, _private, _delegate, _readPart;
     private FindingState _decision = FindingState.Confirmed;
     private string _citation = "order";
     private readonly Location _anchor = new("Orders.cs", 5, 5, "right");
@@ -32,6 +32,8 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
                 result = new ReviewPlan("Contract change", [new("Order expiry", ["api", "order", "fake"], "arbitrary")]);
                 break;
             case "verifier":
+                if (_readPart)
+                    await assignment.Tools.Single(t => t.Name == "part_read").Call(JsonSerializer.SerializeToElement(new { id = "docs" }), ct);
                 if (_private)
                     await assignment.Tools.Single(t => t.Name == "context_read").Call(JsonSerializer.SerializeToElement(new { name = "private" }), ct);
                 result = new Verification(_decision, "Seconds vs milliseconds", .92, [_citation]);
@@ -108,6 +110,32 @@ public sealed class StrategyTests : IDisposable, IReviewModule, IAgentRuntime, I
         Assert.Equal("whole", Assert.Single(result.Plan.Slices, s => s.Role == "extra").Parent);
         Assert.Single(_calls, a => a.Role == "extra");
         Assert.DoesNotContain(_calls, a => a.Role == "forbidden");
+    }
+
+    [Fact]
+    public async Task CitationOfAPartRequiresACorrespondingRead()
+    {
+        _citation = "docs";
+        var unread = await Harness().Start(Request).Completion;
+        Assert.Equal(FindingState.Lead, Assert.Single(unread.Findings).State);
+        _readPart = true;
+        var read = await Harness().Start(Request).Completion;
+        var finding = Assert.Single(read.Findings);
+        Assert.Equal(FindingState.Confirmed, finding.State);
+        Assert.Contains("docs", finding.Concern.Evidence);
+    }
+
+    [Fact]
+    public async Task IndependentRunDoesNotReadDiscussionsOrAllowDelivery()
+    {
+        _peer = true;
+        var harness = Harness();
+        var report = await harness.Start(Request with { Independent = true }).Completion;
+        Assert.Null(report.DiscussionRevision);
+        Assert.Single(report.Drafts);
+        Assert.Null(report.Receipt);
+        Assert.DoesNotContain(_calls, c => c.Id.StartsWith("discussions:"));
+        Assert.Throws<ArgumentException>(() => harness.Start(Request with { Independent = true, Delivery = DeliveryMode.Drafts }));
     }
 
     [Fact]

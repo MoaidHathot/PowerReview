@@ -43,7 +43,7 @@ public sealed class ReviewHarness : IReviewHarness
     public RunHandle Start(ReviewRequest request, CancellationToken ct = default)
     {
         if (!_modules.ContainsKey(request.Target.Module)) throw new ArgumentException("Unknown review module.");
-        if (request.Delivery != DeliveryMode.Report && (_publisher == null || request.Question != null || request.Parent != null || request.PlanOnly))
+        if (request.Delivery != DeliveryMode.Report && (_publisher == null || request.Question != null || request.Parent != null || request.PlanOnly || request.Independent))
             throw new ArgumentException("Only original reviews with a publisher can deliver assessments.");
         if (request.Overlay != null && request.Question == null) throw new ArgumentException("Overlays require a question.");
         if (request.Parent == null && request.From != ReplayStage.Investigate) throw new ArgumentException("Replay requires a parent run.");
@@ -91,7 +91,7 @@ public sealed class ReviewHarness : IReviewHarness
             if (parent != null && request.From != ReplayStage.Investigate)
                 foreach (var item in parent.Evidence()) run.Write("evidence/" + item.Id, item);
             using var context = new ReviewContext(header, run, parent, subject, _options, _runtimes,
-                tools.ToDictionary(t => t.Name), _hooks, _publisher);
+                tools.ToDictionary(t => t.Name), _hooks, request.Independent ? null : _publisher);
             var result = run.Has("prepared") ? run.Read<ReviewReport>("prepared") : await _strategy.ReviewAsync(context, ct);
             if (result.RunId != header.Id || result.Snapshot != subject.Snapshot || result.Version != subject.Version)
                 throw new InvalidOperationException("The strategy returned a report for a different subject or run.");
@@ -99,7 +99,7 @@ public sealed class ReviewHarness : IReviewHarness
             if (request.Delivery != DeliveryMode.Report)
             {
                 ct.ThrowIfCancellationRequested();
-                if (_publisher == null || request.Parent != null || request.Question != null)
+                if (_publisher == null || request.Parent != null || request.Question != null || request.Independent)
                     throw new InvalidOperationException("No publisher is available for this run.");
                 // Freeze the exact input to delivery before the first attempt, including rendered prose.
                 run.Write("prepared", result);

@@ -1,6 +1,6 @@
 using System.Text;
 using PowerReview.Core.Configuration;
-using PowerReview.Core.Models;
+using LocalReview = PowerReview.Core.Models.LocalReview;
 using PowerReviewer.Strategies;
 
 namespace PowerReviewer;
@@ -11,7 +11,7 @@ internal static class Program
         PowerReviewer • evidence-based reviews with PowerReview.Harness
 
         powerreviewer review|plan [URL | --staged | --working-tree | --commit SHA | --base REF --head REF | --article FILE]
-                             [--repo-path DIR] [--snapshot ID] [--since ID] [--drafts | --report-only] [--events]
+                             [--repo-path DIR] [--snapshot ID] [--since ID] [--drafts | --report-only | --independent]
         powerreviewer list [--url URL]
         powerreviewer status|show|cancel|resume RUN
         powerreviewer watch RUN [--after SEQUENCE]
@@ -27,8 +27,9 @@ internal static class Program
         powerreviewer mcp|serve
 
         Common: --workspace NAME --profile NAME --config FILE --format json|markdown|html
+        Progress: --progress (stderr; automatic in terminals) | --events (JSON Lines on stdout) | --quiet
         PR reviews record an advisory assessment by default. --drafts also creates local AI drafts.
-        Use --report-only for independent evaluation. Use 'powerreview open' to select a local session.
+        --report-only skips delivery. --independent also skips all comparison to existing feedback.
         """;
 
     public static async Task<int> Main(string[] args)
@@ -85,17 +86,18 @@ internal static class Program
             case "playground": case "reproduce":
                 return await api.ExperimentAsync(Run(), cli["experiment"], cli.Verb == "reproduce", cli["variant"], cli["file"], ct);
             case "plan": case "review":
-                if (cli["drafts"] != null && cli["report-only"] != null) throw new ArgumentException("Choose one delivery mode.");
+                if (cli["drafts"] != null && (cli["report-only"] != null || cli["independent"] != null)) throw new ArgumentException("Choose one delivery mode.");
                 request = await api.PrepareAsync(cli.Values.SingleOrDefault() ?? cli["url"], cli["article"], cli.Local(), cli["repo-path"],
                     cli["snapshot"], cli["since"], cli["profile"], cli["drafts"] != null ? DeliveryMode.Drafts :
                     cli["report-only"] != null ? DeliveryMode.Report : DeliveryMode.Assessment, ct);
                 if (cli.Verb == "plan") request = request with { PlanOnly = true, Delivery = DeliveryMode.Report };
+                if (cli["independent"] != null) request = request with { Independent = true, Delivery = DeliveryMode.Report };
                 break;
             case "resume": request = store.Open(Run()).Header.Request; break;
             case "replay":
                 var original = store.Open(Run()).Header.Request;
                 var stage = cli["from"] == null ? ReplayStage.Investigate : ReviewJson.Read<ReplayStage>(ReviewJson.Write(cli["from"]));
-                request = new(original.Target, cli["profile"] ?? original.Profile, Parent: Run(), From: stage);
+                request = new(original.Target, cli["profile"] ?? original.Profile, Parent: Run(), From: stage, Independent: original.Independent);
                 break;
             case "challenge": case "investigate": case "ask":
                 var question = cli["question"] ?? (cli.Verb == "challenge" ? "Attempt to disprove the finding. Explain what would change the conclusion." : cli.Require("question"));
@@ -107,12 +109,31 @@ internal static class Program
             default: throw new ArgumentException("Unknown command. See powerreviewer --help.");
         }
         Task? stream = null;
+        bool human = cli["events"] == null && cli["quiet"] == null && (cli["progress"] != null || !Console.IsErrorRedirected);
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        void Progress(ReviewEvent item)
+        {
+            var description = item.Kind switch
+            {
+                "agent" => $"Running {item.Step}",
+                "planned" => $"Planned {item.Step} and an independent whole-subject pass",
+                "end" => $"Completed {item.Step}",
+                "restored" => $"Restored {item.Step} from checkpoint",
+                "retry" => $"Retrying {item.Step}",
+                "interrupted" => $"Interrupted {item.Step}",
+                "tool_limit" => $"Tool allowance reached for {item.Step}",
+                "experiment" => $"Running experiment: {item.Step}",
+                _ => null
+            };
+            if (description != null) Console.Error.WriteLine($"[{elapsed.Elapsed:hh\\:mm\\:ss}] {description}");
+        }
         void Started(string id)
         {
             Console.Error.WriteLine(ReviewJson.Write(new { run_id = id }));
+            if (human) Console.Error.WriteLine("Preparing pinned review context. Follow with: powerreviewer status " + id + " --workspace " + request.Target.Workspace);
             if (cli["events"] != null) stream = WriteEventsAsync(store.Open(id), ct);
         }
-        try { return await api.ExecuteAsync(request, ct, cli.Verb == "resume" ? Run() : null, Started); }
+        try { return await api.ExecuteAsync(request, ct, cli.Verb == "resume" ? Run() : null, Started, progress: human ? Progress : null); }
         finally { if (stream != null) await stream; }
     }
 
@@ -150,7 +171,7 @@ internal static class Program
                 var key = arg[2..];
                 var value = key switch
                 {
-                    "events" or "staged" or "working-tree" or "drafts" or "report-only" or "include-untracked" or "overlay-stdin" => "true",
+                    "events" or "progress" or "quiet" or "staged" or "working-tree" or "drafts" or "report-only" or "independent" or "include-untracked" or "overlay-stdin" => "true",
                     "url" or "article" or "commit" or "base" or "head" or "snapshot" or "since" or "profile" or "workspace" or
                     "config" or "format" or "question" or "file" or "line" or "end" or "side" or "after" or "id" or "experiment" or "labels" or
                     "variant" or "repo-path" or "from" or "finding" => ++i < args.Length && !args[i].StartsWith("--", StringComparison.Ordinal)
@@ -161,6 +182,8 @@ internal static class Program
             }
             if (this["format"] is not (null or "json" or "markdown" or "html") || this["events"] != null && this["format"] is "markdown" or "html")
                 throw new ArgumentException("Use json (required for events), markdown or html.");
+            if (new[] { "quiet", "progress", "events" }.Count(k => this[k] != null) > 1)
+                throw new ArgumentException("Choose one of --quiet, --progress or --events.");
         }
     }
 }

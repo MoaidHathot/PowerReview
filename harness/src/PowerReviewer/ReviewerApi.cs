@@ -1,5 +1,6 @@
 using PowerReview.Core.Configuration;
 using PowerReview.Core.Models;
+using ReviewEvent = PowerReview.Harness.ReviewEvent;
 using PowerReview.Core.Services;
 using PowerReview.Harness.Articles;
 using PowerReview.Harness.PullRequests;
@@ -51,11 +52,11 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
     }
 
     public async Task<ReviewReport> ExecuteAsync(ReviewRequest request, CancellationToken ct, string? resume = null,
-        Action<string>? started = null, bool interactiveAgent = false)
+        Action<string>? started = null, bool interactiveAgent = false, Action<ReviewEvent>? progress = null)
     {
         if (request.Target.Workspace != platform.Workspace) throw new InvalidOperationException("Select the original workspace.");
         var profile = config.Resolve(request.Profile);
-        await using var host = new ReviewerHost(platform, Store, profile, request, interactiveAgent);
+        await using var host = new ReviewerHost(platform, Store, profile, request, interactiveAgent, progress == null ? null : [progress]);
         if (resume != null)
         {
             started?.Invoke(resume);

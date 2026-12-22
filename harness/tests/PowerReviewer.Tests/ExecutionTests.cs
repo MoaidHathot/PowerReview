@@ -8,6 +8,42 @@ public sealed class ExecutionTests : IDisposable
     private readonly string _temp = Directory.CreateTempSubdirectory().FullName;
     public void Dispose() => Directory.Delete(_temp, true);
 
+    private sealed class FairUse : IReviewStrategy, IAgentRuntime
+    {
+        public async Task<AgentResponse> ExecuteAsync(AgentAssignment assignment, CancellationToken ct)
+        {
+            var tool = Assert.Single(assignment.Tools);
+            var input = JsonSerializer.SerializeToElement(new { });
+            await tool.Call(input, ct);
+            await Assert.ThrowsAsync<ReviewLimitException>(() => tool.Call(input, ct));
+            return new("true");
+        }
+
+        public async Task<ReviewReport> ReviewAsync(ReviewContext c, CancellationToken ct)
+        {
+            await c.AskAsync<bool>("slice-1", "reader", "read", new { }, ct);
+            await c.AskAsync<bool>("verify:f1", "reader", "verify", new { }, ct);
+            return new(c.Header.Id, c.Options.Reviewer, c.Subject.Version, c.Subject.Snapshot, "ok", "test", new("check", []), [], [], [], [], []);
+        }
+    }
+
+    [Fact]
+    public async Task FirstAssignmentCannotSpendSecondAssignmentsAllowance()
+    {
+        var strategy = new FairUse();
+        var path = Path.Combine(_temp, "one.md");
+        await File.WriteAllTextAsync(path, "Test case");
+        var harness = new ReviewHarness(new(_temp), new("reader", new(MaxTools: 2, MaxToolsPerAgent: 1),
+            new() { ["reader"] = new(Tools: ["context_list"]) }, "config"), [new ArticleModule()], strategy,
+            new Dictionary<string, IAgentRuntime> { ["copilot"] = strategy });
+        var report = await harness.Start(new(new("article", path))).Completion;
+        var status = harness.Open(report.RunId).Status;
+        Assert.Equal(2, status.Progress.ToolCalls);
+        Assert.Equal(1, status.Progress.PlannedSlices);
+        Assert.Equal(1, status.Progress.CompletedSlices);
+        Assert.Empty(status.Progress.Active);
+    }
+
     private sealed class Runtime : IAgentRuntime
     {
         public int Calls;

@@ -4,7 +4,34 @@ namespace PowerReview.Harness;
 
 public sealed record RunHeader(string Id, DateTimeOffset Started, ReviewRequest Request, string Reviewer, string ConfigurationId);
 public sealed record ReviewEvent(int Sequence, DateTimeOffset At, string Kind, string Step, long InputTokens = 0, long OutputTokens = 0);
-public sealed record ReviewStatus(RunHeader Run, ReviewEvent? Latest, bool Running);
+public sealed record ReviewStatus(RunHeader Run, ReviewEvent? Latest, bool Running, RunProgress Progress);
+public sealed record RunProgress(int PlannedSlices, int CompletedSlices, string[] Active, int AgentCalls,
+    int ToolCalls, int Experiments, long InputTokens, long OutputTokens, double ElapsedSeconds)
+{
+    internal static RunProgress From(ReviewEvent[] events, bool running, DateTimeOffset started)
+    {
+        int planned = 0;
+        var active = new HashSet<string>();
+        var completed = new HashSet<string>();
+        var slices = new HashSet<string>();
+        foreach (var e in events)
+        {
+            if (e.Kind == "started") active.Clear();
+            if (e.Kind == "planned" && int.TryParse(e.Step.Split(' ')[0], out var n)) planned = n;
+            if (e.Kind == "agent") active.Add(e.Step); // 'begin' also includes work queued for a slot.
+            if (e.Kind is "end" or "interrupted" or "restored" or "retry") active.Remove(e.Step);
+            if (e.Step.StartsWith("slice-", StringComparison.Ordinal) && int.TryParse(e.Step.AsSpan(6), out _))
+            {
+                slices.Add(e.Step);
+                if (e.Kind is "end" or "restored") completed.Add(e.Step);
+            }
+        }
+        var until = running ? DateTimeOffset.UtcNow : events.LastOrDefault()?.At ?? started;
+        return new(Math.Max(planned, slices.Count), completed.Count, running ? active.Order().ToArray() : [],
+            events.Count(e => e.Kind == "agent"), events.Count(e => e.Kind == "tool"), events.Count(e => e.Kind == "experiment"),
+            events.Sum(e => e.InputTokens), events.Sum(e => e.OutputTokens), (until - started).TotalSeconds);
+    }
+}
 
 /// <summary>One directory per run, one writer. Evidence, checkpoints and notifications
 /// are immutable after publication; the report and delivery intent are atomic replacements.</summary>
@@ -86,7 +113,16 @@ public sealed class ReviewRun
     public void Cancel() => Write("cancel", true);
     internal void ClearCancellation() => File.Delete(FileName("cancel"));
     internal void DiscardUncommittedDelivery() => File.Delete(FileName("prepared"));
-    public ReviewStatus Status => new(Header, Events().LastOrDefault(), Running);
+    public ReviewStatus Status
+    {
+        get
+        {
+            var header = Header;
+            bool running = Running;
+            var events = Events().ToArray();
+            return new(header, events.LastOrDefault(), running, RunProgress.From(events, running, header.Started));
+        }
+    }
     public Evidence GetEvidence(string id) => id.Length == 64 && id.All(char.IsAsciiHexDigit)
         ? Read<Evidence>("evidence/" + id) : throw new ArgumentException("Expected an evidence ID.");
     public IEnumerable<Evidence> Evidence()

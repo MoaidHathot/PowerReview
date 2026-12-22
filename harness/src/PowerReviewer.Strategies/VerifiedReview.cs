@@ -113,7 +113,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
                 var result = await context.AskAsync<ReviewPlan>("plan", "planner", Boundary + "\n" +
                     "Plan a holistic review. Form logical slices by behavior, contracts and shared invariants across functions, files and tests. " +
                     "A part can participate in multiple slices. Cover every part. Choose investigator or a declared specialist role. Do not write findings.",
-                    new { map.Brief, _settings.Specialists }, ct, tools: map.Parts.Any(p => p.Text.Length > 240));
+                    new { map.Brief, _settings.Specialists }, ct, tools: map.Parts.Any(p => p.Text.Length > 240), toolLimit: 4);
                 proposed = result.Value;
                 privatePlan = result.Private;
             }
@@ -127,6 +127,9 @@ public sealed partial class VerifiedReview : IReviewStrategy
             plan = plan with { Slices = [.. plan.Slices, .. documents] };
         }
         context.Emit("planned", $"{plan.Slices.Length} slices");
+        // Bound fan-out per investigator so the first wave cannot consume all
+        // retrieval calls. Leave room for whole-change and verification work.
+        int sliceTools = Math.Max(1, context.Budget.MaxTools / (plan.Slices.Length + 4) * 2 / 3);
         var examined = new ConcurrentDictionary<string, byte>();
         var all = Limited(map.Parts, context.Budget.MaxInputChars / 2);
         async Task<Pass> Investigate(string id, string role, string goal, ReviewPart[] parts, bool counts, object? related = null, int depth = 0)
@@ -135,7 +138,8 @@ public sealed partial class VerifiedReview : IReviewStrategy
             {
                 var delegateTo = depth >= context.Budget.MaxDelegationDepth ? [] : context.Settings(role).DelegateTo ?? [];
                 var response = await context.AskAsync<Inspection>(id, role, Inspect,
-                    new { map.Brief, plan.Intent, goal, parts, related, delegateTo }, ct, validate: Valid);
+                    new { map.Brief, plan.Intent, goal, parts, related, delegateTo }, ct, validate: Valid,
+                    toolLimit: counts && role != "whole" ? sliceTools : null);
                 var allowed = parts.Select(p => p.Id).ToHashSet();
                 foreach (var key in response.Evidence)
                 {

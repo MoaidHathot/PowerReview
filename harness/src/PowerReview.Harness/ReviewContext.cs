@@ -86,7 +86,7 @@ public sealed class ReviewContext : IDisposable
         (Settings(role).Tools == null || Settings(role).Tools!.Contains(tool.Name)));
 
     public Task<AgentResult<T>> AskAsync<T>(string id, string role, string instructions, object input,
-        CancellationToken ct, bool tools = true, Func<T, bool>? validate = null)
+        CancellationToken ct, bool tools = true, Func<T, bool>? validate = null, int? toolLimit = null)
     {
         var settings = Settings(role);
         if (!_runtimes.TryGetValue(settings.Runtime, out var runtime))
@@ -100,6 +100,9 @@ public sealed class ReviewContext : IDisposable
             await _parallel.WaitAsync(token);
             try
             {
+                int used = 0;
+                string? repair = null;
+                int allowance = Math.Min(Budget.MaxToolsPerAgent, toolLimit ?? Budget.MaxToolsPerAgent);
                 for (int attempt = 0; ; attempt++)
                 {
                     if (Interlocked.Increment(ref _agents) > Budget.MaxAgents) throw new ReviewLimitException("Agent budget exhausted.");
@@ -108,15 +111,23 @@ public sealed class ReviewContext : IDisposable
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(Budget.AgentSeconds));
                     var reads = new ConcurrentDictionary<string, bool>();
-                    var available = tools ? Allowed(role).Select(tool => new AgentTool(tool.Name, tool.Description,
+                    int remaining = Math.Min(allowance - used, Budget.MaxTools - Volatile.Read(ref _calls));
+                    var available = tools && remaining > 0 ? Allowed(role).Select(tool => new AgentTool(tool.Name, tool.Description,
                         async (args, callToken) =>
                         {
+                            int count = Interlocked.Increment(ref used);
+                            if (count > allowance)
+                            {
+                                if (count == allowance + 1) Emit("tool_limit", id);
+                                throw new ReviewLimitException("Tool allowance reached. Finish with the available evidence.");
+                            }
                             using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, callToken);
                             var evidence = await ObserveAsync(role, tool.Name, args, linked.Token);
                             reads[evidence.Id] = evidence.Result.Private;
                             return ReviewJson.Write(new { evidence.Id, evidence.Result });
                         })).ToArray() : [];
-                    var prompt = attempt == 0 ? instructions : instructions + " Return valid JSON matching the schema and all required constraints.";
+                    var prompt = instructions + repair;
+                    if (available.Length > 0) prompt += $"\nYou have up to {remaining} individual tool calls, including parallel calls. Use the supplied inputs first.";
                     try
                     {
                         var answer = await runtime.ExecuteAsync(new(id, role, settings, prompt, payload, schema, available), timeout.Token);
@@ -131,6 +142,8 @@ public sealed class ReviewContext : IDisposable
                     catch (JsonException e) when (attempt >= Options.Retries) { throw new AgentOutputException($"Invalid JSON result from '{id}'.", e); }
                     catch (Exception e) when (attempt < Options.Retries && e is JsonException or HttpRequestException)
                     {
+                        if (e is JsonException invalid)
+                            repair = $"\nThe previous response failed validation at {invalid.Path ?? "$"}. Use the exact JSON property names, enum strings and value types from the schema. Return only the JSON value.";
                         Emit("retry", id);
                         await Task.Delay(TimeSpan.FromMilliseconds(200 * (attempt + 1)), token);
                     }

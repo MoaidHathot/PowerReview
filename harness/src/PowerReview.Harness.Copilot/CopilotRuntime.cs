@@ -66,7 +66,7 @@ public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns 
                 Mode = SystemMessageMode.Replace,
                 Content = $"You are a PowerReviewer {assignment.Role}.\n{assignment.Instructions}\n{settings.Instructions}\n" +
                     "Use only the supplied review capabilities. If the provided evidence suffices answer directly. " +
-                    $"Use at most {Math.Max(1, maxToolTurns - 2)} tool turns. Do not repeat unsuccessful calls. " +
+                    $"Use at most {Math.Max(1L, (long)maxToolTurns - 2)} tool turns. Do not repeat unsuccessful calls. " +
                     "Return a single JSON object conforming to this schema, without fences or extra text:\n" + assignment.OutputSchema
             }
         }, ct);

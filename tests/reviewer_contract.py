@@ -176,6 +176,12 @@ def main():
         assert cli('serve',stdin=json.dumps(msg)+'\n')['result'] == result
         second = cli('review','--base','main','--head','feature','--drafts')
         assert second['receipt']['draft_ids'] == [] and second['findings'][0]['state'] == 'confirmed'
+        blind = cli('review','--base','main','--head','feature','--independent','--progress')
+        assert blind['discussion_revision'] is None and blind['receipt'] is None and len(blind['drafts']) == 1
+        status = cli('status',blind['run_id'])
+        assert status['progress']['completed_slices'] == status['progress']['planned_slices'] == 1
+        assert status['progress']['active'] == [] and status['progress']['agent_calls'] == blind['usage']['agent_calls']
+        assert len(json.loads(run(platform + ['assessments','--workspace','lab']))) == 2
         assert len(json.loads(run(platform + ['drafts','--workspace','lab']))) == 1
         print('Reviewer contract passed: trusted profile, real Git, tool loop, MCP in/out, experiments, replay, RPC, AI drafts.')
 

@@ -78,11 +78,18 @@ public sealed partial class VerifiedReview
                     "Try to disprove this proposed finding and its fix. Verify the concrete input, surrounding contract and applicable revision. " +
                     "Consider contrary evidence. Confirm only if the PRIMARY claim, consequence, location and any proposed replacement are justified. " +
                     "Votes are not proof. Use state confirmed, dismissed, lead (uncertain) or question (missing requirement). " +
-                    "Return a short factual reason, confidence in [0,1] and IDs of supporting or contrary evidence.", input, ct,
+                    "Return exactly one object with state (string), reason (short factual string), confidence (number between 0 and 1) " +
+                    "and evidence (array of exact existing part IDs or tool observation IDs, not paths or objects). " +
+                    "Example shape: {\"state\":\"lead\",\"reason\":\"Missing contract\",\"confidence\":0.4,\"evidence\":[]}.", input, ct,
                     validate: v => v.Confidence is >= 0 and <= 1 && !string.IsNullOrWhiteSpace(v.Reason) && v.Evidence.All(e => e != null));
                 var check = answer.Value;
                 restricted |= answer.Private || input.conflicts.Any(o => o.Private);
-                var known = evidence.Concat(answer.Evidence).Distinct().ToArray();
+                // A verifier can cite the part ID returned by part_read as well as
+                // the tool record ID. Never accept a merely listed/unread part.
+                var partReads = reads.Concat(answer.Evidence.Select(context.Run.GetEvidence))
+                    .Where(e => e.Tool == "part_read" && e.Result.Version == context.Subject.Snapshot)
+                    .Select(e => e.Result.Source);
+                var known = evidence.Concat(answer.Evidence).Concat(partReads).Distinct().ToArray();
                 var supported = check.Evidence.Length > 0 && check.Evidence.All(known.Contains);
                 var state = check.State;
                 var reason = check.Reason;
