@@ -50,6 +50,9 @@ public sealed partial class VerifiedReview : IReviewStrategy
         var request = header.Request;
         var subject = context.Subject;
         var map = new ChangeMap(context, _settings);
+        if (request.PlanOnly)
+            return new(header.Id, header.Reviewer, subject.Version, subject.Snapshot, "planned", "Pinned context and preliminary slices.",
+                map.Complete(null, _settings), CoverageOf(subject, new()), [], [], [], []);
         if (request.Question != null) return await AskAsync(context, map, ct);
         var limits = new ConcurrentQueue<string>();
         var previous = request.From == ReplayStage.Investigate ? null : context.Parent!.Report;
@@ -109,7 +112,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
                 var result = await context.AskAsync<ReviewPlan>("plan", "planner", Boundary + "\n" +
                     "Plan a holistic review. Form logical slices by behavior, contracts and shared invariants across functions, files and tests. " +
                     "A part can participate in multiple slices. Cover every part. Choose investigator or a declared specialist role. Do not write findings.",
-                    new { map.Brief, _settings.Specialists }, ct);
+                    new { map.Brief, _settings.Specialists }, ct, tools: map.Parts.Any(p => p.Text.Length > 240));
                 proposed = result.Value;
                 privatePlan = result.Private;
             }

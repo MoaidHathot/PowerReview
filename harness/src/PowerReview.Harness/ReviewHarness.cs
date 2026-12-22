@@ -43,7 +43,7 @@ public sealed class ReviewHarness : IReviewHarness
     public RunHandle Start(ReviewRequest request, CancellationToken ct = default)
     {
         if (!_modules.ContainsKey(request.Target.Module)) throw new ArgumentException("Unknown review module.");
-        if (request.Delivery != DeliveryMode.Report && (_publisher == null || request.Question != null || request.Parent != null))
+        if (request.Delivery != DeliveryMode.Report && (_publisher == null || request.Question != null || request.Parent != null || request.PlanOnly))
             throw new ArgumentException("Only original reviews with a publisher can deliver assessments.");
         if (request.Overlay != null && request.Question == null) throw new ArgumentException("Overlays require a question.");
         if (request.Parent == null && request.From != ReplayStage.Investigate) throw new ArgumentException("Replay requires a parent run.");
@@ -83,8 +83,11 @@ public sealed class ReviewHarness : IReviewHarness
             }
             var subject = run.Subject;
             var tools = ReferenceTools.For(subject).ToList();
-            if (module is IContextProvider source) tools.AddRange(await source.ToolsAsync(header.Id, subject, ct));
-            foreach (var provider in _providers) tools.AddRange(await provider.ToolsAsync(header.Id, subject, ct));
+            if (!run.Has("prepared") && request.From != ReplayStage.Render && !request.PlanOnly)
+            {
+                if (module is IContextProvider source) tools.AddRange(await source.ToolsAsync(header.Id, subject, ct));
+                foreach (var provider in _providers) tools.AddRange(await provider.ToolsAsync(header.Id, subject, ct));
+            }
             if (parent != null && request.From != ReplayStage.Investigate)
                 foreach (var item in parent.Evidence()) run.Write("evidence/" + item.Id, item);
             using var context = new ReviewContext(header, run, parent, subject, _options, _runtimes,

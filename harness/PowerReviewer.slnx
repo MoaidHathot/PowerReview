@@ -8,6 +8,8 @@
     <Project Path="src/PowerReview.Harness.PullRequests/PowerReview.Harness.PullRequests.csproj" />
     <Project Path="src/PowerReview.Harness.Sources/PowerReview.Harness.Sources.csproj" />
     <Project Path="src/PowerReviewer.Strategies/PowerReviewer.Strategies.csproj" />
+    <Project Path="src/PowerReview.Harness.Copilot/PowerReview.Harness.Copilot.csproj" />
+    <Project Path="src/PowerReviewer/PowerReviewer.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PowerReviewer.Tests/PowerReviewer.Tests.csproj" />

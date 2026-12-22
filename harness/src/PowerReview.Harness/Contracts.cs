@@ -12,7 +12,7 @@ public sealed record ReviewTarget(string Module, string Address, string Workspac
     string? Snapshot = null, string? Since = null);
 public sealed record ReviewRequest(ReviewTarget Target, string Profile = "default", DeliveryMode Delivery = DeliveryMode.Report,
     string? Question = null, Location? Selection = null, string? Overlay = null,
-    string? Parent = null, ReplayStage From = ReplayStage.Investigate);
+    string? Parent = null, ReplayStage From = ReplayStage.Investigate, bool PlanOnly = false);
 
 // Resource and aspect have module-defined meanings. Ranges, when present, are 1-based and inclusive.
 public sealed record Location(string Resource, int? Start = null, int? End = null, string? Aspect = null);

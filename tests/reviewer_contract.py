@@ -1,0 +1,182 @@
+"""Real PowerReview and PowerReviewer processes, disposable Git/config, no live model unless --live."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def emit(value):
+    print(json.dumps(value), flush=True)
+
+
+def mcp_fixture():
+    for line in sys.stdin:
+        message = json.loads(line)
+        method = message['method']
+        if 'id' not in message:
+            continue
+        if method == 'initialize':
+            result = dict(protocolVersion='2025-06-18', capabilities={'tools': {}}, serverInfo=dict(name='clock', version='1'))
+        elif method == 'tools/list':
+            result = dict(tools=[dict(name='lookup', description='Look up clock', inputSchema={'type': 'object'},
+                                      annotations={'readOnlyHint': True})])
+        elif method == 'tools/call':
+            result = dict(content=[dict(type='text', text='The wire unit is milliseconds.')])
+        else:
+            emit(dict(jsonrpc='2.0', id=message['id'], error=dict(code=-32601, message='Method not found')))
+            continue
+        emit(dict(jsonrpc='2.0', id=message['id'], result=result))
+
+
+def agent():
+    def observe(tool, **arguments):
+        emit(dict(tool=tool, arguments=arguments))
+        return json.loads(input())['evidence']
+
+    job = json.loads(input())
+    role, data = job['role'], job['input']
+    if role == 'planner':
+        result = dict(intent='Check clock contract', slices=[dict(topic='Order clock', parts=['p1', 'p2'])])
+    elif role == 'reconciler':
+        result = {'pairs': []}
+    elif role == 'ask':
+        assert 'experiment' not in [t['name'] for t in job['tools']] or 'overlay' in data
+        result = dict(text='Overlay: ' + str(data.get('overlay')), evidence=[])
+    elif role == 'verifier':
+        assert 'milliseconds' in json.dumps(data)
+        result = dict(state='confirmed', reason='Different time units', confidence=.99, evidence=['p2'])
+    else:
+        findings = []
+        if role == 'investigator':
+            assert job['settings']['instructions'] == 'Check time units.'
+            assert observe('source_search', query='OriginalClock')['result']['content'].find('Clock.cs') >= 0
+            assert 'milliseconds' in observe('docs_lookup')['result']['content']
+            assert 'time' in observe('context_read', name='team')['result']['content']
+            observed = observe('experiment', recipe='compare', hypothesis='Does source differ?', compare_base=True,
+                               edits=[{'path':'Orders.cs', 'replace':'ToUnixTimeSeconds()', 'content':'ToUnixTimeMilliseconds()'}])
+            rows = json.loads(observed['result']['content'])['measurements']
+            assert len({row['output'] for row in rows}) == 3
+            findings.append(dict(title='Expiry', condition='For a new order,', claim='the value is in seconds.',
+                                 impact='The milliseconds consumer sees immediate expiry.', recommendation='Convert to milliseconds.',
+                                 category='correctness', severity='high', evidence=['p2', 'p1'],
+                                 location=dict(resource='Orders.cs', start=2, end=2, aspect='right')))
+        result = dict(summary='checked', examined=[p['id'] for p in data['parts']], concerns=findings)
+    emit(dict(result=result, input_tokens=5, output_tokens=2))
+
+
+def main():
+    platform = ['dotnet', str(Path(sys.argv[1]).resolve())]
+    tool = ['dotnet', str(Path(sys.argv[2]).resolve())]
+    live = '--live' in sys.argv
+    script = str(Path(__file__).resolve())
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        env = dict(os.environ, XDG_DATA_HOME=temp, XDG_CONFIG_HOME=temp)
+        repo = root / 'Orders'
+        repo.mkdir()
+
+        def run(cmd, stdin=None, timeout=60):
+            p = subprocess.run(cmd, cwd=repo, env=env, text=True, encoding='utf-8', capture_output=True, input=stdin, timeout=timeout)
+            if live and p.returncode != 0:
+                print('Events before failure:', [json.loads(f.read_text())['step'] for f in sorted(root.glob('**/runs/*/events/*.json'))])
+            assert p.returncode == 0, (cmd, p.stderr[-2000:])
+            return p.stdout
+
+        def git(*args):
+            run(['git', *args])
+
+        git('init', '-b', 'main')
+        git('config', 'user.email', 'review@example.test')
+        git('config', 'user.name', 'Review fixture')
+        (repo / 'Clock.cs').write_text('public class OriginalClock {}\n')
+        (repo / 'Contract.cs').write_text('public record Order(long Expires);\n')
+        orders = repo / 'Orders.cs'
+        orders.write_text('public static class Orders {\n public static Order Create() => new(0);\n}\n')
+        git('add', '.')
+        git('commit', '-m', 'base')
+        git('checkout', '-b', 'feature')
+        (repo / 'Contract.cs').write_text('public record Order(long Expires) {\n public bool Expired() => System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() > Expires;\n}\n')
+        orders.write_text('public static class Orders {\n public static Order Create() => new(System.DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 60);\n}\n')
+        git('commit', '-am', 'Add order expiry')
+        orders.write_text('uncommitted edit\n')
+        if not live:
+            config = root / 'PowerReview'
+            config.mkdir()
+            (config / 'style.md').write_text('Check time units.')
+            profile = dict(processes={'fixture':[sys.executable, script, '--agent']},
+                           agents={'default':dict(runtime='fixture', instructions='file:style.md')},
+                           references=[dict(name='team',path='style.md',private=False)],
+                           mcp=[dict(name='docs',command=sys.executable,arguments=[script, '--mcp'],tools=['lookup'],private=False)],
+                           experiments=dict(runner='trusted-local', recipes={'compare':['git','hash-object','Orders.cs']}))
+            config.joinpath('powerreviewer.json').write_text(json.dumps(dict(profiles={'team':profile},
+                bindings=[dict(match=dict(repository='Orders',module='pr'),profile='team')])))
+        result = json.loads(run(tool + ['review','--workspace','lab','--base','main','--head','feature','--drafts'], timeout=300))
+        key = result['run_id']
+        print('Review:', result['summary'], result['usage'], [f['concern']['title'] for f in result['findings']])
+        assert len(result['plan']['slices']) > 0 and len(result['coverage']) == 2
+        assert orders.read_text() == 'uncommitted edit\n'
+        assessments = json.loads(run(platform + ['assessments','--workspace','lab']))
+        assert len(assessments) == 1 and assessments[0]['origin']['execution_id'] == key
+        drafts = json.loads(run(platform + ['drafts', '--workspace', 'lab']))
+        assert len(drafts) == len(result['receipt']['draft_ids'])
+        assert all(d['author'] == 'Ai' and d['status'] == 'Draft' for d in drafts.values())
+        if live:
+            print('Independent observations:', len(result['observations']), 'Drafts:', len(drafts), 'Limitations:', result['limitations'])
+            print('Evidence:', [e['tool'] for e in map(lambda f: json.loads(f.read_text()),root.glob('**/runs/*/evidence/*.json'))])
+            return
+        assert len(drafts) == 1 and result['reviewer'] == 'PowerReviewer/team'
+
+        def cli(*args, stdin=None):
+            return json.loads(run(tool + list(args) + ['--workspace','lab'], stdin))
+
+        assert cli('resume',key) == result
+        assert cli('status',key)['latest']['kind'] == 'completed'
+        assert cli('list')[0]['id'] == key
+        assert cli('replay',key,'--from','render')['usage']['agent_calls'] == 0
+        assert cli('show',key)['receipt']['draft_ids'] == list(drafts)
+        assert cli('explain',key,'--finding','f1')['issue']['state'] == 'confirmed'
+        assert 'new selection' in cli('ask',key,'--question','Why?', '--overlay-stdin',stdin='new selection')['summary']
+        evidence = cli('evidence',key)
+        exp = next(e for e in evidence if e['tool'] == 'experiment')
+        fresh = cli('reproduce',key,'--experiment',exp['id'])
+        assert len(fresh['measurements']) == 3
+        copy = cli('playground',key,'--experiment',exp['id'],'--file','Orders.cs')
+        try:
+            assert 'ToUnixTimeMilliseconds()' in Path(copy['path']).read_text()
+            assert 'uncommitted edit' in orders.read_text()
+        finally:
+            shutil.rmtree(copy['directory'])
+        with subprocess.Popen(tool + ['mcp','--workspace','lab'], cwd=repo, env=env, text=True, encoding='utf-8',
+                              stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
+            def rpc(method, params, idx):
+                msg = dict(jsonrpc='2.0', method=method, params=params)
+                if idx is not None:
+                    msg['id'] = idx
+                proc.stdin.write(json.dumps(msg) + '\n')
+                proc.stdin.flush()
+                if idx is not None:
+                    return json.loads(proc.stdout.readline())['result']
+
+            rpc('initialize', dict(protocolVersion='2025-06-18',capabilities={},clientInfo=dict(name='fixture',version='1')),1)
+            rpc('notifications/initialized',{},None)
+            names = {t['name'] for t in rpc('tools/list',{},2)['tools']}
+            assert 'review_report' in names and 'submit' not in names
+            read = rpc('tools/call',dict(name='review_report', arguments=dict(runId=key)),3)
+            assert json.loads(read['content'][0]['text'])['run_id'] == key
+            proc.stdin.close()
+            proc.wait(timeout=10)
+        msg = dict(jsonrpc='2.0', id=42, method='report', params={'run':key})
+        assert cli('serve',stdin=json.dumps(msg)+'\n')['result'] == result
+        print('Reviewer contract passed: trusted profile, real Git, tool loop, MCP in/out, experiments, replay, RPC, AI drafts.')
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == '--agent':
+        agent()
+    elif sys.argv[1] == '--mcp':
+        mcp_fixture()
+    else:
+        main()

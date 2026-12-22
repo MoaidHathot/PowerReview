@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>powerreviewer</ToolCommandName>
+    <IsPackable>true</IsPackable>
+    <Description>PowerReview's agentic reviewer for pull requests, local changes and articles.</Description>
+    <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PowerReview.Harness.PullRequests/PowerReview.Harness.PullRequests.csproj" />
+    <ProjectReference Include="../PowerReview.Harness.Sources/PowerReview.Harness.Sources.csproj" />
+    <ProjectReference Include="../PowerReview.Harness.Copilot/PowerReview.Harness.Copilot.csproj" />
+    <ProjectReference Include="../PowerReviewer.Strategies/PowerReviewer.Strategies.csproj" />
+    <Using Include="PowerReview.Harness" />
+  </ItemGroup>
+</Project>

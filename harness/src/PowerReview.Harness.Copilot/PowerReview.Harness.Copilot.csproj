@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Copilot SDK agent runtime for PowerReview.Harness using the installed Copilot CLI.</Description>
+    <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PowerReview.Harness/PowerReview.Harness.csproj" />
+    <PackageReference Include="Microsoft.Copilot.SDK" Version="2.0.12" />
+  </ItemGroup>
+</Project>

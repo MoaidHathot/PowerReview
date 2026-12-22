@@ -1,0 +1,163 @@
+using System.Text;
+using PowerReview.Core.Configuration;
+using PowerReview.Core.Models;
+using PowerReviewer.Strategies;
+
+namespace PowerReviewer;
+
+internal static class Program
+{
+    private const string Help = """
+        PowerReviewer • evidence-based reviews with PowerReview.Harness
+
+        powerreviewer review|plan [URL | --staged | --working-tree | --commit SHA | --base REF --head REF | --article FILE]
+                             [--repo-path DIR] [--snapshot ID] [--since ID] [--drafts | --report-only] [--events]
+        powerreviewer list [--url URL]
+        powerreviewer status|show|cancel|resume RUN
+        powerreviewer watch RUN [--after SEQUENCE]
+        powerreviewer replay RUN [--from investigate|verify|render] [--profile NAME]
+        powerreviewer compare RUN RUN
+        powerreviewer explain RUN --finding ID
+        powerreviewer ask|investigate RUN --question TEXT [--file FILE --line N --end N --side SIDE] [--overlay-stdin]
+        powerreviewer challenge RUN --finding ID [--question TEXT]
+        powerreviewer evidence RUN [--id ID]
+        powerreviewer reproduce RUN --experiment ID
+        powerreviewer playground RUN [--experiment ID] [--variant source|base|variant] [--file FILE]
+        powerreviewer mcp|serve
+
+        Common: --workspace NAME --profile NAME --config FILE --format json|markdown|html
+        PR reviews record an advisory assessment by default. --drafts also creates local AI drafts.
+        Use --report-only for independent evaluation. Use 'powerreview open' to select a local session.
+        """;
+
+    public static async Task<int> Main(string[] args)
+    {
+        Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
+        if (args.Length == 0 || args[0] is "help" or "--help" or "-h") { Console.WriteLine(Help); return 0; }
+        if (args[0] == "--version") { Console.WriteLine(typeof(Program).Assembly.GetName().Version); return 0; }
+        using var stop = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+        try
+        {
+            var cli = new Arguments(args);
+            var platform = ConfigLoader.Load();
+            platform = platform.ForWorkspace(cli["workspace"] ?? Environment.GetEnvironmentVariable("POWERREVIEW_WORKSPACE") ?? platform.Workspace);
+            var api = new ReviewerApi(platform, ReviewerConfig.Load(cli["config"]));
+            var result = await ExecuteAsync(api, cli, stop.Token);
+            if (result == null) return 0;
+            if (result is ReviewReport report && cli["format"] is "markdown" or "html")
+                Console.WriteLine(cli["format"] == "html" ? ReportRenderer.Html(report) : ReportRenderer.Markdown(report));
+            else Console.WriteLine(ReviewJson.Write(result));
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(ReviewJson.Write(new { error = e.Message, category = e.GetType().Name }));
+            return e is ArgumentException ? 2 : e is OperationCanceledException ? 130 : 1;
+        }
+    }
+
+    private static async Task<object?> ExecuteAsync(ReviewerApi api, Arguments cli, CancellationToken ct)
+    {
+        string Run() => cli.Values.FirstOrDefault() ?? throw new ArgumentException("Expected a run ID.");
+        var store = api.Store;
+        ReviewRequest request;
+        switch (cli.Verb)
+        {
+            case "mcp": await Protocol.McpAsync(api, ct); return null;
+            case "serve": await Protocol.ServeAsync(api, ct); return null;
+            case "list": return store.List().Where(h => cli["url"] == null || h.Request.Target.Address == cli["url"])
+                .Select(h => new { h.Id, h.Request.Target, h.Started, h.Reviewer, h.Request.Profile, follow_up = h.Request.Question != null }).ToArray();
+            case "show": return store.Open(Run()).Report;
+            case "status": return store.Open(Run()).Status;
+            case "cancel": store.Open(Run()).Cancel(); return new { cancel_requested = Run() };
+            case "evidence":
+                var run = store.Open(Run());
+                return cli["id"] is { } key ? run.GetEvidence(key) : run.Evidence().ToArray();
+            case "explain": return api.Explain(Run(), cli.Require("finding"));
+            case "compare": return api.Compare(Run(), cli.Values.ElementAtOrDefault(1) ?? throw new ArgumentException("Expected another run ID."));
+            case "watch":
+                await foreach (var e in store.Open(Run()).WatchAsync(cli.Number("after") ?? 0, ct)) Console.WriteLine(ReviewJson.Write(e));
+                return null;
+            case "playground": case "reproduce":
+                return await api.ExperimentAsync(Run(), cli["experiment"], cli.Verb == "reproduce", cli["variant"], cli["file"], ct);
+            case "plan": case "review":
+                if (cli["drafts"] != null && cli["report-only"] != null) throw new ArgumentException("Choose one delivery mode.");
+                request = await api.PrepareAsync(cli.Values.SingleOrDefault() ?? cli["url"], cli["article"], cli.Local(), cli["repo-path"],
+                    cli["snapshot"], cli["since"], cli["profile"], cli["drafts"] != null ? DeliveryMode.Drafts :
+                    cli["report-only"] != null ? DeliveryMode.Report : DeliveryMode.Assessment, ct);
+                if (cli.Verb == "plan") request = request with { PlanOnly = true, Delivery = DeliveryMode.Report };
+                break;
+            case "resume": request = store.Open(Run()).Header.Request; break;
+            case "replay":
+                var original = store.Open(Run()).Header.Request;
+                var stage = cli["from"] == null ? ReplayStage.Investigate : ReviewJson.Read<ReplayStage>(ReviewJson.Write(cli["from"]));
+                request = new(original.Target, cli["profile"] ?? original.Profile, Parent: Run(), From: stage);
+                break;
+            case "challenge": case "investigate": case "ask":
+                var question = cli["question"] ?? (cli.Verb == "challenge" ? "Attempt to disprove the finding. Explain what would change the conclusion." : cli.Require("question"));
+                if (cli.Verb == "investigate") question = "Investigate this question thoroughly and establish the facts: " + question;
+                var selection = cli["file"] is { } file ? new Location(file, cli.Number("line"), cli.Number("end"), cli["side"]) : null;
+                var overlay = cli["overlay-stdin"] == null ? null : await Console.In.ReadToEndAsync(ct);
+                request = api.FollowUp(Run(), question, selection, overlay, cli.Verb == "challenge" ? cli.Require("finding") : cli["finding"], cli["profile"]);
+                break;
+            default: throw new ArgumentException("Unknown command. See powerreviewer --help.");
+        }
+        Task? stream = null;
+        void Started(string id)
+        {
+            Console.Error.WriteLine(ReviewJson.Write(new { run_id = id }));
+            if (cli["events"] != null) stream = WriteEventsAsync(store.Open(id), ct);
+        }
+        try { return await api.ExecuteAsync(request, ct, cli.Verb == "resume" ? Run() : null, Started); }
+        finally { if (stream != null) await stream; }
+    }
+
+    private static async Task WriteEventsAsync(ReviewRun run, CancellationToken ct)
+    {
+        await foreach (var e in run.WatchAsync(ct: ct)) Console.WriteLine(ReviewJson.Write(e));
+    }
+
+    private sealed class Arguments
+    {
+        private readonly Dictionary<string, string> _options = [];
+        public string Verb { get; }
+        public List<string> Values { get; } = [];
+        public string? this[string key] => _options.GetValueOrDefault(key);
+        public string Require(string key) => this[key] ?? throw new ArgumentException($"Expected --{key}.");
+        public int? Number(string key) => this[key] == null ? null : int.TryParse(this[key], out int n) && n >= 0 ? n : throw new ArgumentException("Invalid --" + key);
+        public LocalReview? Local()
+        {
+            if (new[] { "staged", "working-tree", "base", "commit" }.Count(k => this[k] != null) > 1 ||
+                this["head"] != null && this["base"] == null) throw new ArgumentException("Choose one local comparison.");
+            if (this["staged"] != null) return new("staged", null, null);
+            if (this["working-tree"] != null) return new("working-tree", null, null, this["include-untracked"] != null);
+            if (this["commit"] != null) return new("commit", null, this["commit"]);
+            if (this["base"] != null) return new("range", this["base"], this["head"] ?? "HEAD");
+            return null;
+        }
+
+        public Arguments(string[] args)
+        {
+            Verb = args[0];
+            for (int i = 1; i < args.Length; i++)
+            {
+                var arg = args[i];
+                if (!arg.StartsWith("--", StringComparison.Ordinal)) { Values.Add(arg); continue; }
+                var key = arg[2..];
+                var value = key switch
+                {
+                    "events" or "staged" or "working-tree" or "drafts" or "report-only" or "include-untracked" or "overlay-stdin" => "true",
+                    "url" or "article" or "commit" or "base" or "head" or "snapshot" or "since" or "profile" or "workspace" or
+                    "config" or "format" or "question" or "file" or "line" or "end" or "side" or "after" or "id" or "experiment" or
+                    "variant" or "repo-path" or "from" or "finding" => ++i < args.Length && !args[i].StartsWith("--", StringComparison.Ordinal)
+                        ? args[i] : throw new ArgumentException("Expected a value for " + arg),
+                    _ => throw new ArgumentException("Unknown option " + arg)
+                };
+                if (!_options.TryAdd(key, value)) throw new ArgumentException("Repeated option " + arg);
+            }
+            if (this["format"] is not (null or "json" or "markdown" or "html") || this["events"] != null && this["format"] is "markdown" or "html")
+                throw new ArgumentException("Use json (required for events), markdown or html.");
+        }
+    }
+}
