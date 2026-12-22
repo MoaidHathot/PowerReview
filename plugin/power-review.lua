@@ -333,6 +333,9 @@ local commands = {
   },
   clean = {
     handler = function()
+      if require("power-review.reviewer").unsaved() then
+        return vim.notify("[PowerReview] Save or discard unsaved playground changes first", vim.log.levels.ERROR)
+      end
       vim.ui.input({ prompt = "Delete ALL review sessions? (yes/no): " }, function(input)
         if input == "yes" then
           require("power-review.ui.workspace").run({ "sessions", "clean" }, function()

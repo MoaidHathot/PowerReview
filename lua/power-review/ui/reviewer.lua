@@ -57,6 +57,9 @@ local function render(data)
   )
   if not report then
     add(data.status.running and "Running: " .. table.concat(progress.active, ", ") or "Stopped. Use reviewer resume.")
+    section("Activity", data.activity, function(e)
+      return ("%d %s · %s"):format(e.sequence, e.kind, e.step)
+    end)
     return lines, rows
   end
   add(report.conclusion .. " · " .. report.summary)
@@ -91,9 +94,14 @@ local function render(data)
     return (r.iteration or "—") .. " · " .. r.summary
   end)
   section("Coverage", report.coverage, function(p)
-    return p.part .. " · " .. p.state .. " " .. (p.reason or "")
+    local loc = data.locations and data.locations[p.part]
+    local anchor = loc and (loc.resource .. ":" .. (loc.start or "file")) or p.part
+    return p.part .. " · " .. p.state .. " · " .. anchor .. " " .. (p.reason or "")
   end)
   section("Limitations", report.limitations, tostring)
+  section("Execution details", data.activity, function(e)
+    return ("%d %s · %s"):format(e.sequence, e.kind, e.step)
+  end)
   return lines, rows
 end
 
@@ -156,8 +164,8 @@ function M.show(s, run, invoke, open)
         if not current() then
           return view.error("Historical comparison. Inspect the original evidence with Enter.")
         end
-        if item.concern then
-          local loc = item.concern.location
+        local loc = item.concern and item.concern.location or item.part and data.locations[item.part]
+        if loc then
           local diff = require("power-review.ui.diff")
           diff.open_file(s, loc.resource, function()
             local pair = diff.get_current()

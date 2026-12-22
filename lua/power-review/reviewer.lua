@@ -4,6 +4,7 @@ local tabs = require("power-review.tabs")
 local view = require("power-review.ui.workspace")
 local config = require("power-review.config")
 local M = {}
+local playgrounds = {}
 
 M.actions = {
   "ask",
@@ -164,14 +165,28 @@ local function inspect(s, run, leads)
   end)
 end
 
-function M.modified(s)
+local function normalized(path)
+  local name = vim.fs.normalize(path)
+  return vim.fn.has("win32") == 1 and name:lower() or name
+end
+
+function M.unsaved(id, workspace)
+  local active = workspace or tabs.current().workspace or config.get().cli.workspace or "default"
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    local owner = vim.b[buf].power_reviewer_playground
-    if owner and owner.url == s.pr_url and owner.workspace == s.workspace and vim.bo[buf].modified then
-      return true
+    if vim.bo[buf].modified then
+      local name = normalized(vim.api.nvim_buf_get_name(buf))
+      for directory, owner in pairs(playgrounds) do
+        if (not id or owner.id == id) and owner.workspace == active and vim.startswith(name, directory .. "/") then
+          return true
+        end
+      end
     end
   end
   return false
+end
+
+function M.modified(s)
+  return M.unsaved(s.id, s.workspace)
 end
 
 local function playground(s, run, path, opts, experiment)
@@ -187,6 +202,7 @@ local function playground(s, run, path, opts, experiment)
   end
   local state = tabs.current()
   invoke(s, args, function(result)
+    playgrounds[normalized(result.directory)] = { id = s.id, workspace = s.workspace or "default" }
     vim.cmd("tabnew")
     tabs.link(vim.api.nvim_get_current_tabpage(), state)
     vim.cmd("tcd " .. vim.fn.fnameescape(result.directory))

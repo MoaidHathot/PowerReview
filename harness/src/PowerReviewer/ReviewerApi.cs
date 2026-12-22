@@ -20,11 +20,15 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
     public object Workbench(string id)
     {
         var run = Store.Open(id);
+        if (!run.HasSubject) return new { status = run.Status, title = "Preparing review",
+            metadata = new { url = run.Header.Request.Target.Address, workspace = platform.Workspace } };
         var subject = run.Subject;
         return new
         {
             status = run.Status, subject.Title, subject.Metadata, subject.Version, subject.Snapshot,
             report = run.Completed ? run.Report : null, run.Ratings,
+            locations = subject.Parts.ToDictionary(p => p.Id, p => p.Location),
+            activity = run.Events().Where(e => e.Kind is "role" or "interrupted" or "retry" or "retry_without_tools" or "recovered_without_tools" or "tool_limit").ToArray(),
             history = run.History?.Reviews,
             experiments = run.Evidence().Where(e => e.Tool == "experiment").Select(e => new
             {
@@ -165,18 +169,17 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
         if (file != null) Playground.LocalPath(".", file);
         using var artifact = module == null ? null : new PowerReviewArtifactStore(platform, profile.TempDirectory)
             .Create(subject, runId, "playground", editable: true);
-        var parent = artifact?.Directory ?? profile.TempDirectory;
         string directory, revision;
         if (variant == "scratch")
         {
             revision = ReviewJson.Hash(plan!.Edits);
-            directory = await Playground.CreateScratchAsync(plan.Edits, ct, parent);
+            directory = await Playground.CreateScratchAsync(plan.Edits, ct, profile.TempDirectory, artifact);
         }
         else
         {
             var root = module?.Repository(subject) ?? throw new InvalidOperationException("Repository playground needs a local repository.");
             revision = subject.Metadata[variant == "base" ? "base" : "source"];
-            directory = await Playground.CreateAsync(root, revision, variant == "variant" ? plan?.Edits : null, ct, parent);
+            directory = await Playground.CreateAsync(root, revision, variant == "variant" ? plan?.Edits : null, ct, profile.TempDirectory, artifact);
         }
         artifact?.Retain();
         return new { directory, revision, variant, artifact_id = artifact?.Id, path = file == null ? null : Playground.LocalPath(directory, file) };

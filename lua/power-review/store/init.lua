@@ -6,6 +6,15 @@ local M = {}
 local cli = require("power-review.cli")
 local log = require("power-review.utils.log")
 
+local function busy(id)
+  local reviewer = package.loaded["power-review.reviewer"]
+  if reviewer and reviewer.unsaved(id) then
+    local message = "Save or discard unsaved playground changes first"
+    log.error(message)
+    return message
+  end
+end
+
 --- Save is a no-op: the CLI handles persistence on every mutation.
 ---@param _session PowerReview.ReviewSession
 ---@return boolean success, string|nil error
@@ -26,10 +35,17 @@ end
 ---@param session_id string Session identifier
 ---@return boolean success, string|nil error
 function M.delete(session_id)
+  local err = busy(session_id)
+  if err then
+    return false, err
+  end
   return cli.delete_session(session_id)
 end
 
 function M.delete_async(session_id, callback)
+  if busy(session_id) then
+    return
+  end
   cli.run_async({ "sessions", "delete", "--session-id", session_id }, function(err, result)
     if err or not result.deleted then
       log.error("Failed to delete session: %s", err or "session not found")
@@ -68,6 +84,9 @@ end
 
 --- Delete all saved sessions.
 function M.clean()
+  if busy() then
+    return
+  end
   local count, err = cli.clean_sessions()
   if err then
     log.error("Failed to clean sessions: %s", err)

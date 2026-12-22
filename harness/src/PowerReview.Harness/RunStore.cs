@@ -68,6 +68,7 @@ public sealed partial class ReviewRun
     public string Path { get; }
     internal ReviewRun(string path) => Path = path;
     public RunHeader Header => Read<RunHeader>("run");
+    public bool HasSubject => Has("subject");
     public Subject Subject => Read<Subject>("subject");
     public bool Completed => Has("report");
     public ReviewReport Report => Read<ReviewReport>("report");
