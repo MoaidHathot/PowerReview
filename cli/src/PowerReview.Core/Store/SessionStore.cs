@@ -371,6 +371,10 @@ public sealed class SessionSummary
     public int? Iteration { get; set; }
     public string? Source { get; set; }
     public string? SyncedAt { get; set; }
+    public string? PrCreatedAt { get; set; }
+    public string? MyId { get; set; }
+    public int? MyVote { get; set; }
+    public Reviewer[] Reviewers { get; set; } = [];
     public long Revision { get; set; }
     public bool Mine { get; set; }
     public int Unread { get; set; }

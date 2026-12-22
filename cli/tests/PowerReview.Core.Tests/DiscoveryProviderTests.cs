@@ -8,6 +8,22 @@ namespace PowerReview.Core.Tests;
 public class DiscoveryProviderTests
 {
     [Fact]
+    public async Task LatestDecisionComesFromTimestampedSystemEventsNotReviewerOrThreadOrder()
+    {
+        var client = new AzDoProvider("org", "project", "repo", "Bearer fixture", handler: new FakeHttp(_ => """
+            {"value":[
+              {"id":2,"publishedDate":"2026-12-22T14:00:00Z","properties":{"CodeReviewThreadType":{"$value":"VoteUpdate"},"CodeReviewVoteResult":{"$value":"-5"},"CodeReviewVotedByIdentity":{"$value":"2"}},"identities":{"1":{"id":"other","displayName":"Someone"},"2":{"id":"me","displayName":"Reviewer"}},"comments":[{"commentType":"system"}]},
+              {"id":1,"publishedDate":"2026-12-21T14:00:00Z","properties":{"CodeReviewThreadType":{"$value":"VoteUpdate"},"CodeReviewVoteResult":{"$value":10}},"identities":{"1":{"id":"other","displayName":"Someone"}},"comments":[{"commentType":3}]},
+              {"id":3,"comments":[{"id":1,"commentType":"text","content":"Still waiting"}]}
+            ]}
+            """));
+        var result = await client.ReadDiscussionAsync(42, null, null, default);
+        Assert.Equal(3, Assert.Single(result.Threads).Id);
+        Assert.Equal("me", result.LatestVote?.Id);
+        Assert.Equal(-5, result.LatestVote?.Vote);
+    }
+
+    [Fact]
     public async Task ShortPagesAreNotTerminalAndOffsetCountsRawRows()
     {
         var offsets = new List<int>();

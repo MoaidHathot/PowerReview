@@ -20,6 +20,8 @@ public record InboxItem(string Url, string Organization, string Project, string 
     public string? TargetCommit { get; init; }
     public string? MergeStatus { get; init; }
     public DiscoveryReviewer[] Reviewers { get; init; } = [];
+    public string? MyId { get; init; }
+    public VoteUpdate? LatestVote { get; init; }
     public DiscoveryReason[] Evidence { get; init; } = [];
     public DiscoveryMention[] Mentions { get; init; } = [];
     public string? LatestActivity { get; init; }

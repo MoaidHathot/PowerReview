@@ -5,6 +5,7 @@ public record DiscoveryReason(string Kind, string Source = "azure_devops", strin
 
 public record DiscoveryMention(int ThreadId, int CommentId, string At, string Author, string Url, bool Acknowledged = false, long? EventId = null);
 public record DiscoveryReviewer(string Id, string DisplayName, string? UniqueName, int Vote, bool IsRequired, bool IsContainer, bool HasDeclined);
+public record VoteUpdate(string? Id, string Name, int Vote, string At);
 public record DiscoveryTokens(string RevisionToken, string ConversationToken, string AssignmentToken, string HealthToken,
     string AvailabilityToken, string DiscoveryToken, string EventToken, string ChangeToken);
 public record DiscoveryEvent(long Id, string Url, string Type, string ObservedAt, string? Commit, string? Previous,

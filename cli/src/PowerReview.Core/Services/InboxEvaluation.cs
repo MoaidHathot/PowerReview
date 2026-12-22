@@ -44,6 +44,7 @@ public sealed partial class InboxService
         }
 
         var lastActivity = previous?.LatestActivity;
+        var latestVote = previous?.LatestVote;
         var checkedAt = previous?.ActivityCheckedAt;
         var conversation = previous?.ConversationFingerprint;
         var mentions = previous?.Mentions ?? [];
@@ -51,7 +52,8 @@ public sealed partial class InboxService
         {
             try
             {
-                var threads = await azure.GetThreadsAsync(pr.PullRequestId, ct);
+                var (threads, observedVote) = await azure.ReadDiscussionAsync(pr.PullRequestId, null, null, ct);
+                latestVote = observedVote;
                 var comments = threads.SelectMany(t => t.Comments).Where(m => !m.IsDeleted && !Names.Equals(c.Me, m.Author.Id))
                     .OrderBy(m => m.ThreadId).ThenBy(m => m.Id).ToArray();
                 lastActivity = comments.MaxBy(m => Date(m.UpdatedAt))?.UpdatedAt;
@@ -133,6 +135,9 @@ public sealed partial class InboxService
             ObservedAt = stamp,
             LastChangedAt = (time == DateTimeOffset.MinValue ? now : time).ToString("O"),
             LatestActivity = lastActivity,
+            MyId = c.Me,
+            LatestVote = latestVote != null && reviewers.Any(r => Names.Equals(r.Id, latestVote.Id) && r.Vote == latestVote.Vote)
+                ? latestVote : null,
             Mentions = mentions,
             Evidence = evidence.ToArray(),
             ActivityCheckedAt = checkedAt,

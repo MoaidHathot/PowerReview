@@ -612,6 +612,8 @@ public sealed partial class ReviewService
             ?? throw new ReviewServiceException($"Session disappeared during vote: {session.Id}");
 
         session.Vote = vote;
+        var me = session.PullRequest.Reviewers.FirstOrDefault(r => r.Id == reviewerId);
+        if (me != null) me.Vote = (int)vote;
         _store.Save(session);
     }
 
@@ -937,6 +939,8 @@ public sealed partial class ReviewService
             session.PullRequest.MergeStatus = pr.MergeStatus;
             session.PullRequest.ClosedAt = pr.ClosedAt;
             session.PullRequest.Reviewers = pr.Reviewers;
+            if (session.LocalIdentity?.Id is { Length: > 0 } id && pr.Reviewers.FirstOrDefault(r => r.Id == id) is { } mine)
+                session.Vote = mine.Vote is int vote && Enum.IsDefined((VoteValue)vote) ? (VoteValue)vote : null;
             session.PullRequest.Labels = pr.Labels;
             session.PullRequest.WorkItems = pr.WorkItems;
         }

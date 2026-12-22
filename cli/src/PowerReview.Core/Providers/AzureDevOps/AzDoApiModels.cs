@@ -178,6 +178,7 @@ internal static class AzDoApiModels
 
     internal sealed class ThreadResponse
     {
+        public JsonElement Properties { get; set; }
         public PullRequestThreadContext? PullRequestThreadContext { get; set; }
         public Dictionary<string, IdentityRef>? Identities { get; set; }
         [JsonPropertyName("id")]

@@ -302,6 +302,9 @@ public sealed partial class AzDoProvider : IProvider
         => await GetTrackedThreadsAsync(prId, null, null, ct);
 
     public async Task<List<CommentThread>> GetTrackedThreadsAsync(int prId, int? iteration, int? basis, CancellationToken ct = default)
+        => (await ReadDiscussionAsync(prId, iteration, basis, ct)).Threads;
+
+    internal async Task<(List<CommentThread> Threads, VoteUpdate? LatestVote)> ReadDiscussionAsync(int prId, int? iteration, int? basis, CancellationToken ct)
     {
         var query = new Dictionary<string, string>();
         if (iteration.HasValue) query["$iteration"] = iteration.Value.ToString();
@@ -309,8 +312,24 @@ public sealed partial class AzDoProvider : IProvider
         var data = await GetAsync<AzDoApiModels.ListResponse<AzDoApiModels.ThreadResponse>>(
             $"/pullrequests/{prId}/threads", query, ct);
 
-        return (data.Value ?? throw new InvalidDataException("Invalid Azure DevOps thread response."))
-            .Where(t => !t.IsDeleted).Select(MapThread).Where(t => t.Comments.Count > 0).ToList();
+        var all = (data.Value ?? throw new InvalidDataException("Invalid Azure DevOps thread response."))
+            .Where(t => !t.IsDeleted).ToList();
+        // Azure exposes current votes on reviewers, but their ordering does not
+        // reflect vote time. Only label a vote latest when a system event exists.
+        VoteUpdate? latest = null;
+        foreach (var t in all.Where(t => t.Properties.ValueKind == JsonValueKind.Object))
+        {
+            string? FieldValue(string key) => t.Properties.TryGetProperty(key, out var p) && p.ValueKind == JsonValueKind.Object &&
+                p.TryGetProperty("$value", out var value) ? value.ToString() : null;
+            if (FieldValue("CodeReviewThreadType") != "VoteUpdate" || !int.TryParse(FieldValue("CodeReviewVoteResult"), out int vote) ||
+                !Enum.IsDefined((VoteValue)vote) || !DateTimeOffset.TryParse(t.PublishedDate, out var at) ||
+                latest != null && DateTimeOffset.Parse(latest.At) >= at) continue;
+            var key = FieldValue("CodeReviewVotedByIdentity");
+            var by = key != null ? t.Identities?.GetValueOrDefault(key) : null;
+            by ??= t.Identities?.Count == 1 ? t.Identities.Values.First() : t.Comments?.FirstOrDefault()?.Author;
+            if (by?.DisplayName is { Length: > 0 } name) latest = new(by.Id, name, vote, at.ToString("O"));
+        }
+        return (all.Select(MapThread).Where(t => t.Comments.Count > 0).ToList(), latest);
     }
 
     [GeneratedRegex("""@<([^<>\s]+)>|\bdata-vss-mention\s*=\s*["'](?:version:[\d.]+,)?([^"']+)["']""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
