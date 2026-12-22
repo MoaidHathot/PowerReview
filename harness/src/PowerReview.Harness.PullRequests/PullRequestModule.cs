@@ -12,20 +12,22 @@ namespace PowerReview.Harness.PullRequests;
 
 /// <summary>Adapts an opened PowerReview resource to immutable, addressable parts.
 /// Live drafts and conclusions are available to reconciliation, never to discovery.</summary>
-public sealed partial class PullRequestModule : IReviewModule, IContextProvider, IReviewPublisher, IDisposable
+public sealed partial class PullRequestModule : IReviewModule, IContextProvider, IReviewPublisher, IReviewHistorySource, IDisposable
 {
     private readonly PowerReviewConfig _config;
     private readonly GitObjectReader _objects = new();
     private readonly string[] _guidance;
     private readonly string[] _peerWorkspaces;
+    private readonly RunStore? _runs;
     public ReviewService Reviews { get; }
     public string Name => "pr";
 
-    public PullRequestModule(PowerReviewConfig config, string[]? guidance = null, string[]? peerWorkspaces = null)
+    public PullRequestModule(PowerReviewConfig config, string[]? guidance = null, string[]? peerWorkspaces = null, RunStore? runs = null)
     {
         _config = config;
         _guidance = guidance ?? [];
         _peerWorkspaces = peerWorkspaces ?? [];
+        _runs = runs;
         var store = new SessionStore(config);
         Reviews = new(store, new(store), config, new AuthResolver(config.Auth), new(store, config), objects: _objects);
     }

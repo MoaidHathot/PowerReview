@@ -37,6 +37,37 @@ public sealed class ReviewContext : IDisposable
 
     public void Dispose() => _parallel.Dispose();
 
+    public async Task<ReviewHistory?> LoadHistoryAsync(long revision, CancellationToken ct)
+    {
+        if (Publisher is not IReviewHistorySource history || Header.Request.Parent != null || Header.Request.Independent)
+            return null;
+        var snapshot = await history.HistoryAsync(Header, Subject, revision, ct);
+        Run.Write("history", snapshot);
+        BindHistory(snapshot);
+        Emit("history", $"{snapshot.Reviews.Length} assessments, {snapshot.Findings.Length} prior findings");
+        return snapshot;
+    }
+
+    internal void BindHistory(ReviewHistory history)
+    {
+        if (history.Reviews.Length == 0 || Header.Request.Independent) return;
+        string[] roles = ["followup", "ask"];
+        _tools.Add("review_history", new("review_history", "This reviewer's previous assessments and issue keys. Input: {}.",
+            (_, _) => Task.FromResult(new ToolResult("review-history", ReviewJson.Write(new
+            {
+                history.Reviews, issues = history.Findings.Where(f => !f.Private).Select(f => new { f.Key, f.Concern.Title, threadState = f.Feedback?.ThreadState })
+            }), Subject.Snapshot)), Roles: roles));
+        _tools.Add("prior_finding", new("prior_finding", "Look up one prior issue with draft history, replies and evidence. Input: {key}.",
+            (args, _) =>
+            {
+                var key = args.Required("key");
+                var item = history.Findings.SingleOrDefault(f => f.Key == key && !f.Private)
+                    ?? throw new ArgumentException("Unknown prior finding.");
+                return Task.FromResult(new ToolResult(key, ReviewJson.Write(item), Subject.Snapshot,
+                    item.Experiments.Any(e => e.Private)));
+            }, Roles: roles));
+    }
+
     public void Emit(string kind, string step, long input = 0, long output = 0)
     {
         var item = Run.Emit(kind, step, input, output);

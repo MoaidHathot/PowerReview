@@ -92,6 +92,7 @@ public sealed class ReviewHarness : IReviewHarness
                 foreach (var item in parent.Evidence()) run.Write("evidence/" + item.Id, item);
             using var context = new ReviewContext(header, run, parent, subject, _options, _runtimes,
                 tools.ToDictionary(t => t.Name), _hooks, request.Independent ? null : _publisher);
+            if (request.Question != null && parent?.History is { } prior) context.BindHistory(prior);
             var result = run.Has("prepared") ? run.Read<ReviewReport>("prepared") : await _strategy.ReviewAsync(context, ct);
             if (result.RunId != header.Id || result.Snapshot != subject.Snapshot || result.Version != subject.Version)
                 throw new InvalidOperationException("The strategy returned a report for a different subject or run.");

@@ -26,7 +26,7 @@ public sealed class ReviewerHost : IAsyncDisposable
         switch (request.Target.Module)
         {
             case "pr":
-                Pr = new(platform, profile.Guidance, profile.PeerWorkspaces);
+                Pr = new(platform, profile.Guidance, profile.PeerWorkspaces, store);
                 module = Pr;
                 providers.Add(Pr);
                 break;

@@ -51,6 +51,18 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
         return new(new("pr", session.PullRequest.Url, platform.Workspace, snapshot, since), profile, delivery);
     }
 
+    public async Task<ReviewRequest> ReviewNextAsync(string runId, bool full, DeliveryMode delivery, CancellationToken ct)
+    {
+        var run = Store.Open(runId);
+        var original = run.Header.Request;
+        if (!run.Completed || original.Target.Module != "pr" || original.Parent != null || original.PlanOnly || original.Independent)
+            throw new ArgumentException("Choose a completed non-independent PR review as baseline.");
+        using var module = new PullRequestModule(platform);
+        string url = original.Target.Address;
+        if (UrlParser.DetectProvider(url) == ProviderType.Local) await module.Reviews.RefreshAsync(url, ct);
+        return await PrepareAsync(url, null, null, null, null, full ? null : run.Report.Snapshot, original.Profile, delivery, ct);
+    }
+
     public async Task<ReviewReport> ExecuteAsync(ReviewRequest request, CancellationToken ct, string? resume = null,
         Action<string>? started = null, bool interactiveAgent = false, Action<ReviewEvent>? progress = null)
     {
@@ -92,6 +104,7 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
         {
             report.RunId, report.Snapshot, issue,
             observations = report.Observations.Where(o => issue.Observations.Contains(o.Id)),
+            follow_ups = report.FollowUps?.Where(f => f.CurrentFinding == issue.Id),
             parts = run.Subject.Parts.Where(p => evidence.Contains(p.Id)),
             evidence = run.Evidence().Where(e => evidence.Contains(e.Id)),
             draft = report.Drafts.FirstOrDefault(d => d.Finding == finding)

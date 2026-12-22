@@ -13,7 +13,8 @@ internal static class Program
         powerreviewer review|plan [URL | --staged | --working-tree | --commit SHA | --base REF --head REF | --article FILE]
                              [--repo-path DIR] [--snapshot ID] [--since ID] [--drafts | --report-only | --independent]
         powerreviewer list [--url URL]
-        powerreviewer status|show|cancel|resume RUN
+        powerreviewer status|show|history|cancel|resume RUN
+        powerreviewer rereview RUN [--drafts | --report-only] [--full]
         powerreviewer watch RUN [--after SEQUENCE]
         powerreviewer replay RUN [--from investigate|verify|render] [--profile NAME]
         powerreviewer compare RUN RUN
@@ -71,6 +72,7 @@ internal static class Program
             case "list": return store.List().Where(h => cli["url"] == null || h.Request.Target.Address == cli["url"])
                 .Select(h => new { h.Id, h.Request.Target, h.Started, h.Reviewer, h.Request.Profile, follow_up = h.Request.Question != null }).ToArray();
             case "show": return store.Open(Run()).Report;
+            case "history": return store.Open(Run()).History ?? new ReviewHistory([], []);
             case "status": return store.Open(Run()).Status;
             case "cancel": store.Open(Run()).Cancel(); return new { cancel_requested = Run() };
             case "evidence":
@@ -85,6 +87,10 @@ internal static class Program
                 return null;
             case "playground": case "reproduce":
                 return await api.ExperimentAsync(Run(), cli["experiment"], cli.Verb == "reproduce", cli["variant"], cli["file"], ct);
+            case "rereview":
+                request = await api.ReviewNextAsync(Run(), cli["full"] != null, cli["drafts"] != null ? DeliveryMode.Drafts :
+                    cli["report-only"] != null ? DeliveryMode.Report : DeliveryMode.Assessment, ct);
+                break;
             case "plan": case "review":
                 if (cli["drafts"] != null && (cli["report-only"] != null || cli["independent"] != null)) throw new ArgumentException("Choose one delivery mode.");
                 request = await api.PrepareAsync(cli.Values.SingleOrDefault() ?? cli["url"], cli["article"], cli.Local(), cli["repo-path"],
@@ -171,7 +177,7 @@ internal static class Program
                 var key = arg[2..];
                 var value = key switch
                 {
-                    "events" or "progress" or "quiet" or "staged" or "working-tree" or "drafts" or "report-only" or "independent" or "include-untracked" or "overlay-stdin" => "true",
+                    "events" or "progress" or "quiet" or "staged" or "working-tree" or "drafts" or "report-only" or "independent" or "include-untracked" or "overlay-stdin" or "full" => "true",
                     "url" or "article" or "commit" or "base" or "head" or "snapshot" or "since" or "profile" or "workspace" or
                     "config" or "temp-dir" or "format" or "question" or "file" or "line" or "end" or "side" or "after" or "id" or "experiment" or "labels" or
                     "variant" or "repo-path" or "from" or "finding" => ++i < args.Length && !args[i].StartsWith("--", StringComparison.Ordinal)
@@ -184,6 +190,8 @@ internal static class Program
                 throw new ArgumentException("Use json (required for events), markdown or html.");
             if (new[] { "quiet", "progress", "events" }.Count(k => this[k] != null) > 1)
                 throw new ArgumentException("Choose one of --quiet, --progress or --events.");
+            if (Verb == "rereview" && (this["independent"] != null || this["drafts"] != null && this["report-only"] != null))
+                throw new ArgumentException("A re-review requires history. Choose --report-only or --drafts.");
         }
     }
 }

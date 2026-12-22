@@ -8,7 +8,8 @@ public sealed record EditorialStep(string Role, string Instructions, Severity Mi
 public sealed record StrategySettings(PlanningMode Planning = PlanningMode.Adaptive, int SliceChars = 24000,
     Specialist[]? Specialists = null, bool ArticleReview = true, bool IntegrationPass = true,
     bool SemanticReconciliation = true, bool ReplyWithEvidence = false,
-    double MinimumConfidence = 0.75, Severity MinimumSeverity = Severity.Low, EditorialStep[]? Editorial = null);
+    double MinimumConfidence = 0.75, Severity MinimumSeverity = Severity.Low, EditorialStep[]? Editorial = null,
+    bool FollowUp = true, bool ReproducePreviousExperiments = false);
 
 /// <summary>Small, bounded inverted index for planning hints. Edges are suggestions,
 /// never proof of a dependency or authority to omit an isolated part.</summary>

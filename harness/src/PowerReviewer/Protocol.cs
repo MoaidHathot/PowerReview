@@ -24,6 +24,8 @@ internal static class Protocol
                 }),
                 Tool("review_report", "Read a completed review, including coverage and verification decisions.",
                     (string runId) => ReviewJson.Write(api.Store.Open(runId).Report)),
+                Tool("review_history", "Read captured previous assessments, draft lifecycle, discussions and outcomes for a review.",
+                    (string runId) => ReviewJson.Write(api.Store.Open(runId).History ?? new ReviewHistory([], []))),
                 Tool("explain_finding", "Show observed evidence and the source behind a specific finding.",
                     (string runId, string finding) => ReviewJson.Write(api.Explain(runId, finding))),
                 Tool("get_evidence", "Read a recorded tool observation by ID.", (string runId, string evidenceId) =>
@@ -60,13 +62,16 @@ internal static class Protocol
                     case "status": result = api.Store.Open(Run()).Status; break;
                     case "events": result = api.Store.Open(Run()).Events(args.TryGetProperty("after", out var after) ? after.GetInt32() : 0).Take(250).ToArray(); break;
                     case "report": result = api.Store.Open(Run()).Report; break;
+                    case "history": result = api.Store.Open(Run()).History ?? new ReviewHistory([], []); break;
                     case "explain": result = api.Explain(Run(), args.Required("finding")); break;
                     case "cancel": api.Store.Open(Run()).Cancel(); result = new { cancellation_requested = true }; break;
-                    case "start": case "ask": case "resume":
+                    case "start": case "ask": case "resume": case "rereview":
                         string? resume = method == "resume" ? Run() : null;
                         var request = method switch
                         {
                             "ask" => api.FollowUp(Run(), args.Required("question"), finding: args.Optional("finding")),
+                            "rereview" => await api.ReviewNextAsync(Run(), args.TryGetProperty("full", out var full) && full.GetBoolean(),
+                                args.TryGetProperty("delivery", out var mode) ? ReviewJson.Read<DeliveryMode>(mode.GetRawText()) : DeliveryMode.Report, ct),
                             "resume" => api.Store.Open(Run()).Header.Request,
                             _ => await api.PrepareAsync(args.Optional("url"), args.Optional("article"), null, null, args.Optional("snapshot"),
                                 args.Optional("since"), args.Optional("profile"), args.TryGetProperty("delivery", out var delivery)

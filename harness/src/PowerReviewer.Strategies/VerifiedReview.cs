@@ -64,26 +64,33 @@ public sealed partial class VerifiedReview : IReviewStrategy
 
         var findings = request.From == ReplayStage.Render ? previous!.Findings :
             await VerifyAsync(context, discovery.Observations, limits, ct);
+        var followUps = request.From == ReplayStage.Render ? previous!.FollowUps ?? [] : Array.Empty<FollowUp>();
         long? revision = null;
         if (context.Publisher != null && request.Parent == null)
         {
             // Compare with peers only after the independent opinion has been formed.
             var discussions = await context.Publisher.DiscussionsAsync(subject, ct);
             revision = discussions.Revision;
+            if (_settings.FollowUp && await context.LoadHistoryAsync(discussions.Revision, ct) is { } history)
+                followUps = await RevisitAsync(context, history, findings, limits, ct);
             findings = await ReconcileDiscussionsAsync(context, findings, discussions.Items, limits, ct);
         }
-        var messages = await RenderAsync(context, findings, limits, ct);
+        var messages = await RenderAsync(context, findings, followUps, limits, ct);
         var verified = findings.Count(f => f.State == FindingState.Confirmed);
         var open = findings.Count(f => f.State is FindingState.Lead or FindingState.Question);
         var coverage = discovery.Coverage;
         int reviewed = coverage.Count(c => c.State == CoverageState.Reviewed);
         bool incomplete = coverage.Any(c => c.State is CoverageState.Outstanding or CoverageState.Unavailable) ||
             reviewed == 0 || !limits.IsEmpty;
-        var conclusion = verified > 0 ? "concerns" : incomplete ? "incomplete" : open > 0 ? "needs_attention" : "no_findings";
+        bool unresolved = followUps.Any(f => f.Outcome is FollowUpOutcome.StillApplies or FollowUpOutcome.PartiallyAddressed or FollowUpOutcome.Regressed);
+        var conclusion = verified > 0 || unresolved ? "concerns" : incomplete ? "incomplete" :
+            open > 0 || followUps.Any(f => f.Outcome == FollowUpOutcome.NeedsHuman) ? "needs_attention" : "no_findings";
         string summary = $"{reviewed}/{coverage.Length} parts reviewed; {verified} confirmed, {open} leads or questions." +
-            (incomplete ? " Review incomplete." : "");
+            (incomplete ? " Review incomplete." : "") + (followUps.Length == 0 ? "" : " Follow-up: " +
+                string.Join(", ", followUps.GroupBy(f => f.Outcome).Select(g => $"{g.Count()} {g.Key}")) + ".");
         return new(header.Id, header.Reviewer, subject.Version, subject.Snapshot, conclusion, summary,
-            discovery.Plan, coverage, discovery.Observations, findings, messages, limits.Distinct().Order().ToArray(), revision);
+            discovery.Plan, coverage, discovery.Observations, findings, messages, limits.Distinct().Order().ToArray(), revision,
+            FollowUps: followUps);
     }
 
     private static async Task<ReviewReport> AskAsync(ReviewContext context, ChangeMap map, CancellationToken ct)
@@ -93,7 +100,8 @@ public sealed partial class VerifiedReview : IReviewStrategy
         var answer = await context.AskAsync<Answer>("ask", "ask", Boundary + "\nAnswer the user's focused question. " +
             "The overlay is a proposed alternative, not the original. Explain evidence and uncertainty; use tools to investigate.",
             new { request.Question, request.Selection, request.Overlay, map.Brief,
-                parts = Limited(selected, map.SliceChars), prior = context.Parent?.Report.Findings.Take(10) }, ct);
+                parts = Limited(selected, map.SliceChars), prior = context.Parent?.Report.Findings.Take(10),
+                followUps = context.Parent?.Report.FollowUps?.Take(10) }, ct);
         return new(context.Header.Id, context.Options.Reviewer, context.Subject.Version, context.Subject.Snapshot, "answer",
             answer.Value.Text, new(request.Question!, []), [], [], [], [], []);
     }

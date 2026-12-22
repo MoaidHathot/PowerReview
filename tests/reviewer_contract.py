@@ -47,9 +47,16 @@ def agent():
     elif role == 'verifier':
         assert 'milliseconds' in json.dumps(data)
         result = dict(state='confirmed', reason='Different time units', confidence=.99, evidence=['p2'])
+    elif role == 'followup':
+        assert data['parts'] and 'ToUnixTimeMilliseconds' in data['parts'][0]['text']
+        assert 'ToUnixTimeSeconds' in data['delta']
+        assert data['key'] in observe('review_history')['result']['content']
+        assert 'Outdated' in observe('prior_finding',key=data['key'])['result']['content']
+        result = dict(outcome='addressed', action='none', reason='The producer now uses milliseconds.',
+                      confidence=.99, evidence=[data['parts'][0]['id']])
     else:
         findings = []
-        if role == 'investigator':
+        if role == 'investigator' and 'ToUnixTimeSeconds' in json.dumps(data['parts']):
             assert job['settings']['instructions'] == 'Check time units.'
             assert observe('source_search', query='OriginalClock')['result']['content'].find('Clock.cs') >= 0
             assert 'milliseconds' in observe('docs_lookup')['result']['content']
@@ -109,7 +116,7 @@ def main():
             config = root / 'PowerReview'
             config.mkdir()
             (config / 'style.md').write_text('Check time units.')
-            profile = dict(processes={'fixture':[sys.executable, script, '--agent']},
+            profile = dict(processes={'fixture':[sys.executable, script, '--agent']}, strategy=dict(reproduce_previous_experiments=True),
                            agents={'default':dict(runtime='fixture', instructions='file:style.md')},
                            references=[dict(name='team',path='style.md',private=False)],
                            mcp=[dict(name='docs',command=sys.executable,arguments=[script, '--mcp'],tools=['lookup'],private=False)],
@@ -212,6 +219,17 @@ def main():
         assert len(power('artifacts','list','--all')) == 1
         assert cli('show',key) == result
         assert power('artifacts','clean','--all','--id',edited['artifact_id'],'--discard-modified')[0]['state']=='removed'
+        orders.write_text('public static class Orders {\n public static Order Create() => new(System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 60000);\n}\n')
+        git('commit','-am','Use milliseconds for the wire value')
+        follow = cli('rereview',key,'--drafts')
+        history = cli('history',follow['run_id'])
+        previous = next(f for f in history['findings'] if f['run_id']==key)
+        assert previous['feedback']['draft_id'] == list(drafts)[0] and previous['feedback']['state']=='Outdated'
+        assert previous['anchor_state']=='modified'
+        assert any(c['outcome']=='addressed' for c in follow['follow_ups']) and not follow['drafts']
+        assert any(t['status']=='reproduced' for c in follow['follow_ups'] for t in c['experiments'])
+        assert all(prev['run_id'] != blind['run_id'] for prev in history['reviews'])
+        assert cli('history',blind['run_id']) == {'reviews':[], 'findings':[]}
         print('Reviewer contract passed: trusted profile, real Git, tool loop, MCP in/out, experiments, replay, RPC, AI drafts.')
 
 

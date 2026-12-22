@@ -55,15 +55,26 @@ public sealed partial class PullRequestModule
         var drafts = new List<CreateDraftOperationRequest>();
         foreach (var draft in mode == DeliveryMode.Drafts ? report.Drafts : [])
         {
-            var finding = report.Findings.Single(f => f.Id == draft.Finding);
-            if (finding.Private || finding.State != FindingState.Confirmed)
-                throw new InvalidOperationException("Only verified, shareable findings can be delivered.");
-            var c = finding.Concern;
-            var a = c.Location;
             int? thread = null;
             if (draft.ReplyTo != null)
                 thread = draft.ReplyTo.StartsWith("thread:", StringComparison.Ordinal) && int.TryParse(draft.ReplyTo[7..], out var number)
                     ? number : throw new ArgumentException("Invalid thread reference.");
+            if (draft.Previous != null)
+            {
+                var expected = draft.Reopen ? FollowUpAction.Reopen : FollowUpAction.Reply;
+                if (thread == null || report.FollowUps?.Any(f => !f.Private && f.Previous == draft.Previous &&
+                    f.Action == expected && f.Message == draft.Body && f.Thread == draft.ReplyTo && f.Evidence.Length > 0) != true)
+                    throw new InvalidOperationException("Missing verified follow-up for this discussion.");
+                drafts.Add(draft.Reopen
+                    ? new() { ThreadId = thread, ToThreadStatus = ThreadStatus.Active, Note = draft.Body }
+                    : new() { ThreadId = thread, Body = draft.Body });
+                continue;
+            }
+            var finding = report.Findings.Single(f => f.Id == draft.Finding);
+            if (draft.Reopen || finding.Private || finding.State != FindingState.Confirmed)
+                throw new InvalidOperationException("Only verified, shareable findings can be delivered.");
+            var c = finding.Concern;
+            var a = c.Location;
             drafts.Add(new()
             {
                 ThreadId = thread, FilePath = a.Resource, LineStart = a.Start, LineEnd = a.End, Body = draft.Body,

@@ -69,7 +69,9 @@ public sealed class ReviewRun
     internal ReviewRun(string path) => Path = path;
     public RunHeader Header => Read<RunHeader>("run");
     public Subject Subject => Read<Subject>("subject");
+    public bool Completed => Has("report");
     public ReviewReport Report => Read<ReviewReport>("report");
+    public ReviewHistory? History => Has("history") ? Read<ReviewHistory>("history") : null;
     private string FileName(string key) => System.IO.Path.Combine(Path, key + ".json");
     internal bool Has(string key) => File.Exists(FileName(key));
     internal T Read<T>(string key)
