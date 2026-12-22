@@ -120,6 +120,38 @@ public class SessionServiceTests : IDisposable
         Assert.Throws<SessionServiceException>(() => peer.RecordAssessment("s", result, [], updated.Revision));
     }
 
+    [Theory]
+    [InlineData(ThreadStatus.Fixed)]
+    [InlineData(ThreadStatus.ByDesign)]
+    [InlineData(ThreadStatus.WontFix)]
+    [InlineData(ThreadStatus.Closed)]
+    public void ReviewerCanProposeReopeningOnlyItsOwnResolvedDiscussion(ThreadStatus state)
+    {
+        var store = new SessionStore(new Configuration.PowerReviewConfig { DataDir = _tempDir, Origin = new("host", "first", "r2") });
+        var service = new SessionService(store);
+        var s = new ReviewSession { Id = "s", Threads = new() { Items = [new() { Id = 47, Status = state }] } };
+        var published = new DraftOperation { PublishedThreadId = 47, Author = DraftAuthor.Ai, Status = DraftStatus.Submitted,
+            Origin = new("host", "other", "r1") };
+        s.DraftOperations["old"] = published;
+        store.Save(s);
+        var comparison = ReviewService.ComparisonId(s);
+        var snapshot = store.SaveSnapshot(new(s.Id, store.Workspace, null, comparison, s.Provider, s.PullRequest, s.Iteration, [], null, [], null));
+        var result = new Assessment(snapshot, comparison, "follow_up", "Still applies", 0, 0, 0, 0);
+        var reopen = new CreateDraftOperationRequest { ThreadId = 47, ToThreadStatus = ThreadStatus.Active, Note = "Current reproduction" };
+        Assert.Throws<SessionServiceException>(() => service.RecordAssessment(s.Id, result, [reopen], s.Revision));
+        published.Origin = new("host", "first", "r1");
+        store.Save(s);
+        var id = Assert.Single(service.RecordAssessment(s.Id, result, [reopen], s.Revision).DraftIds);
+        var saved = store.Load(s.Id)!;
+        var draft = saved.DraftOperations[id];
+        Assert.Equal(DraftOperationType.ThreadStatusChange, draft.OperationType);
+        Assert.Equal(DraftStatus.Draft, draft.Status);
+        Assert.Equal(state, draft.FromThreadStatus);
+        Assert.Equal(ThreadStatus.Active, draft.ToThreadStatus);
+        Assert.Equal(state, Assert.Single(saved.Threads.Items).Status);
+        Assert.Equal(id, Assert.Single(service.RecordAssessment(s.Id, result, [reopen], s.Revision).DraftIds));
+    }
+
     // --- CreateDraft ---
 
     [Fact]

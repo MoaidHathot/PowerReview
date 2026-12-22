@@ -134,7 +134,7 @@ public sealed class SessionService
             string.IsNullOrWhiteSpace(origin.ClientId))
             throw new SessionServiceException("An assessment requires a client, reviewer and execution ID.");
         if (drafts.Count > 100 || string.IsNullOrWhiteSpace(assessment.Conclusion) || assessment.Summary.Length > 8192 ||
-            assessment.Reviewed < 0 || assessment.Total < assessment.Reviewed || assessment.Leads < 0 || assessment.Findings < drafts.Count)
+            assessment.Reviewed < 0 || assessment.Total < assessment.Reviewed || assessment.Leads < 0 || assessment.Findings < 0)
             throw new SessionServiceException("Invalid assessment counts or summary (at most 100 drafts).");
         var fingerprint = DiscoveryState.Hash(new { assessment, drafts });
         using var gate = _store.AcquireLock(sessionId);
@@ -154,10 +154,26 @@ public sealed class SessionService
         var ids = new List<string>();
         foreach (var request in drafts)
         {
-            if (request.ThreadId is int thread && (!session.Threads.Items.Any(t => t.Id == thread && !t.IsDeleted &&
-                t.Status is ThreadStatus.Active or ThreadStatus.Pending) || string.IsNullOrWhiteSpace(request.Body)))
-                throw new SessionServiceException("Expected an active discussion and nonempty reply.");
-            var op = request.ThreadId == null ? MakeComment(session, request) : MakeReply(session, request);
+            DraftOperation op;
+            if (request.ToThreadStatus != null)
+            {
+                if (request.ToThreadStatus != ThreadStatus.Active || request.ThreadId is not int toOpen ||
+                    string.IsNullOrWhiteSpace(request.Note) || session.LocalReview != null ||
+                    !session.Threads.Items.Any(t => t.Id == toOpen && !t.IsDeleted && t.Status is not (ThreadStatus.Active or ThreadStatus.Pending)) ||
+                    !session.DraftOperations.Values.Any(d => d.PublishedThreadId == toOpen && d.Status == DraftStatus.Submitted &&
+                        d.Origin?.ClientId == origin.ClientId && d.Origin.ReviewerId == origin.ReviewerId && d.IsAiAuthored) ||
+                    session.DraftOperations.Values.Any(d => d.ThreadId == toOpen && d.OperationType == DraftOperationType.ThreadStatusChange &&
+                        d.Status != DraftStatus.Submitted))
+                    throw new SessionServiceException("Reopening requires a resolved discussion with published feedback by this reviewer and no pending status action.");
+                op = MakeThreadStatusChange(session, request);
+            }
+            else
+            {
+                if (request.ThreadId is int thread && (!session.Threads.Items.Any(t => t.Id == thread && !t.IsDeleted &&
+                    t.Status is ThreadStatus.Active or ThreadStatus.Pending) || string.IsNullOrWhiteSpace(request.Body)))
+                    throw new SessionServiceException("Expected an active discussion and nonempty reply.");
+                op = request.ThreadId == null ? MakeComment(session, request) : MakeReply(session, request);
+            }
             op.Origin = origin;
             op.Author = DraftAuthor.Ai;
             op.AuthorName = origin.ReviewerId;
@@ -219,7 +235,11 @@ public sealed class SessionService
     {
         using var _ = _store.AcquireLock(sessionId);
         var session = LoadOrThrow(sessionId);
+        return SaveNewOperation(session, MakeThreadStatusChange(session, request), request);
+    }
 
+    private static DraftOperation MakeThreadStatusChange(ReviewSession session, CreateDraftOperationRequest request)
+    {
         if (!request.ThreadId.HasValue)
             throw new SessionServiceException("Thread status operation requires a thread ID.");
         if (!request.ToThreadStatus.HasValue)
@@ -233,8 +253,7 @@ public sealed class SessionService
         operation.FromThreadStatus = thread.Status;
         operation.ToThreadStatus = request.ToThreadStatus;
         operation.Note = request.Note;
-
-        return SaveNewOperation(session, operation, request);
+        return operation;
     }
 
     public (string Id, DraftOperation Operation) CreateDraftCommentReaction(string sessionId, CreateDraftOperationRequest request)

@@ -278,6 +278,9 @@ public sealed partial class ReviewService
                         throw new ReviewServiceException("Draft changed or is outdated. Review it again before submitting.");
                     if (current.Proposals.Values.Any(p => p.ReplyDraftId == operationId && p.Status != ProposalStatus.Applied))
                         throw new ReviewServiceException("Apply the linked fix before submitting this reply.");
+                    if (live.OperationType == DraftOperationType.ThreadStatusChange && live.FromThreadStatus is { } prior &&
+                        !current.Threads.Items.Any(t => t.Id == live.ThreadId && !t.IsDeleted && t.Status == prior))
+                        throw new ReviewServiceException("Discussion status changed. Review the proposed transition again.");
                     if (live.SubmissionInProgress)
                         throw new ReviewServiceException("Previous submission outcome unknown. Verify remotely before retrying.");
                     live.SubmissionInProgress = true;
