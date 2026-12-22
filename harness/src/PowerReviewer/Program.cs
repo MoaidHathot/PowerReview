@@ -29,6 +29,7 @@ internal static class Program
         powerreviewer reproduce RUN --experiment ID
         powerreviewer playground RUN [--experiment ID] [--variant source|base|variant|scratch] [--file FILE]
         powerreviewer mcp|serve
+        powerreviewer connections [--server NAME] [--connect]
 
         Common: --workspace NAME --profile NAME --config FILE --temp-dir DIR --format json|markdown|html
         Progress: --progress (stderr; automatic in terminals) | --events (JSON Lines on stdout) | --quiet
@@ -72,6 +73,12 @@ internal static class Program
         switch (cli.Verb)
         {
             case "mcp": await Protocol.McpAsync(api, ct); return null;
+            case "connections":
+                await using (var sources = ReviewerConfig.Load(cli["config"]).Sources())
+                {
+                    if (cli["server"] is not { } server) return sources.Connections;
+                    return await sources.ProbeAsync(server, cli["connect"] != null, ct);
+                }
             case "serve": await Protocol.ServeAsync(api, ct); return null;
             case "list": return store.List().Where(h => cli["url"] == null || h.Request.Target.Address == cli["url"])
                 .Select(h => new { h.Id, h.Request.Target, h.Started, h.Reviewer, h.Request.Profile, follow_up = h.Request.Question != null }).ToArray();
@@ -188,10 +195,10 @@ internal static class Program
                 var key = arg[2..];
                 var value = key switch
                 {
-                    "events" or "progress" or "quiet" or "staged" or "working-tree" or "drafts" or "report-only" or "independent" or "include-untracked" or "overlay-stdin" or "full" => "true",
+                    "events" or "progress" or "quiet" or "staged" or "working-tree" or "drafts" or "report-only" or "independent" or "include-untracked" or "overlay-stdin" or "full" or "connect" => "true",
                     "url" or "article" or "commit" or "base" or "head" or "snapshot" or "since" or "profile" or "workspace" or
                     "config" or "temp-dir" or "format" or "question" or "file" or "line" or "end" or "side" or "after" or "id" or "experiment" or "labels" or
-                    "rating" or "issue" or "note" or
+                    "rating" or "issue" or "note" or "server" or
                     "variant" or "repo-path" or "from" or "finding" => ++i < args.Length && !args[i].StartsWith("--", StringComparison.Ordinal)
                         ? args[i] : throw new ArgumentException("Expected a value for " + arg),
                     _ => throw new ArgumentException("Unknown option " + arg)

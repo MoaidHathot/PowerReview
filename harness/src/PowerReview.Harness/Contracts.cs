@@ -12,7 +12,13 @@ public sealed record ReviewTarget(string Module, string Address, string Workspac
     string? Snapshot = null, string? Since = null);
 public sealed record ReviewRequest(ReviewTarget Target, string Profile = "default", DeliveryMode Delivery = DeliveryMode.Report,
     string? Question = null, Location? Selection = null, string? Overlay = null,
-    string? Parent = null, ReplayStage From = ReplayStage.Investigate, bool PlanOnly = false, bool Independent = false);
+    string? Parent = null, ReplayStage From = ReplayStage.Investigate, bool PlanOnly = false, bool Independent = false,
+    string? Agent = null, ConversationTurn[]? Conversation = null);
+
+public sealed record ConversationTurn(string Speaker, string Text);
+public sealed record Citation(string Evidence, string Label, string? Locator = null);
+public sealed record ReviewExhibit(string Title, string Kind, string[] Columns, string[][] Rows, string Evidence);
+public sealed record ConversationAnswer(string Text, string? ProposedBody, Citation[] Citations, ReviewExhibit[] Exhibits, string[] Contributors);
 
 // Resource and aspect have module-defined meanings. Ranges, when present, are 1-based and inclusive.
 public sealed record Location(string Resource, int? Start = null, int? End = null, string? Aspect = null);
@@ -40,7 +46,7 @@ public sealed record RunUsage(int AgentCalls, int ToolCalls, int Experiments, lo
 public sealed record ReviewReport(string RunId, string Reviewer, string Version, string Snapshot, string Conclusion,
     string Summary, ReviewPlan Plan, Coverage[] Coverage, Observation[] Observations, Finding[] Findings,
     Draft[] Drafts, string[] Limitations, long? DiscussionRevision = null, RunUsage? Usage = null, DeliveryReceipt? Receipt = null,
-    FollowUp[]? FollowUps = null);
+    FollowUp[]? FollowUps = null, ConversationAnswer? Answer = null);
 
 public sealed record Budget(int MaxAgents = 64, int Parallelism = 3, int MaxTools = 128, int MaxExperiments = 4,
     int Seconds = 1200, int AgentSeconds = 240, int MaxInputChars = 96000, int MaxEvidenceChars = 20000,
@@ -81,7 +87,10 @@ public interface IReviewPublisher
     Task<DeliveryReceipt> DeliverAsync(Subject subject, ReviewReport report, DeliveryMode mode, CancellationToken ct);
 }
 
-public sealed record ToolResult(string Source, string Content, string? Version = null, bool Private = false);
+public sealed record EvidenceAsset(string Title, string Kind, string? Url = null, string? MimeType = null,
+    string? Data = null, string? Locator = null);
+public sealed record ToolResult(string Source, string Content, string? Version = null, bool Private = false,
+    EvidenceAsset[]? Assets = null);
 public sealed record Evidence(string Id, string Tool, JsonElement Input, ToolResult Result, DateTimeOffset ObservedAt, string? Assignment = null);
 public sealed record ReviewTool(string Name, string Description, Func<JsonElement, CancellationToken, Task<ToolResult>> Execute,
     bool Experiment = false, bool Cache = true, string[]? Roles = null,

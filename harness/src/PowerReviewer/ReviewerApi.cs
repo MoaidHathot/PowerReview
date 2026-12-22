@@ -95,7 +95,7 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
     {
         if (request.Target.Workspace != platform.Workspace) throw new InvalidOperationException("Select the original workspace.");
         var profile = config.Resolve(request.Profile);
-        await using var host = new ReviewerHost(platform, Store, profile, request, interactiveAgent, progress == null ? null : [progress]);
+        await using var host = new ReviewerHost(platform, Store, profile, request, interactiveAgent, progress == null ? null : [progress], config.OpenCodeConfig);
         if (resume != null)
         {
             started?.Invoke(resume);

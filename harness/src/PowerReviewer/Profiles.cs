@@ -15,13 +15,19 @@ public sealed record ReviewerProfile(string? Reviewer = null, StrategySettings? 
     string[]? Guidance = null, string[]? PeerWorkspaces = null, McpSourceSettings[]? Mcp = null,
     [property: JsonPropertyName("nuget")] NuGetSettings? NuGet = null, string[]? DocumentationHosts = null, ExperimentSettings? Experiments = null,
     string? CopilotPath = null, Dictionary<string, string[]>? Processes = null, int Retries = 1, uint MaxToolTurns = 12,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TempDirectory = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TempDirectory = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? OpenCodeServers = null);
 
 public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profiles = null,
-    ProfileBinding[]? Bindings = null, string DefaultProfile = "default", string? TempDirectory = null)
+    ProfileBinding[]? Bindings = null, string DefaultProfile = "default", string? TempDirectory = null,
+    string? OpenCodeConfig = null, string[]? OpenCodeServers = null)
 {
     [JsonIgnore] private string? OverrideDirectory { get; init; }
     public static string DefaultFile => Path.Combine(ConfigLoader.GetConfigDir(), "powerreviewer.json");
+    public static string DefaultOpenCode => Environment.GetEnvironmentVariable("POWERREVIEWER_OPENCODE_CONFIG") ??
+        Path.Combine(Path.GetDirectoryName(ConfigLoader.GetConfigDir())!, "opencode", "opencode.json");
+    public OpenCodeSources Sources() => new(OpenCodeConfig ?? DefaultOpenCode, OpenCodeSources.Known,
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerReviewer", "connections"));
 
     public static ReviewerConfig Load(string? file, string? tempDirectory = null)
     {
@@ -61,6 +67,7 @@ public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profile
             };
         }
         return config with { Profiles = profiles, OverrideDirectory = tempDirectory,
+            OpenCodeConfig = config.OpenCodeConfig == null ? null : Resolve(config.OpenCodeConfig),
             TempDirectory = config.TempDirectory == null ? null : Resolve(config.TempDirectory) };
     }
 
@@ -81,7 +88,8 @@ public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profile
             (name == "default" ? new ReviewerProfile() : throw new ArgumentException("Unknown reviewer profile: " + name));
         var roles = profile.Agents?.ToDictionary(p => p.Key, p => p.Value.Instructions?.StartsWith("file:", StringComparison.Ordinal) == true
             ? p.Value with { Instructions = File.ReadAllText(p.Value.Instructions[5..]) } : p.Value);
-        return profile with { Agents = roles, TempDirectory = OverrideDirectory ?? profile.TempDirectory ?? TempDirectory };
+        return profile with { Agents = roles, TempDirectory = OverrideDirectory ?? profile.TempDirectory ?? TempDirectory,
+            OpenCodeServers = profile.OpenCodeServers ?? OpenCodeServers };
     }
 }
 

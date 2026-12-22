@@ -6,6 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="../PowerReview.Harness/PowerReview.Harness.csproj" />
     <PackageReference Include="ModelContextProtocol.Core" Version="2.4.1" />
+    <PackageReference Include="Microsoft.Identity.Client.Extensions.Msal" Version="4.92.0" />
     <PackageReference Include="NuGet.Versioning" Version="7.6.0" />
     <PackageReference Include="ICSharpCode.Decompiler" Version="10.1.1.8388" />
   </ItemGroup>

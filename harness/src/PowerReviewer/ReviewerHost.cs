@@ -14,12 +14,13 @@ public sealed class ReviewerHost : IAsyncDisposable
     private readonly CopilotRuntime _copilot;
     private readonly List<McpSource> _mcp = [];
     private readonly DocumentationSource? _web;
+    private readonly OpenCodeSources? _personal;
     public PullRequestModule? Pr { get; }
     public ExperimentRunner? Experiments { get; }
     public ReviewHarness Harness { get; }
 
     public ReviewerHost(PowerReviewConfig platform, RunStore store, ReviewerProfile profile, ReviewRequest request,
-        bool interactiveAgent = false, IEnumerable<Action<ReviewEvent>>? hooks = null)
+        bool interactiveAgent = false, IEnumerable<Action<ReviewEvent>>? hooks = null, string? openCodeConfig = null)
     {
         var providers = new List<IContextProvider>();
         IReviewModule module;
@@ -40,6 +41,12 @@ public sealed class ReviewerHost : IAsyncDisposable
         }
         foreach (var server in profile.Mcp ?? []) _mcp.Add(new(server));
         providers.AddRange(_mcp);
+        if (profile.OpenCodeServers is not { Length: 0 })
+        {
+            _personal = new(openCodeConfig ?? ReviewerConfig.DefaultOpenCode, profile.OpenCodeServers ?? OpenCodeSources.Known,
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerReviewer", "connections"));
+            providers.Add(_personal);
+        }
         if (profile.NuGet != null) providers.Add(new NuGetSource(profile.NuGet, _http));
         if (profile.DocumentationHosts is { Length: > 0 } hosts)
         {
@@ -65,6 +72,7 @@ public sealed class ReviewerHost : IAsyncDisposable
         Pr?.Dispose();
         _http.Dispose();
         _web?.Dispose();
+        if (_personal != null) await _personal.DisposeAsync();
         foreach (var source in _mcp) await source.DisposeAsync();
         await _copilot.DisposeAsync();
     }

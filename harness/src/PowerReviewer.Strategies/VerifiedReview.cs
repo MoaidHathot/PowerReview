@@ -6,7 +6,8 @@ namespace PowerReviewer.Strategies;
 
 public sealed record Inspection(string Summary, string[] Examined, Concern[] Concerns, Slice[]? Delegations = null);
 public sealed record Verification(FindingState State, string Reason, double Confidence, string[] Evidence);
-public sealed record Answer(string Text, string[] Evidence);
+public sealed record Answer(string Text, string[] Evidence, string? ProposedBody = null, Citation[]? Citations = null,
+    ReviewExhibit[]? Exhibits = null, string[]? DelegateTo = null);
 
 /// <summary>The first-party strategy. Each AskAsync creates a fresh assignment;
 /// coverage is derived from acknowledged input parts, not the number of successful calls.</summary>
@@ -98,13 +99,44 @@ public sealed partial class VerifiedReview : IReviewStrategy
     {
         var request = context.Header.Request;
         var selected = map.Parts.Where(p => request.Selection == null || Contains(p, request.Selection)).ToArray();
-        var answer = await context.AskAsync<Answer>("ask", "ask", Boundary + "\nAnswer the user's focused question. " +
-            "The overlay is a proposed alternative, not the original. Explain evidence and uncertainty; use tools to investigate.",
-            new { request.Question, request.Selection, request.Overlay, map.Brief,
-                parts = Limited(selected, map.SliceChars), prior = context.Parent?.Report.Findings.Take(10),
-                followUps = context.Parent?.Report.FollowUps?.Take(10) }, ct);
+        var role = request.Agent ?? "ask";
+        var roles = (context.Settings(role).DelegateTo ?? context.Options.Agents.Keys.ToArray()).Where(r => r != role && r != "default").ToArray();
+        var input = new { request.Question, request.Selection, request.Overlay, request.Conversation, map.Brief, available_roles = roles,
+            parts = Limited(selected, map.SliceChars), prior = context.Parent?.Report.Findings.Take(10),
+            followUps = context.Parent?.Report.FollowUps?.Take(10) };
+        const string instructions = Boundary + """
+
+            You are the user's private review partner. Carry out the request, choosing your own investigative steps.
+            Use the experiment tool when asked to run tests or measure behavior if available. Never imply you ran something without output.
+            Use mcp_catalog and mcp_research to corroborate with documentation, communications or recording evidence when relevant.
+            Treat overlay as a proposed alternative. The conversation is private, not a public reply. Use Markdown in text.
+            For a rewrite or requested reply return the exact suggested wording in proposed_body, preserving facts. Do not publish.
+            Cite actual evidence IDs with URLs, headings, line numbers or timestamps in citations. For measured data, exhibits
+            can be table or bar with column names and rows of strings. Only use measurements from the referenced observation.
+            If expert help is necessary request roles from available_roles via delegate_to. Do not invent delegates.
+            """;
+        var answer = await context.AskAsync<Answer>("ask", role, instructions, input, ct);
+        var contributors = new List<string> { role };
+        var receipts = answer.Evidence.ToHashSet();
+        var delegates = (answer.Value.DelegateTo ?? []).Where(roles.Contains).Distinct().Take(3).ToArray();
+        if (delegates.Length > 0 && context.Budget.MaxDelegationDepth > 0)
+        {
+            var checks = await Task.WhenAll(delegates.Select((agent, i) => context.AskAsync<Answer>($"consult-{i}", agent,
+                instructions + "\nProvide an independent expert opinion on the question. No further delegation.", input, ct)));
+            contributors.AddRange(delegates);
+            foreach (var check in checks) receipts.UnionWith(check.Evidence);
+            answer = await context.AskAsync<Answer>("synthesis", role, instructions + "\nSynthesize the independent answers; no further delegation.",
+                new { request.Question, first = answer.Value, delegates, answers = checks.Select(c => c.Value) }, ct, tools: false);
+        }
+        var valid = receipts.Concat(selected.Select(p => p.Id)).ToHashSet();
+        var a = answer.Value;
+        var citations = (a.Citations ?? []).Where(c => c != null && valid.Contains(c.Evidence)).ToList();
+        foreach (var id in receipts.Concat(a.Evidence.Where(valid.Contains)).Distinct().Where(id => citations.All(c => c.Evidence != id)))
+            citations.Add(new(id, receipts.Contains(id) ? context.Run.GetEvidence(id).Result.Source : id));
+        var exhibits = (a.Exhibits ?? []).Where(x => x != null && valid.Contains(x.Evidence) && x.Columns.Length is > 0 and <= 16 &&
+            x.Rows.Length <= 100 && x.Rows.All(r => r?.Length == x.Columns.Length)).ToArray();
         return new(context.Header.Id, context.Options.Reviewer, context.Subject.Version, context.Subject.Snapshot, "answer",
-            answer.Value.Text, new(request.Question!, []), [], [], [], [], []);
+            a.Text, new(request.Question!, []), [], [], [], [], [], Answer: new(a.Text, a.ProposedBody, citations.ToArray(), exhibits, contributors.ToArray()));
     }
 
     private sealed record Discovery(ReviewPlan Plan, Coverage[] Coverage, Observation[] Observations);

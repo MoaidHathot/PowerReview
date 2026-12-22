@@ -156,7 +156,9 @@ public sealed class ReviewContext : IDisposable
                             using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, callToken);
                             var evidence = await ObserveAsync(role, tool.Name, args, linked.Token, id);
                             reads[evidence.Id] = evidence.Result.Private;
-                            return ReviewJson.Write(new { evidence.Id, evidence.Result });
+                            var result = evidence.Result;
+                            return ReviewJson.Write(new { evidence.Id, result = result with
+                            { Assets = result.Assets?.Select(a => a with { Data = null }).ToArray() } });
                         })).ToArray() : [];
                     var prompt = instructions + repair;
                     if (inputOnly) prompt += "\nThe previous attempt timed out. Use only the supplied input. Explicitly report missing evidence, " +

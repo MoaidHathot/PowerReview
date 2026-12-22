@@ -32,8 +32,7 @@ public sealed class McpSource(McpSourceSettings settings) : IContextProvider, IA
                 var values = args.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value);
                 var result = await _client.CallToolAsync(name, values, cancellationToken: token);
                 if (result.IsError == true) throw new InvalidOperationException($"MCP tool {name} failed.");
-                string text = result.StructuredContent?.GetRawText() ?? string.Join('\n', result.Content.OfType<TextContentBlock>().Select(t => t.Text));
-                return new($"mcp:{settings.Name}/{name}", text, Private: settings.Private);
+                return ConnectorResult.From($"mcp:{settings.Name}/{name}", result, settings.Private);
             }, Roles: settings.Roles);
         }).ToArray();
     }
