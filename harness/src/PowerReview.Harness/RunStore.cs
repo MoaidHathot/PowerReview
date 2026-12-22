@@ -61,7 +61,7 @@ public sealed class RunStore(string directory)
         .Select(dir => new ReviewRun(dir).Header).OrderByDescending(header => header.Started);
 }
 
-public sealed class ReviewRun
+public sealed partial class ReviewRun
 {
     private readonly Lock _gate = new();
     private int? _sequence;

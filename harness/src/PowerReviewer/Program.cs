@@ -18,7 +18,10 @@ internal static class Program
         powerreviewer watch RUN [--after SEQUENCE]
         powerreviewer replay RUN [--from investigate|verify|render] [--profile NAME]
         powerreviewer compare RUN RUN
-        powerreviewer grade RUN --labels FILE
+        powerreviewer workbench|ratings RUN
+        powerreviewer rate RUN --finding ID --rating useful [--issue KEY] [--note TEXT]
+        powerreviewer grade RUN [--labels FILE]
+        powerreviewer baseline [--workspace NAME] [--profile NAME] [--url URL]
         powerreviewer explain RUN --finding ID
         powerreviewer ask|investigate RUN --question TEXT [--file FILE --line N --end N --side SIDE] [--overlay-stdin]
         powerreviewer challenge RUN --finding ID [--question TEXT]
@@ -72,6 +75,11 @@ internal static class Program
             case "list": return store.List().Where(h => cli["url"] == null || h.Request.Target.Address == cli["url"])
                 .Select(h => new { h.Id, h.Request.Target, h.Started, h.Reviewer, h.Request.Profile, follow_up = h.Request.Question != null }).ToArray();
             case "show": return store.Open(Run()).Report;
+            case "workbench": return api.Workbench(Run());
+            case "baseline": return api.Baseline(cli["profile"], cli["url"]);
+            case "rate": return store.Open(Run()).Rate(cli.Require("finding"),
+                ReviewJson.Read<RatingKind>(ReviewJson.Write(cli.Require("rating"))), cli["issue"], cli["note"]);
+            case "ratings": return store.Open(Run()).Ratings;
             case "history": return store.Open(Run()).History ?? new ReviewHistory([], []);
             case "status": return store.Open(Run()).Status;
             case "cancel": store.Open(Run()).Cancel(); return new { cancel_requested = Run() };
@@ -80,8 +88,8 @@ internal static class Program
                 return cli["id"] is { } key ? run.GetEvidence(key) : run.Evidence().ToArray();
             case "explain": return api.Explain(Run(), cli.Require("finding"));
             case "compare": return api.Compare(Run(), cli.Values.ElementAtOrDefault(1) ?? throw new ArgumentException("Expected another run ID."));
-            case "grade": return ReviewEvaluation.Score(store.Open(Run()).Report,
-                ReviewJson.Read<ReviewLabels>(await File.ReadAllTextAsync(cli.Require("labels"), ct)));
+            case "grade": return cli["labels"] is { } labels ? ReviewEvaluation.Score(store.Open(Run()).Report,
+                ReviewJson.Read<ReviewLabels>(await File.ReadAllTextAsync(labels, ct))) : QualityBaseline.Summarize([store.Open(Run())]);
             case "watch":
                 await foreach (var e in store.Open(Run()).WatchAsync(cli.Number("after") ?? 0, ct)) Console.WriteLine(ReviewJson.Write(e));
                 return null;
@@ -180,6 +188,7 @@ internal static class Program
                     "events" or "progress" or "quiet" or "staged" or "working-tree" or "drafts" or "report-only" or "independent" or "include-untracked" or "overlay-stdin" or "full" => "true",
                     "url" or "article" or "commit" or "base" or "head" or "snapshot" or "since" or "profile" or "workspace" or
                     "config" or "temp-dir" or "format" or "question" or "file" or "line" or "end" or "side" or "after" or "id" or "experiment" or "labels" or
+                    "rating" or "issue" or "note" or
                     "variant" or "repo-path" or "from" or "finding" => ++i < args.Length && !args[i].StartsWith("--", StringComparison.Ordinal)
                         ? args[i] : throw new ArgumentException("Expected a value for " + arg),
                     _ => throw new ArgumentException("Unknown option " + arg)

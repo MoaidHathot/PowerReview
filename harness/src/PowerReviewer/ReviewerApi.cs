@@ -12,6 +12,29 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
 {
     public RunStore Store { get; } = new(Path.Combine(ConfigLoader.GetWorkspaceDir(platform), "powerreviewer", "runs"));
 
+    public QualityBaseline Baseline(string? profile = null, string? address = null) => QualityBaseline.Summarize(
+        Store.List().Where(r => r.Request.Independent && !r.Request.PlanOnly && r.Request.Parent == null &&
+            r.Request.Question == null && (profile == null || r.Request.Profile == profile) &&
+            (address == null || r.Request.Target.Address == address)).Select(r => Store.Open(r.Id)));
+
+    public object Workbench(string id)
+    {
+        var run = Store.Open(id);
+        var subject = run.Subject;
+        return new
+        {
+            status = run.Status, subject.Title, subject.Metadata, subject.Version, subject.Snapshot,
+            report = run.Completed ? run.Report : null, run.Ratings,
+            history = run.History?.Reviews,
+            experiments = run.Evidence().Where(e => e.Tool == "experiment").Select(e => new
+            {
+                e.Id, e.Assignment, e.ObservedAt, e.Result.Source, e.Result.Private,
+                hypothesis = e.Input.Optional("hypothesis"), files = e.Input.TryGetProperty("edits", out var edits) && edits.ValueKind == System.Text.Json.JsonValueKind.Array
+                    ? edits.EnumerateArray().Select(edit => edit.Required("path")).ToArray() : []
+            }).ToArray()
+        };
+    }
+
     public async Task<ReviewRequest> PrepareAsync(string? url, string? article, LocalReview? local, string? repo,
         string? snapshot, string? since, string? profile, DeliveryMode delivery, CancellationToken ct)
     {

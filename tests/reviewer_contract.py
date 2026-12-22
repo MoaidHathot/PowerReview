@@ -206,6 +206,15 @@ def main():
         assert second['receipt']['draft_ids'] == [] and second['findings'][0]['state'] == 'confirmed'
         blind = cli('review','--base','main','--head','feature','--independent','--progress')
         assert blind['discussion_revision'] is None and blind['receipt'] is None and len(blind['drafts']) == 1
+        baseline = cli('baseline')
+        assert len(baseline['runs']) == 1 and baseline['unrated'] == 1 and baseline['rated_precision'] is None
+        assert cli('rate',blind['run_id'],'--finding','f1','--rating','needs_investigation')['rating'] == 'needs_investigation'
+        assert cli('grade',blind['run_id'])['rated_precision'] is None
+        cli('rate',blind['run_id'],'--finding','f1','--rating','excellent','--issue','clock')
+        assert cli('baseline')['rated_usefulness'] == 1
+        board = cli('workbench',blind['run_id'])
+        assert board['report'] == blind and len(board['ratings']) == 1 and len(board['experiments']) == 2
+        assert board['ratings'][0]['issue'] == 'clock'
         status = cli('status',blind['run_id'])
         assert status['progress']['completed_slices'] == status['progress']['planned_slices'] == 1
         assert status['progress']['active'] == [] and status['progress']['agent_calls'] == blind['usage']['agent_calls']

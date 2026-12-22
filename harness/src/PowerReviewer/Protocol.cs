@@ -62,6 +62,11 @@ internal static class Protocol
                     case "status": result = api.Store.Open(Run()).Status; break;
                     case "events": result = api.Store.Open(Run()).Events(args.TryGetProperty("after", out var after) ? after.GetInt32() : 0).Take(250).ToArray(); break;
                     case "report": result = api.Store.Open(Run()).Report; break;
+                    case "workbench": result = api.Workbench(Run()); break;
+                    case "baseline": result = api.Baseline(args.Optional("profile"), args.Optional("url")); break;
+                    case "ratings": result = api.Store.Open(Run()).Ratings; break;
+                    case "rate": result = api.Store.Open(Run()).Rate(args.Required("finding"),
+                        ReviewJson.Read<RatingKind>(args.GetProperty("rating").GetRawText()), args.Optional("issue"), args.Optional("note")); break;
                     case "history": result = api.Store.Open(Run()).History ?? new ReviewHistory([], []); break;
                     case "explain": result = api.Explain(Run(), args.Required("finding")); break;
                     case "cancel": api.Store.Open(Run()).Cancel(); result = new { cancellation_requested = true }; break;
