@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -152,24 +151,29 @@ def main():
         evidence = cli('evidence',key)
         exp = next(e for e in evidence if e['result']['source'] == 'experiment:compare')
         scratch = next(e for e in evidence if e['result']['source'] == 'scratch:snippet')
-        assert not list((config / 'scratch folder').iterdir())
+        def power(*args):
+            return json.loads(run(platform + list(args) + ['--workspace','lab']))
+        artifacts = power('artifacts','list','--all')
+        assert len(artifacts) == 2
+        assert {a['artifact']['owner']['execution'] for a in artifacts} == {key}
+        assert {a['artifact']['owner']['assignment'] for a in artifacts} == {'slice-1'}
+        source = next(Path(a['artifact']['directory']) / 'sources/sample.py' for a in artifacts
+                      if (Path(a['artifact']['directory']) / 'sources/sample.py').exists())
+        assert 'print(6 * 7)' in source.read_text()
         sample = cli('playground',key,'--experiment',scratch['id'],'--file','sample.py')
         assert sample['variant'] == 'scratch' and 'print(6 * 7)' in Path(sample['path']).read_text()
         assert not (Path(sample['directory']) / 'Orders.cs').exists()
-        shutil.rmtree(sample['directory'])
         fresh = cli('reproduce',key,'--experiment',exp['id'])
         assert len(fresh['measurements']) == 3
         copy = cli('playground',key,'--experiment',exp['id'],'--file','Orders.cs')
-        try:
-            assert Path(copy['directory']).parent == config / 'scratch folder'
-            assert 'ToUnixTimeMilliseconds()' in Path(copy['path']).read_text()
-            assert 'uncommitted edit' in orders.read_text()
-        finally:
-            shutil.rmtree(copy['directory'])
+        assert (config / 'scratch folder') in Path(copy['directory']).parents
+        assert 'ToUnixTimeMilliseconds()' in Path(copy['path']).read_text()
+        assert 'uncommitted edit' in orders.read_text()
+        Path(copy['path']).write_text('manual edit')
+        edited = copy
         override = root / 'override path'
         copy = cli('playground',key,'--file','Orders.cs','--temp-dir',str(override))
-        assert Path(copy['directory']).parent == override
-        shutil.rmtree(copy['directory'])
+        assert override in Path(copy['directory']).parents
         with subprocess.Popen(tool + ['mcp','--workspace','lab'], cwd=repo, env=env, text=True, encoding='utf-8',
                               stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
             def rpc(method, params, idx):
@@ -200,6 +204,14 @@ def main():
         assert status['progress']['active'] == [] and status['progress']['agent_calls'] == blind['usage']['agent_calls']
         assert len(json.loads(run(platform + ['assessments','--workspace','lab']))) == 2
         assert len(json.loads(run(platform + ['drafts','--workspace','lab']))) == 1
+        assert source.exists()
+        assert any(a['state']=='modified' for a in power('artifacts','clean','--all','--dry-run'))
+        power('close')
+        assert not source.exists() and not Path(copy['directory']).exists()
+        assert Path(edited['path']).read_text() == 'manual edit'
+        assert len(power('artifacts','list','--all')) == 1
+        assert cli('show',key) == result
+        assert power('artifacts','clean','--all','--id',edited['artifact_id'],'--discard-modified')[0]['state']=='removed'
         print('Reviewer contract passed: trusted profile, real Git, tool loop, MCP in/out, experiments, replay, RPC, AI drafts.')
 
 

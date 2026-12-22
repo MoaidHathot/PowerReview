@@ -6,7 +6,7 @@ using PowerReview.Core.Configuration;
 namespace PowerReview.Core.Store;
 
 public sealed record ArtifactOwner(string Resource, string Comparison, int? Iteration, string Execution, string Kind,
-    string? Reviewer = null, bool Editable = false);
+    string? Assignment = null, bool Editable = false);
 public sealed record ReviewArtifact(string Id, string Workspace, ArtifactOwner Owner, string Root, DateTimeOffset Created,
     string? Baseline = null)
 {

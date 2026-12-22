@@ -27,19 +27,44 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
             return Task.FromResult<IReadOnlyList<ReviewTool>>([]);
         if (recipes != null && settings.ScratchRecipes?.Keys.Any(recipes.ContainsKey) == true)
             throw new ArgumentException("Scratch and repository recipes must have different names.");
+        async Task<ToolResult> Execute(string assignment, JsonElement input, CancellationToken token)
+        {
+            var plan = ReviewJson.Read<ExperimentDefinition>(input.GetRawText());
+            var result = await RunTrackedAsync(subject, plan, runId, assignment, token);
+            string kind = settings.ScratchRecipes?.ContainsKey(plan.Recipe) == true ? "scratch:" : "experiment:";
+            return new(kind + plan.Recipe, ReviewJson.Write(result), subject.Version, settings.Private);
+        }
         return Task.FromResult<IReadOnlyList<ReviewTool>>([new("experiment",
             "Test a specific hypothesis only if it can change your conclusion. Input: " + ReviewJson.Schema<ExperimentDefinition>() +
             ". For edits give path, content and optional replace (exact unique text to replace; omit for NEW files). " +
             "Scratch recipes run once in an EMPTY directory; supply all new files such as Program.cs via edits. No base. " +
             ReviewJson.Write(settings.ScratchRecipes) + ". Repository recipes run pinned source, optionally base and an edited variant: " +
             ReviewJson.Write(recipes),
-            async (input, token) =>
+            (input, token) => Execute("experiment", input, token), Experiment: true,
+            Roles: settings.Roles ?? ["investigator", "verifier", "whole", "ask", "followup"], ExecuteForAssignment: Execute)]);
+    }
+
+    public async Task<ExperimentResult> RunTrackedAsync(Subject subject, ExperimentDefinition plan, string runId,
+        string assignment, CancellationToken ct, bool fresh = false)
+    {
+        using var lease = module == null ? null : new PowerReviewArtifactStore(config, tempDirectory)
+            .Create(subject, runId, "experiment", assignment);
+        var result = fresh ? await RunAsync(subject, plan, ct) : await SharedAsync(runId, subject, plan, ct);
+        if (lease == null) return result;
+        result = result with { ArtifactId = lease.Id };
+        await File.WriteAllTextAsync(Path.Combine(lease.Directory, "results.json"), ReviewJson.Write(result), ct);
+        if (config.Artifacts.PreserveExperimentSources)
+        {
+            await File.WriteAllTextAsync(Path.Combine(lease.Directory, "experiment.json"), ReviewJson.Write(plan), ct);
+            foreach (var edit in plan.Edits ?? [])
             {
-                var plan = ReviewJson.Read<ExperimentDefinition>(input.GetRawText());
-                var result = await SharedAsync(runId, subject, plan, token);
-                string kind = settings.ScratchRecipes?.ContainsKey(plan.Recipe) == true ? "scratch:" : "experiment:";
-                return new(kind + plan.Recipe, ReviewJson.Write(result), subject.Version, settings.Private);
-            }, Experiment: true, Roles: settings.Roles ?? ["investigator", "verifier", "whole", "ask"])]);
+                var path = Playground.LocalPath(Path.Combine(lease.Directory, "sources"), edit.Path);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await File.WriteAllTextAsync(path, edit.Content, ct);
+            }
+        }
+        lease.Retain();
+        return result;
     }
 
     private async Task<ExperimentResult> SharedAsync(string runId, Subject subject, ExperimentDefinition plan, CancellationToken ct)
@@ -80,8 +105,9 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
         var observations = new List<Measurement>();
         async Task Measure(string variant, string revision, TrialEdit[]? edits = null)
         {
-            string dir = scratch ? await Playground.CreateScratchAsync(edits, deadline.Token, tempDirectory)
-                : await Playground.CreateAsync(root!, revision, edits, deadline.Token, tempDirectory);
+            var parent = tempDirectory ?? config.Artifacts.Directory;
+            string dir = scratch ? await Playground.CreateScratchAsync(edits, deadline.Token, parent)
+                : await Playground.CreateAsync(root!, revision, edits, deadline.Token, parent);
             try { observations.Add(await ExecuteAsync(command, dir, variant, revision, deadline.Token)); }
             finally { Directory.Delete(dir, recursive: true); }
         }

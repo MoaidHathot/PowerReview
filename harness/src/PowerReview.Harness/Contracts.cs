@@ -81,9 +81,10 @@ public interface IReviewPublisher
 }
 
 public sealed record ToolResult(string Source, string Content, string? Version = null, bool Private = false);
-public sealed record Evidence(string Id, string Tool, JsonElement Input, ToolResult Result, DateTimeOffset ObservedAt);
+public sealed record Evidence(string Id, string Tool, JsonElement Input, ToolResult Result, DateTimeOffset ObservedAt, string? Assignment = null);
 public sealed record ReviewTool(string Name, string Description, Func<JsonElement, CancellationToken, Task<ToolResult>> Execute,
-    bool Experiment = false, bool Cache = true, string[]? Roles = null);
+    bool Experiment = false, bool Cache = true, string[]? Roles = null,
+    Func<string, JsonElement, CancellationToken, Task<ToolResult>>? ExecuteForAssignment = null);
 
 public interface IContextProvider
 {

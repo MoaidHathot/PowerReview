@@ -44,6 +44,7 @@ public sealed partial class PullRequestModule : IReviewModule, IContextProvider,
         var meta = new Dictionary<string, string>
         {
             ["kind"] = Name, ["resource"] = snap.Resource, ["url"] = url, ["workspace"] = snap.Workspace,
+            ["iteration"] = snap.Iteration.Id?.ToString() ?? "",
             ["provider"] = snap.Provider.Type.ToString(), ["organization"] = snap.Provider.Organization,
             ["project"] = snap.Provider.Project, ["repository"] = snap.Provider.Repository,
             ["source"] = snap.Iteration.SourceCommit!, ["target"] = snap.Iteration.TargetCommit!,

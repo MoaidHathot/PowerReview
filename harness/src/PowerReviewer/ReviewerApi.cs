@@ -120,26 +120,30 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
             if (scratch != (profile.Experiments.ScratchRecipes?.ContainsKey(plan.Recipe) == true))
                 throw new InvalidOperationException("The recipe's workspace type has changed.");
             var runner = new ExperimentRunner(module, platform, profile.Experiments, profile.TempDirectory);
-            return await runner.RunAsync(subject, plan, ct);
+            return await runner.RunTrackedAsync(subject, plan, runId, "reproduce", ct, fresh: true);
         }
         variant ??= scratch ? "scratch" : plan?.Edits is { Length: > 0 } ? "variant" : "source";
         if (variant is not ("source" or "base" or "variant" or "scratch") || variant == "variant" && (plan == null || scratch) ||
             variant == "scratch" && !scratch)
             throw new ArgumentException("Choose source, base, or supply the matching experiment for variant or scratch.");
         if (file != null) Playground.LocalPath(".", file);
+        using var artifact = module == null ? null : new PowerReviewArtifactStore(platform, profile.TempDirectory)
+            .Create(subject, runId, "playground", editable: true);
+        var parent = artifact?.Directory ?? profile.TempDirectory;
         string directory, revision;
         if (variant == "scratch")
         {
             revision = ReviewJson.Hash(plan!.Edits);
-            directory = await Playground.CreateScratchAsync(plan.Edits, ct, profile.TempDirectory);
+            directory = await Playground.CreateScratchAsync(plan.Edits, ct, parent);
         }
         else
         {
             var root = module?.Repository(subject) ?? throw new InvalidOperationException("Repository playground needs a local repository.");
             revision = subject.Metadata[variant == "base" ? "base" : "source"];
-            directory = await Playground.CreateAsync(root, revision, variant == "variant" ? plan?.Edits : null, ct, profile.TempDirectory);
+            directory = await Playground.CreateAsync(root, revision, variant == "variant" ? plan?.Edits : null, ct, parent);
         }
-        return new { directory, revision, variant, path = file == null ? null : Playground.LocalPath(directory, file) };
+        artifact?.Retain();
+        return new { directory, revision, variant, artifact_id = artifact?.Id, path = file == null ? null : Playground.LocalPath(directory, file) };
     }
 
     public object Compare(string left, string right)

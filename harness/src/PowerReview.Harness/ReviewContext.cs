@@ -122,7 +122,7 @@ public sealed class ReviewContext : IDisposable
                                 throw new ReviewLimitException("Tool allowance reached. Finish with the available evidence.");
                             }
                             using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, callToken);
-                            var evidence = await ObserveAsync(role, tool.Name, args, linked.Token);
+                            var evidence = await ObserveAsync(role, tool.Name, args, linked.Token, id);
                             reads[evidence.Id] = evidence.Result.Private;
                             return ReviewJson.Write(new { evidence.Id, evidence.Result });
                         })).ToArray() : [];
@@ -157,7 +157,7 @@ public sealed class ReviewContext : IDisposable
         }, ct);
     }
 
-    public async Task<Evidence> ObserveAsync(string role, string name, JsonElement input, CancellationToken ct)
+    public async Task<Evidence> ObserveAsync(string role, string name, JsonElement input, CancellationToken ct, string? assignment = null)
     {
         ct.ThrowIfCancellationRequested();
         var tool = Allowed(role).FirstOrDefault(t => t.Name == name) ?? throw new InvalidOperationException($"Tool '{name}' unavailable to {role}.");
@@ -168,7 +168,7 @@ public sealed class ReviewContext : IDisposable
         var id = ReviewJson.Hash(new { Subject.Snapshot, Header.ConfigurationId, name, input = ReviewJson.Canonical(input),
             nonce = tool.Cache ? null : Guid.NewGuid().ToString() });
         if (Run.Has("evidence/" + id)) return Run.GetEvidence(id);
-        var task = _pending.GetOrAdd(id, _ => new(() => CaptureAsync(id, tool, input.Clone(), ct)));
+        var task = _pending.GetOrAdd(id, _ => new(() => CaptureAsync(id, tool, input.Clone(), assignment ?? role, ct)));
         try { return await task.Value.WaitAsync(ct); }
         finally
         {
@@ -176,7 +176,7 @@ public sealed class ReviewContext : IDisposable
         }
     }
 
-    private async Task<Evidence> CaptureAsync(string id, ReviewTool tool, JsonElement input, CancellationToken ct)
+    private async Task<Evidence> CaptureAsync(string id, ReviewTool tool, JsonElement input, string assignment, CancellationToken ct)
     {
         if (Run.Has("evidence/" + id)) return Run.GetEvidence(id);
         if (tool.Experiment)
@@ -185,10 +185,10 @@ public sealed class ReviewContext : IDisposable
                 throw new ReviewLimitException("Experiment budget exhausted.");
             Emit("experiment", tool.Name);
         }
-        var result = await tool.Execute(input, ct);
+        var result = tool.ExecuteForAssignment == null ? await tool.Execute(input, ct) : await tool.ExecuteForAssignment(assignment, input, ct);
         if (result.Content.Length > Budget.MaxEvidenceChars)
             result = result with { Content = result.Content[..Budget.MaxEvidenceChars] + "\n[truncated]" };
-        var evidence = new Evidence(id, tool.Name, input, result, DateTimeOffset.UtcNow);
+        var evidence = new Evidence(id, tool.Name, input, result, DateTimeOffset.UtcNow, assignment);
         Run.Write("evidence/" + id, evidence);
         Emit("evidence", id);
         return evidence;
