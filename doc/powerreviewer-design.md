@@ -68,3 +68,32 @@ At each gate inspect the change set, run the relevant checks, correct discrepanc
 and commit the working increment. Keep quality comparisons independent: on the same
 comparison withhold peer feedback until reconciliation, then judge unique actionable
 findings, known misses, unsupported claims, duplicates, cost, coverage and duration.
+
+## Implementation results
+
+These are individual fixture runs on Windows, not a model leaderboard. The live
+checks used the installed Copilot runtime and `auto`; repeat runs may differ.
+
+| Check | Observed result |
+|---|---|
+| Two changed C# files: producer emits Unix seconds, consumer compares milliseconds | Both parts reviewed. Four independent observations, one confirmed issue, one local AI draft. Seven assignments, 27 tool calls, 55.1 seconds. |
+| Article containing contradictory 100-item limits | Two observations reconciled to one verified finding. Four assignments, 30.0 seconds. |
+| Consistent 100-item limit, installed tool | One part reviewed, no findings, two assignments, 14.4 seconds. |
+| Deterministic process reviewer repeated on the same local comparison | Second assessment retained the issue, zero additional drafts. |
+| `powerreviewer plan --base c339269 --head 3f10735` | All 97 parts assigned across 22 preliminary slices; no unavailable parts. No model call. |
+| Real .NET trial, same first-element match as the initial probe | Both builds ran in fresh project copies, returned true and measured 10,000 vs one predicate call. The original source was preserved. |
+
+The first live PR run exhausted the tool-turn limit. The small-input planner now
+uses the supplied map directly and the adapter surfaces exhaustion as a review
+limit. The first local .NET trial exposed Windows NuGet's platform discovery
+requirements. The runner now retains discovery variables while redirecting
+per-user state into the trial. The first package-consumer restore required
+mapping the local feed for `PowerReview*` on this machine. A separate .NET 10
+consumer then restored the packed modules, built and ran an embedded plan.
+
+Validation included 384 platform tests, 10 harness tests, the existing CLI/RPC/62-tool
+MCP contract, the new cross-process reviewer contract, and 18 headless Neovim tests
+with a real editable playground. The NuGet download fixture serves an actual
+managed assembly over a controlled HTTP handler. Hosted Azure writes, corporate
+accounts, Docker/Podman execution and comparative accuracy on production PRs were
+not exercised. See [PowerReviewer](../harness/README.md) for repeatable commands.
