@@ -299,6 +299,9 @@ function M.dispatch(name, args, opts)
   local pr = { "--pr-url", s.pr_url }
   local path = selected_file(s)
   local line = vim.fn.line(".")
+  if name == "reviewer" or name == "playground" then
+    return require("power-review.reviewer").dispatch(s, path, args, opts)
+  end
   if name == "dashboard" then
     return dashboard(s)
   end

@@ -558,6 +558,8 @@ local commands = {
 }
 
 for _, name in ipairs({
+  "reviewer",
+  "playground",
   "workspace",
   "workspaces",
   "cockpit",
@@ -657,9 +659,11 @@ vim.api.nvim_create_user_command("PowerReview", function(cmd_opts)
 end, {
   nargs = "*",
   range = true,
-  complete = function(arg_lead)
+  complete = function(arg_lead, line)
     local matches = {}
-    for _, name in ipairs(subcommand_names) do
+    local names = line:match("PowerReview%s+reviewer%s+") and require("power-review.reviewer").actions
+      or subcommand_names
+    for _, name in ipairs(names) do
       if name:find(arg_lead, 1, true) == 1 then
         table.insert(matches, name)
       end

@@ -42,6 +42,8 @@ table.insert(tests, {
       vim.cmd("tcd " .. vim.fn.fnameescape(repo))
       pr.setup({
         cli = { executable = { "dotnet", dll }, persistent = true },
+        reviewer = vim.env.POWERREVIEW_TEST_REVIEWER
+          and { executable = { "dotnet", vim.env.POWERREVIEW_TEST_REVIEWER } },
         remember_layout = false,
         notifications = { enabled = false },
         watcher = { debounce_ms = 20 },
@@ -92,6 +94,26 @@ table.insert(tests, {
       end, "RPC diff did not open")
       assert(vim.api.nvim_get_current_line() == "  staged", "Diff incorrectly read working tree")
       assert(pr.get_current_session().id == staged.id)
+      if vim.env.POWERREVIEW_TEST_REVIEWER then
+        local diff_tab = vim.api.nvim_get_current_tabpage()
+        local diff_buf = vim.api.nvim_get_current_buf()
+        vim.cmd("PowerReview playground")
+        wait(function()
+          return vim.b.power_reviewer_playground ~= nil
+        end, "reviewer did not pin and open a playground")
+        local preview = vim.b.power_reviewer_playground
+        local trial = vim.api.nvim_get_current_buf()
+        assert(preview.file == "space here.txt" and preview.source == staged.source_commit)
+        assert(vim.bo.modifiable and vim.api.nvim_get_current_line() == "  staged")
+        vim.api.nvim_buf_set_lines(0, 0, -1, false, { "trial" })
+        vim.cmd("write")
+        assert(vim.fn.readfile(repo .. "/space here.txt")[1] == "  working", "trial changed the checkout")
+        assert(vim.api.nvim_buf_get_lines(diff_buf, 0, 1, false)[1] == "  staged", "trial changed pinned code")
+        vim.cmd("tabclose")
+        vim.api.nvim_set_current_tabpage(diff_tab)
+        vim.api.nvim_buf_delete(trial, { force = true })
+        vim.fn.delete(preview.directory, "rf")
+      end
       vim.cmd("PowerReview diagnostics")
       assert(#vim.diagnostic.get(vim.api.nvim_win_get_buf(diff.get_current().left)) == 1)
       diff.close()

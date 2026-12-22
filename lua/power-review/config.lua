@@ -29,6 +29,9 @@ local function defaults()
       },
     },
 
+    -- Optional, separately installed review harness. Also accepts an argv prefix.
+    reviewer = { executable = "powerreviewer" },
+
     -- UI configuration
     ui = {
       files = {

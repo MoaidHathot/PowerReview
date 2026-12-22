@@ -42,6 +42,19 @@ jobs:
         timeout-minutes: 3
         run: python ../tests/client_contract.py src/PowerReview.Cli/bin/Release/net10.0/PowerReview.Cli.dll
 
+      - name: Build PowerReviewer and the SDK
+        run: dotnet build ../harness/PowerReviewer.slnx -c Release
+
+      - name: Test review strategies, execution, and sources
+        run: dotnet test ../harness/PowerReviewer.slnx -c Release --no-build
+
+      - name: Exercise PowerReviewer across Git, MCP, RPC, and PowerReview
+        timeout-minutes: 4
+        run: python ../tests/reviewer_contract.py src/PowerReview.Cli/bin/Release/net10.0/PowerReview.Cli.dll ../harness/src/PowerReviewer/bin/Release/net10.0/PowerReviewer.dll
+
+      - name: Pack the harness and reviewer tool
+        run: dotnet pack ../harness/PowerReviewer.slnx -c Release --no-build -o ../harness/artifacts
+
       - name: Measure warm client workloads
         if: github.ref == 'refs/heads/main'
         timeout-minutes: 4

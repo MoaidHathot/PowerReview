@@ -53,6 +53,9 @@ jobs:
       - name: Build the real client contract
         run: dotnet build cli/src/PowerReview.Cli -c Release
 
+      - name: Build PowerReviewer for the playground contract
+        run: dotnet build harness/src/PowerReviewer -c Release
+
       - name: Install Nui for panel regression tests
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,5 +67,6 @@ jobs:
       - name: Run Neovim integration tests
         env:
           POWERREVIEW_TEST_CLI: ${{ github.workspace }}/cli/src/PowerReview.Cli/bin/Release/net10.0/PowerReview.Cli.dll
+          POWERREVIEW_TEST_REVIEWER: ${{ github.workspace }}/harness/src/PowerReviewer/bin/Release/net10.0/PowerReviewer.dll
           POWERREVIEW_TEST_NUI: ${{ github.workspace }}/.test-nui
         run: nvim --headless -u tests/minimal_init.lua -i NONE -l tests/nvim/run.lua
