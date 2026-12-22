@@ -627,6 +627,17 @@ html[data-theme='dark'] .teal {
   border-top: 1px solid #ffffff14;
   margin: 14px 8px 8px;
 }
+.repo-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.repo-heading button {
+  width: auto;
+  padding: 5px 7px;
+  font-size: 11px;
+  color: #baafff;
+}
 .repos {
   overflow-y: auto;
   min-height: 42px;

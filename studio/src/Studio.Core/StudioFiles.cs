@@ -5,8 +5,39 @@ namespace PowerReviewer.Studio;
 
 public sealed record Defaults(string? Workspace = null, string[]? Projects = null, int Concurrency = 2,
     int RefreshMinutes = 5, string? ReviewerConfig = null, string? OpenCodeConfig = null, string[]? Connections = null,
-    Dictionary<string, string>? Repositories = null, string? Theme = null);
-public sealed record Preferences(string[] Projects, int Concurrency, int RefreshMinutes, string[] Connections, string Theme);
+    Dictionary<string, string>? Repositories = null, string? Theme = null, InboxRepositories? InboxRepositories = null);
+public sealed record Preferences(string[] Projects, int Concurrency, int RefreshMinutes, string[] Connections, string Theme,
+    InboxRepositories? InboxRepositories = null);
+
+// Studio's inbox is a view over shared PowerReview discovery and saved sessions.
+// Keys include the project and organization (or the full Azure Server collection).
+public sealed class InboxRepositories
+{
+    private readonly HashSet<string> _keys = new(StringComparer.OrdinalIgnoreCase);
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string[]? Include { get; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string[]? Exclude { get; }
+
+    public InboxRepositories(string[]? include = null, string[]? exclude = null)
+    {
+        if (include != null && exclude != null)
+            throw new ArgumentException("Use either include or exclude for inbox_repositories.");
+        foreach (var raw in include ?? exclude ?? [])
+        {
+            var key = raw?.Trim() ?? "";
+            var server = key.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+            var parts = (server ? key[8..] : key).Split('/', StringSplitOptions.TrimEntries);
+            if ((server ? parts.Length < 3 : parts.Length != 3) || parts.Any(string.IsNullOrEmpty) ||
+                key.IndexOfAny(['\\', '?', '#']) >= 0 || parts.Contains("_git", StringComparer.OrdinalIgnoreCase))
+                throw new ArgumentException("Enter inbox repositories as organization/project/repository or https://server/collection/project/repository.");
+            _keys.Add((server ? "https://" : "") + string.Join('/', parts));
+        }
+        if (include != null) Include = [.. _keys];
+        else Exclude = [.. _keys];
+    }
+
+    public bool Shows(string key) => _keys.Contains(key) == (Include != null);
+}
+
 public sealed record Visit(string? Source, int? Iteration, string At, bool Saved = false);
 public sealed record Document(string Address, string Path, string Title, string Version, string Updated);
 public sealed record Message(string Id, string Speaker, string Text, DateTimeOffset At, string? Run = null,
@@ -52,9 +83,11 @@ public sealed class StudioFiles
         Reviewer = Reviewer with { Profiles = profiles };
         DirectoryPath = Path.Combine(ConfigLoader.GetWorkspaceDir(Platform), "studio");
         Directory.CreateDirectory(DirectoryPath);
-        Settings = Read("preferences", new Preferences(Defaults.Projects ?? [], Math.Clamp(Defaults.Concurrency, 1, 12),
+        var saved = Read("preferences", new Preferences(Defaults.Projects ?? [], Math.Clamp(Defaults.Concurrency, 1, 12),
             Math.Clamp(Defaults.RefreshMinutes, 0, 1440), Defaults.Connections ?? Reviewer.OpenCodeServers ?? PowerReview.Harness.Sources.OpenCodeSources.Known,
             Defaults.Theme ?? "light"));
+        // Preferences written by earlier releases inherit the new setting from studio.json.
+        Settings = saved with { InboxRepositories = saved.InboxRepositories ?? Defaults.InboxRepositories ?? new() };
     }
 
     public Preferences Set(Preferences settings, Defaults? defaults = null)
@@ -65,8 +98,10 @@ public sealed class StudioFiles
             throw new ArgumentException("Enter projects as organization/project or https://server/collection/project.");
         lock (_gate)
         {
+            settings = settings with { InboxRepositories = settings.InboxRepositories ?? Settings.InboxRepositories };
             if (defaults != null) SaveConfig(defaults with { Projects = settings.Projects, Concurrency = settings.Concurrency,
-                RefreshMinutes = settings.RefreshMinutes, Connections = settings.Connections, Theme = settings.Theme });
+                RefreshMinutes = settings.RefreshMinutes, Connections = settings.Connections, Theme = settings.Theme,
+                InboxRepositories = settings.InboxRepositories });
             Write("preferences", settings);
             return Settings = settings;
         }

@@ -27,7 +27,8 @@ public sealed partial class StudioDesk
         {
             case "init": return await InitAsync();
             case "settings":
-                _files.Set(Value<Preferences>(p, "settings"), p.TryGetProperty("defaults", out _) ? Value<Defaults>(p, "defaults") : null);
+                _files.Set(Value<Preferences>(p, "settings"), p.TryGetProperty("defaults", out var defaults) && defaults.ValueKind != JsonValueKind.Null
+                    ? Value<Defaults>(p, "defaults") : null);
                 _queue.Pump();
                 return await InitAsync();
             case "connect": return await ProbeAsync(Id(), Flag(p,"interactive"), ct);

@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Settings** show the running version. From a local checkout with the published 0.3.2 payload, close any previous Studio window and run:
+The title bar and **Settings** show the running version. From a local checkout with the published 0.3.3 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.3.2\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.3.3\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -31,6 +31,12 @@ The title bar and **Settings** show the running version. From a local checkout w
 5. **Discuss** brings together published threads and the selected PowerReview workspace's drafts, regardless of workflow. Filter by **To me**, **Other replies**, **My resolved**, **Won’t fix**, or file. The arrows jump between comments. Drag a card by its grip to keep it over the code. Its marker and return control stay behind. **Reset layout** is visual only. **Details** includes the PR description, linked work items, reviewers, checks, workflow assessments, discarded drafts and timeline.
 6. **Approve** on a draft marks it ready locally. **Edited** shows the original and subsequent wording. **Unapprove** returns an approved item to editing. A reply, like/unlike, or thread status change is also a draft. For an outdated draft select the current passage to re-anchor and review it again. **Submit review** lets you approve drafts and select the exact items to publish. **Vote** is independent, with approve, approve with suggestions, wait for author, reject and reset. Review the selected PR before confirming either operation.
 7. The back arrow exits the review and keeps saved drafts. The bookmark saves a session for later. The trash button in the list removes a local session after confirmation, including Studio notes and conversations, and follows PowerReview's cleanup rules. Original files, published threads and separate PowerReviewer investigation records are retained. Local reviews have no publication or voting controls.
+
+## Choosing inbox repositories
+
+Click **Manage** next to **Repositories** in the sidebar, or open **Preferences → Inbox repositories**. Uncheck a repository and click **Save preferences** to hide its PRs, including required reviews and unread replies. Check it again to restore them. Use **Hide by name** to enter a project and repository before its first PR appears.
+
+By default, new repositories appear automatically. To see only a few, choose **Hide all**, then check the ones you want or use **Show by name**. **Show all** restores the default. The setting applies to this workspace's Inbox, its counts and repository shortcuts. You can still use **Ctrl+K** to open or queue any PR by URL or number. **My pull requests**, **Saved**, **Review history** and the review queue remain available.
 
 ## Working with PowerReviewer
 
@@ -71,6 +77,7 @@ Studio looks for `studio.json` beside `powerreview.json` and `powerreviewer.json
 All `studio.json` fields can be set from **Preferences**. The **Startup & paths** tab manages the default workspace, reviewer and OpenCode config files and repository mappings. Select **Save all tabs as startup defaults in studio.json** to write the complete file as formatted JSON. Paths and startup workspace apply at the next launch. Ordinary preferences apply to this workspace without writing dotfiles.
 
 - `projects`: Azure `organization/project` strings or `https://server/collection/project`. Empty uses PowerReview profiles, subscriptions and existing sessions. Add a project in Preferences if your inbox is empty on a new machine.
+- `inbox_repositories`: Use `{"exclude": ["contoso/Commerce/Inventory"]}` to hide listed repositories, or `{"include": ["contoso/Commerce/Orders"]}` to show only those listed. Keys are case-insensitive `organization/project/repository` names (or `https://server/collection/project/repository`). The default is `{"exclude": []}`. An empty `include` hides all repositories. These choices filter Studio's view of PowerReview discovery and saved sessions.
 - `repositories`: PowerReview repository keys to checkout paths. Optional `reviewer_config` and `open_code_config` select explicit files. Paths in `studio.json` are relative to its directory.
 - `refresh_minutes`: 0 for manual refresh or up to 1440. **F5** refreshes the visible inbox or review. `concurrency`: 1–12 simultaneous subjects per workspace. `theme`: `light` or `dark`. Preferences saved in the UI override these defaults per workspace.
 - `connections`: allowed OpenCode sources. The global `opencode/opencode.json` (or `.jsonc`) is read under `XDG_CONFIG_HOME` or `~/.config`; `POWERREVIEWER_OPENCODE_CONFIG` can override it. Studio reads the V2 `mcp.servers` definitions, supports `{env:NAME}`, and does not load a PR checkout's connector configuration. A reviewer's `open_code_servers` can further limit the selection. `[]` disables imported tools.

@@ -60,8 +60,16 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   return state
 }
 
+export type InboxRepositories = { include?: string[]; exclude?: string[] }
+
+export function repositoryVisibility(rules?: InboxRepositories) {
+  const keys = new Set((rules?.include ?? rules?.exclude ?? []).map((k) => k.toLowerCase()))
+  return (key: string) => keys.has(key.toLowerCase()) === (rules?.include != null)
+}
+
 export type Settings = {
   projects: string[]
+  inbox_repositories: InboxRepositories
   concurrency: number
   refresh_minutes: number
   theme: string
@@ -124,6 +132,7 @@ export type Setup = {
 export type Inbox = {
   items: any[]
   sessions: any[]
+  available_repositories: string[]
   documents: any[]
   visits: Record<string, any>
   states: Record<string, string>
@@ -144,6 +153,7 @@ export type Row = {
   number?: number
   author: string
   repo: string
+  repositoryKey: string
   project: string
   status: string
   reasons: string[]
@@ -304,6 +314,8 @@ export type View = {
 
 export function rows(data: Inbox): Row[] {
   const all = new Map<string, Row>()
+  const key = (r: { organization: string; project: string; repository: string }) =>
+    `${r.organization.replace(/\/+$/, '')}/${r.project}/${r.repository}`
   for (const s of data.sessions) {
     const v = data.visits[s.pr_url]
     all.set(s.pr_url, {
@@ -311,6 +323,7 @@ export function rows(data: Inbox): Row[] {
       title: s.pr_title,
       number: s.pr_id,
       repo: s.repository,
+      repositoryKey: s.provider_type === 'local' ? '' : key(s),
       author: s.author || '',
       project: s.project,
       reasons: [],
@@ -340,6 +353,7 @@ export function rows(data: Inbox): Row[] {
       title: pr.title,
       number: pr.id,
       repo: pr.repository,
+      repositoryKey: key(pr),
       project: pr.project,
       author: pr.author,
       reasons: pr.reasons,
@@ -370,6 +384,7 @@ export function rows(data: Inbox): Row[] {
       url: doc.address,
       title: doc.title,
       repo: 'Local file',
+      repositoryKey: '',
       project: doc.path,
       author: 'You',
       status: 'private',

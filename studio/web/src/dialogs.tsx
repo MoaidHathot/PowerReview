@@ -24,6 +24,7 @@ import {
 } from './api'
 import { Modal } from './ui'
 import { ModelPicker } from './model-picker'
+import { RepositorySettings } from './inbox-repositories'
 
 export function OpenDialog({
   setup,
@@ -481,11 +482,13 @@ export function ReviewDialog({
 
 export function SettingsDialog({
   setup,
+  repositories,
   update,
   close,
   initial,
 }: {
   setup: Setup
+  repositories: string[]
   update: (s: Setup) => void
   close: () => void
   initial: string
@@ -498,6 +501,7 @@ export function SettingsDialog({
   const [startup, configure] = useState<Defaults>(setup.defaults)
   const [repos, setRepos] = useState(() => Object.entries(setup.defaults.repositories || {}))
   const [persist, setPersist] = useState(false)
+  const projects = config.projects.map((x) => x.trim()).filter(Boolean)
   function changeDefaults(value: Partial<Defaults>) {
     configure((old) => ({ ...old, ...value }))
     setPersist(true)
@@ -540,7 +544,7 @@ export function SettingsDialog({
       const clean = (s?: string) => s?.trim() || undefined
       update(
         await api('settings', {
-          settings: { ...config, projects: config.projects.map((x) => x.trim()).filter(Boolean) },
+          settings: { ...config, projects },
           defaults: persist
             ? {
                 workspace: clean(startup.workspace),
@@ -563,6 +567,12 @@ export function SettingsDialog({
         <button className={page === 'settings' ? 'selected' : ''} onClick={() => changePage('settings')}>
           Workspace
         </button>
+        <button
+          className={page === 'repositories' ? 'selected' : ''}
+          onClick={() => changePage('repositories')}
+        >
+          Inbox repositories
+        </button>
         <button className={page === 'sources' ? 'selected' : ''} onClick={() => changePage('sources')}>
           Connections · {setup.sources.length}
         </button>
@@ -571,7 +581,14 @@ export function SettingsDialog({
         </button>
       </div>
       <div className="settings-body" key={page}>
-        {page === 'defaults' ? (
+        {page === 'repositories' ? (
+          <RepositorySettings
+            repositories={repositories}
+            projects={projects.length ? projects : setup.projects}
+            rules={config.inbox_repositories}
+            change={(inbox_repositories) => edit({ inbox_repositories })}
+          />
+        ) : page === 'defaults' ? (
           <>
             <label>
               Startup workspace
@@ -656,7 +673,7 @@ export function SettingsDialog({
               </div>
             ))}
             <small>
-              Use absolute paths or paths relative to studio.json. Workspace, file paths and repository changes
+              Use absolute paths or paths relative to studio.json. Workspace, file paths and checkout changes
               take effect at next launch.
             </small>
             <div className="path-box">{setup.config_path}</div>

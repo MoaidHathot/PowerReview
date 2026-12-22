@@ -5,6 +5,7 @@ import mimetypes
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -162,7 +163,7 @@ def seed_azure(s,folder):
     return url
 
 
-def browser(desk, url, doc, output, after=False, recovery=False):
+def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
     from playwright.sync_api import sync_playwright
     remote=[]
     def call(msg):
@@ -204,6 +205,10 @@ def browser(desk, url, doc, output, after=False, recovery=False):
             page.goto('https://studio.powerreview.local/index.html')
             page.locator('.sidebar').wait_for()
             assert page.locator('.version-tag').inner_text()=='v'+desk.request('init')['version']
+            if scenario:
+                scenario(page,click,screen)
+                assert not errors,errors
+                return
             if recovery:
                 page.locator('.sidebar button',has_text='Review queue').click()
                 click('Resume / retry…');page.get_by_text('2 saved steps available',exact=True).wait_for()
@@ -374,6 +379,111 @@ def wait_job(desk, key, timeout=30):
         if job['state'] not in ('queued','running'):return job
         time.sleep(.1)
     raise AssertionError('Job did not finish: '+key)
+
+
+def repository_ui(page,click,screen):
+    def row(number):return page.locator('.subject').filter(has_text='#'+str(number))
+    def visible(key):return page.get_by_label('Show '+key+' in inbox',exact=True)
+    row(4569).wait_for()
+    assert not row(4242).count() and not row(4567).count()
+    assert page.locator('.metric b').all_inner_texts()[:3]==['3','0','0']
+    click('My pull requests');row(4568).wait_for()
+    click('Saved');row(4242).wait_for()
+    click('Review history');row(4242).wait_for()
+    page.locator('.sidebar button',has_text='Inbox').first.click()
+    click('Manage')
+    assert not visible('example/team/Commerce').is_checked()
+    assert visible('example/other/Commerce').is_checked()
+    screen('inbox-repositories')
+    visible('example/team/Commerce').check();click('Save preferences')
+    row(4242).wait_for();row(4567).wait_for()
+    page.get_by_label('Select visible reviews').check()
+    click('Preferences');click('Inbox repositories')
+    visible('example/team/Commerce').uncheck()
+    page.get_by_label('Search repositories').fill('Inventory')
+    click('Hide by name');page.get_by_label('Azure project',exact=True).fill('example/team')
+    assert page.get_by_label('Repository name').input_value()=='Inventory'
+    page.set_viewport_size(dict(width=950,height=620));screen('hide-by-name')
+    click('Hide repository');assert not visible('example/team/Inventory').is_checked()
+    page.get_by_label('Save all tabs').check();click('Save preferences & studio.json')
+    row(4242).wait_for(state='detached');assert not row(4567).count()
+    assert not page.get_by_text('Review selected',exact=True).count()
+    page.reload();row(4569).wait_for();click('Manage')
+    assert not visible('example/team/Inventory').is_checked()
+    click('Hide all');visible('example/team/Orders').check();click('Save preferences')
+    row(4570).wait_for(state='detached');assert page.locator('.subject').count()==1
+    assert page.locator('.repos button').all_inner_texts()==['Orders']
+    click('Open review');page.get_by_placeholder('Paste a link or type #12345').fill('#4242')
+    click('Queue instead');page.get_by_text('Run PowerReviewer',exact=True).wait_for();click('Cancel')
+    click('Open review');page.get_by_placeholder('Paste a link or type #12345').fill('https://example.visualstudio.com/team/_git/Commerce/pullrequest/4242')
+    click('Open pull request');page.get_by_title('Close PR view').click()
+    row(4569).wait_for();assert not row(4242).count()
+
+
+def inbox_contract(root,env):
+    """Exercise a real workspace, saved session and cached Azure discovery, offline."""
+    work=root/'inbox-test';cfg=work/'PowerReview';studio=cfg/'studio'
+    for folder in [studio,cfg/'sessions',cfg/'discovery']:folder.mkdir(parents=True)
+    shutil.copy(root/'PowerReview/sessions/azdo_example_team_commerce_4242.json',cfg/'sessions')
+    shutil.copy(root/'PowerReview/powerreviewer.json',cfg)
+    env=dict(env,XDG_DATA_HOME=str(work),XDG_CONFIG_HOME=str(work),STUDIO_TEST_OFFLINE='')
+    (cfg/'powerreview.json').write_text(json.dumps(dict(auth=dict(azdo=dict(method='pat',pat_env_var='STUDIO_TEST_OFFLINE')))))
+    projects=['example/team','example/other','another/team']
+    legacy=dict(projects=projects,connections=[],theme='dark',concurrency=1,refresh_minutes=0)
+    (studio/'preferences.json').write_text(json.dumps(legacy))
+    (cfg/'studio.json').write_text(json.dumps(dict(inbox_repositories=dict(exclude=[' EXAMPLE/team/COMMERCE ','example/team/Commerce']),repositories={'Commerce':'../../Orders'})))
+    counts={}
+    def pr(number,repo,scope=projects[0],reasons=('team',),unread=0):
+        org,project=scope.split('/')
+        url=f'https://dev.azure.com/{scope}/_git/{repo}/pullrequest/{number}'
+        counts[url]=dict(commit='abc',count=7)
+        return dict(Url=url,Organization=org,Project=project,Repository=repo,Id=number,Title=f'Review {repo} in {project}',Author='Alex',
+            Created='2026-10-15T15:00:00Z',MyId='me',Reasons=reasons,Unread=unread,Commit='abc')
+    items=[pr(4567,'Commerce',reasons=['required','rereview'],unread=5),pr(4568,'Commerce',reasons=['mine']),
+           pr(4569,'Orders'),pr(4570,'Commerce',projects[1]),pr(4571,'Commerce',projects[2])]
+    db=cfg/'discovery/inbox.db'
+    with sqlite3.connect(db) as con:
+        con.execute('CREATE TABLE projects(channel,org COLLATE NOCASE,project COLLATE NOCASE,owner,version,snapshot,PRIMARY KEY(channel,org,project))')
+        for scope in projects:
+            org,project=scope.split('/')
+            snap=dict(Organization=org,Project=project,Owner='me',Version=1,Items={r['Id']:r for r in items if (r['Organization'],r['Project'])==(org,project)})
+            con.execute('INSERT INTO projects VALUES(?,?,?,?,?,?)',('default',org,project,'me',1,json.dumps(snap)))
+    con.close()
+    (studio/'iteration-counts.json').write_text(json.dumps(counts))
+    url='https://dev.azure.com/example/team/_git/Commerce/pullrequest/4242'
+    d=Desk(env)
+    try:
+        settings=d.request('init')['settings']
+        assert settings['inbox_repositories']=={'exclude':['EXAMPLE/team/COMMERCE']}
+        assert d.request('resolve',reference='#4242')==url and d.request('open',url=url)['session']['pull_request']['id']==4242
+        d.request('save',url=url,value=True)
+        for refresh in (False,True):
+            feed=d.request('inbox',refresh=refresh)
+            assert {i['id'] for i in feed['items']}=={4568,4569,4570,4571},feed['warnings']
+            assert len(feed['available_repositories'])==4 and len(feed['iterations'])==3
+            assert len(feed['sessions'])==1 and feed['visits'][url]['saved']
+            if refresh:assert all(i['stale'] for i in feed['items'])
+        for invalid in [dict(exclude=['Commerce']),dict(include=[],exclude=[])]:
+            try:d.request('settings',settings=dict(legacy,inbox_repositories=invalid));assert False
+            except ValueError as e:assert 'inbox' in str(e).lower()
+        d.request('settings',settings=dict(legacy,inbox_repositories=dict(include=[])))
+        assert not d.request('inbox_iterations')
+        assert [i['id'] for i in d.request('inbox')['items']]==[4568]
+        d.request('settings',settings=settings)
+        if '--browser' in sys.argv:
+            browser(d,url,None,CAPTURES,scenario=repository_ui)
+            defaults=json.loads((cfg/'studio.json').read_text())
+            assert defaults['repositories']=={'Commerce':'../../Orders'}
+            assert defaults['inbox_repositories']==dict(exclude=['example/team/Commerce','example/team/Inventory'])
+        else:d.request('settings',settings=dict(legacy,inbox_repositories=dict(include=['example/team/Orders'])))
+    finally:d.close()
+    d=Desk(env)
+    try:
+        assert d.request('init')['settings']['inbox_repositories']==dict(include=['example/team/Orders'])
+        assert {i['id'] for i in d.request('inbox')['items']}=={4568,4569}
+        d.request('settings',settings=dict(legacy,inbox_repositories=dict(exclude=[])))
+        assert len(d.request('inbox')['items'])==5
+    finally:d.close()
 
 
 def recovery_contract(root, env):
@@ -585,6 +695,7 @@ def main():
             d.request('discard',url=doc['address']);assert document.exists()
             assert not d.request('conversation',url=doc['address'],topic='selection')
         finally:d.close()
+        inbox_contract(root,env)
         recovery_contract(root,env)
         print('Studio contract passed: real Git, pinned iterations, local notes, delegates, evidence, C# experiment, concurrent queue, restart, discard and checkpoint recovery.')
 

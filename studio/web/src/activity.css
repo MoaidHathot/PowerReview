@@ -185,6 +185,52 @@
 .config-row > input {
   max-width: 40%;
 }
+.repo-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.repo-controls .inline-field {
+  color: var(--muted);
+  height: 38px;
+}
+.repo-controls input {
+  color: var(--ink);
+}
+.repo-add .config-row button {
+  height: 39px;
+}
+.settings-body .repo-options {
+  flex-shrink: 1;
+  min-height: 68px;
+  max-height: 40vh;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.repo-options .check {
+  gap: 12px;
+  padding: 9px 14px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.repo-options .check + .check {
+  border-top: 1px solid var(--line);
+}
+.repo-options .check:hover {
+  background: var(--wash);
+}
+.repo-options .check:has(:checked) b {
+  color: var(--ink);
+}
+.repo-options small {
+  display: block;
+  font-weight: 420;
+}
+.repo-options p {
+  padding: 22px;
+  text-align: center;
+}
 .specialist-controls label {
   min-width: 46%;
 }

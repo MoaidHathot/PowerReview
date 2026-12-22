@@ -54,6 +54,12 @@ public sealed partial class StudioDesk : IAsyncDisposable
             .Select(s => s.Organization + "/" + s.Project).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
+    private static string RepositoryKey(string organization, string project, string name) => $"{organization.TrimEnd('/')}/{project}/{name}";
+    private static string RepositoryKey(InboxItem i) => RepositoryKey(i.Organization, i.Project, i.Repository);
+    private static string RepositoryKey(SessionSummary s) => RepositoryKey(s.Organization, s.Project, s.Repository);
+    private bool ShowInInbox(InboxItem i) => Settings.InboxRepositories?.Shows(RepositoryKey(i)) != false;
+    private bool ShowInInbox(SessionSummary s) => Settings.InboxRepositories?.Shows(RepositoryKey(s)) != false;
+
     private async Task<object> InitAsync()
     {
         await using var personal = _files.Reviewer.Sources();
@@ -113,7 +119,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 foreach (var url in open) states.Remove(url);
                 // Discovery identifies candidate activity; PowerReview owns durable
                 // reply classification. Update only sessions with new activity.
-                var changes = items.Where(i => !i.Stale && known.TryGetValue((i.Organization.ToUpperInvariant(), i.Id), out var saved) &&
+                var changes = items.Where(i => !i.Stale && ShowInInbox(i) && known.TryGetValue((i.Organization.ToUpperInvariant(), i.Id), out var saved) &&
                     (i.Commit != null && saved.Source != i.Commit || DateTimeOffset.TryParse(i.LatestActivity, out var latest) &&
                      (!DateTimeOffset.TryParse(saved.SyncedAt, out var updated) || latest > updated))).Take(24).ToList();
                 await Parallel.ForEachAsync(changes, new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = ct }, async (item, token) =>
@@ -122,6 +128,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
                     await gate.WaitAsync(token);
                     try
                     {
+                        if (!ShowInInbox(item)) return;
                         using var reader = new PullRequestModule(Platform);
                         var sync = await reader.Reviews.SyncAsync(item.Url, token);
                         if (sync.Warning != null) lock (warnings) warnings.Add($"#{item.Id}: {sync.Warning}");
@@ -131,7 +138,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 });
                 if (changes.Count > 0) sessions = _sessions.List();
                 var candidates = sessions.Where(s => s.ProviderType == ProviderType.AzDo && s.PrStatus == PullRequestStatus.Active &&
-                    !open.Contains(s.PrUrl) && states.GetValueOrDefault(s.PrUrl) != "completed" &&
+                    ShowInInbox(s) && !open.Contains(s.PrUrl) && states.GetValueOrDefault(s.PrUrl) != "completed" &&
                     (scopes.Length == 0 || scopes.Contains($"{s.Organization}/{s.Project}", StringComparer.OrdinalIgnoreCase)))
                     .OrderByDescending(s => s.UpdatedAt).ToArray();
                 if (_statusOffset >= candidates.Length) _statusOffset = 0;
@@ -141,6 +148,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 {
                     try
                     {
+                        if (!ShowInInbox(s)) return;
                         var resolved = await _inbox.ResolveByIdAsync(s.Organization, s.PrId, token);
                         lock (states) states[s.PrUrl] = resolved.Status;
                     }
@@ -148,11 +156,20 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 });
                 _files.Write("remote-status", states);
             }
-            _lastInbox = items.ToArray();
+            // Keep the full choice of repositories even in include-only mode. Discovery's
+            // cache is shared with other clients; the filter belongs to Studio alone.
+            var availableRepositories = items.Select(RepositoryKey)
+                .Concat(sessions.Where(s => s.ProviderType == ProviderType.AzDo).Select(RepositoryKey))
+                .Concat(Platform.Discovery.Repositories.Select(r => RepositoryKey(r.Organization, r.Project, r.Repository)))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var visible = items.Where(ShowInInbox).ToArray();
+            _lastInbox = visible;
             var counts = _files.Read<Dictionary<string, IterationCount>>("iteration-counts", []);
-            var iterations = items.Where(i => counts.TryGetValue(i.Url, out var count) && count.Commit == i.Commit)
+            var iterations = visible.Where(i => counts.TryGetValue(i.Url, out var count) && count.Commit == i.Commit)
                 .ToDictionary(i => i.Url, i => counts[i.Url].Count);
-            return new { items, sessions, visits = _files.Visits, documents = _files.Documents.Values, states, iterations,
+            // My pull requests still needs authored items. History and Saved need every session.
+            items.RemoveAll(i => !ShowInInbox(i) && !i.Reasons.Any(r => r is "mine" or "author" or "authored"));
+            return new { items, sessions, availableRepositories, visits = _files.Visits, documents = _files.Documents.Values, states, iterations,
                 refreshed = refresh, warnings = warnings.Distinct().ToArray() };
         }
         finally { _refresh.Release(); }
@@ -162,7 +179,8 @@ public sealed partial class StudioDesk : IAsyncDisposable
     // force a full refresh for each card. Reuse counts while the PR tip matches.
     private async Task<object> InboxIterationsAsync(CancellationToken ct)
     {
-        var inbox = _lastInbox;
+        // A settings save may race an in-flight inbox or iteration refresh.
+        var inbox = _lastInbox.Where(ShowInInbox).ToArray();
         var counts = _files.Read<Dictionary<string, IterationCount>>("iteration-counts", []);
         var needed = inbox.Where(i => !i.Stale && (i.Commit == null || !counts.TryGetValue(i.Url, out var count) || count.Commit != i.Commit)).ToList();
         var connections = new AzureConnections(Platform, new AuthResolver(Platform.Auth));
@@ -175,6 +193,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
             {
                 try
                 {
+                    if (!ShowInInbox(pr)) return;
                     var azure = connections.Connect(pr.Organization, pr.Project, pr.Repository, auth);
                     var history = await azure.IterationsAsync(pr.Id, token);
                     if (history.Count > 0 && (pr.Commit == null || history[^1].SourceCommit == pr.Commit))
@@ -184,7 +203,8 @@ public sealed partial class StudioDesk : IAsyncDisposable
             });
         }
         if (needed.Count > 0) _files.Write("iteration-counts", counts);
-        return inbox.Where(i => counts.TryGetValue(i.Url, out var n) && n.Commit == i.Commit).ToDictionary(i => i.Url, i => counts[i.Url].Count);
+        return inbox.Where(i => ShowInInbox(i) && counts.TryGetValue(i.Url, out var n) && n.Commit == i.Commit)
+            .ToDictionary(i => i.Url, i => counts[i.Url].Count);
     }
 
     private async Task<string> ResolveAsync(string reference, string? organization, CancellationToken ct)

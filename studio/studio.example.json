@@ -1,6 +1,7 @@
 {
   "workspace": "default",
   "projects": [],
+  "inbox_repositories": { "exclude": [] },
   "refresh_minutes": 5,
   "concurrency": 2,
   "theme": "light",

@@ -37,6 +37,7 @@ import {
   report,
   notify,
   rows,
+  repositoryVisibility,
   active,
   ago,
   pretty,
@@ -55,7 +56,15 @@ import './review.css'
 import './activity.css'
 
 const Cockpit = lazy(() => import('./cockpit'))
-const empty: Feed = { items: [], sessions: [], visits: {}, documents: [], states: {}, warnings: [] }
+const empty: Feed = {
+  items: [],
+  sessions: [],
+  available_repositories: [],
+  visits: {},
+  documents: [],
+  states: {},
+  warnings: [],
+}
 const nav = [
   ['Inbox', Inbox],
   ['My pull requests', GitPullRequest],
@@ -261,9 +270,18 @@ function App() {
     setFeed((f) => ({ ...f, visits: { ...f.visits, [row.url]: v } }))
     if (!row.session) refresh(false)
   }
+  // Saved sessions can contribute rows even when a PR isn't in discovery. Apply
+  // the current preference after the merge, including during a remote refresh.
+  const rules = setup?.settings.inbox_repositories
+  const visible = repositoryVisibility(rules)
   const inbox = all.filter(
-    (r) => !r.local && !r.mine && (!['completed', 'abandoned'].includes(r.status) || r.unread > 0),
+    (r) =>
+      !r.local &&
+      !r.mine &&
+      visible(r.repositoryKey) &&
+      (!['completed', 'abandoned'].includes(r.status) || r.unread > 0),
   )
+  const restricted = rules?.include != null || !!rules?.exclude?.length
   const source =
     page === 'My pull requests'
       ? all.filter((r) => r.mine)
@@ -296,7 +314,8 @@ function App() {
     )
   const queuePage = page === 'Review queue'
   const tracked = jobs.find((j) => j.id === tracking)
-  const removable = list.filter((r) => selected.includes(r.url) && r.session)
+  const picked = list.filter((r) => selected.includes(r.url))
+  const removable = picked.filter((r) => r.session)
   const close = () => modal('')
   if (error)
     return (
@@ -379,9 +398,14 @@ function App() {
               </button>
             ))}
             <div className="rail-line" />
-            <span className="overline">Repositories</span>
+            <div className="repo-heading">
+              <span className="overline">Repositories</span>
+              <button title="Manage inbox repositories" onClick={() => modal('repositories')}>
+                Manage
+              </button>
+            </div>
             <div className="repos">
-              {Array.from(new Set(all.filter((r) => !r.local).map((r) => r.repo)))
+              {Array.from(new Set(inbox.map((r) => r.repo)))
                 .slice(0, 9)
                 .map((repo, i) => (
                   <button
@@ -396,7 +420,7 @@ function App() {
                     <span className="crop">{repo}</span>
                   </button>
                 ))}
-              {!all.some((r) => !r.local) && (
+              {!setup.projects.length && !feed.available_repositories.length && (
                 <button onClick={() => modal('settings')}>
                   <Plus />
                   Add project
@@ -715,18 +739,24 @@ function App() {
                             <>
                               Open a PR or choose a local file to get started.
                               <br />
-                              <button className="outline" onClick={() => modal('settings')}>
-                                Configure discovery
-                              </button>
+                              {page === 'Inbox' && restricted ? (
+                                <button className="outline" onClick={() => modal('repositories')}>
+                                  Manage inbox repositories
+                                </button>
+                              ) : (
+                                <button className="outline" onClick={() => modal('settings')}>
+                                  Configure discovery
+                                </button>
+                              )}
                             </>
                           )}
                         </Empty>
                       ))}
                   </div>
                   <div className="feed-footer">
-                    {selected.length ? (
+                    {picked.length ? (
                       <>
-                        <b>{selected.length} selected</b>
+                        <b>{picked.length} selected</b>
                         <button onClick={() => choose([])}>Clear</button>
                         <span className="grow" />
                         {removable.length > 0 && (
@@ -735,17 +765,23 @@ function App() {
                             Discard {removable.length} {removable.length === 1 ? 'session' : 'sessions'}
                           </button>
                         )}
-                        <button
-                          className="primary"
-                          onClick={() => run(all.filter((r) => selected.includes(r.url)))}
-                        >
+                        <button className="primary" onClick={() => run(picked)}>
                           <Sparkles />
                           Review selected
                         </button>
                       </>
                     ) : (
                       <>
-                        {list.length} {list.length === 1 ? 'review' : 'reviews'} <span className="grow" />
+                        {list.length} {list.length === 1 ? 'review' : 'reviews'}
+                        {page === 'Inbox' && restricted && (
+                          <button className="text-btn" onClick={() => modal('repositories')}>
+                            {rules?.include != null
+                              ? `Only ${rules.include.length}`
+                              : `${rules?.exclude?.length} hidden`}{' '}
+                            {(rules?.include ?? rules?.exclude)?.length === 1 ? 'repository' : 'repositories'}
+                          </button>
+                        )}
+                        <span className="grow" />
                         {busy
                           ? 'Refreshing…'
                           : synced
@@ -773,13 +809,16 @@ function App() {
           connections={() => modal('run-sources')}
         />
       )}
-      {['sources', 'settings', 'run-sources'].includes(dialog) && (
+      {['sources', 'settings', 'repositories', 'run-sources'].includes(dialog) && (
         <SettingsDialog
           initial={dialog === 'run-sources' ? 'sources' : dialog}
           setup={setup}
+          repositories={feed.available_repositories}
           update={(s) => {
             setSetup(s)
-            refresh(s.settings.refresh_minutes > 0)
+            choose([])
+            refresh(false)
+            if (s.settings.refresh_minutes > 0) refresh()
           }}
           close={dialog === 'run-sources' ? () => modal('run') : close}
         />
