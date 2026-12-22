@@ -1,0 +1,146 @@
+import { useState } from 'react'
+import { RefreshCw, Send, SquareCheckBig } from 'lucide-react'
+import { api, notify, type Comment } from './api'
+import { Modal } from './ui'
+import { Markdown } from './markdown'
+import type { Write } from './discussions'
+
+type Preview = { revision: number; operations: { id: string; blocked: boolean }[] }
+type Props = {
+  url: string
+  preview: Preview
+  revision: number
+  drafts: Comment[]
+  write: Write
+  load: () => Promise<void>
+  close: () => void
+}
+
+// Each confirmation binds a fixed set of IDs to a server-side revision. Items
+// created by a background review must never silently join the user's selection.
+export function Submission({ url, preview, revision, drafts, write, load, close }: Props) {
+  const [plan, update] = useState(preview),
+    [busy, wait] = useState(false),
+    [error, fail] = useState('')
+  const [ids, select] = useState(() => preview.operations.filter((o) => !o.blocked).map((o) => o.id))
+  const changed = revision !== plan.revision
+  const blocked = plan.operations.filter((o) => o.blocked).map((o) => o.id)
+  async function refresh(adding?: string) {
+    const next = await api<Preview>('preview', { url })
+    select((old) =>
+      next.operations.filter((o) => !o.blocked && (o.id === adding || old.includes(o.id))).map((o) => o.id),
+    )
+    update(next)
+    await load()
+  }
+  async function perform(f: () => Promise<void>) {
+    if (busy) return
+    wait(true)
+    fail('')
+    try {
+      await f()
+    } catch (e: any) {
+      fail(e.message)
+    } finally {
+      wait(false)
+    }
+  }
+  async function submit() {
+    const result = await api('submit', { url, ids, revision: plan.revision })
+    await load()
+    if (result.failed) {
+      fail(
+        `${result.submitted} submitted · ${result.failed} failed. ${result.errors.map((x: any) => x.error).join(' ')}`,
+      )
+      await refresh()
+    } else {
+      close()
+      notify(`${result.submitted} submitted to Azure DevOps`)
+    }
+  }
+  return (
+    <Modal
+      title="Submit review"
+      close={() => {
+        if (!busy) close()
+      }}
+      wide
+    >
+      <p>Approve drafts here and select the items to publish. Your vote is separate.</p>
+      {changed && !busy && (
+        <div className="warning">
+          The review changed.{' '}
+          <button onClick={() => perform(() => refresh())}>
+            <RefreshCw />
+            Refresh preview
+          </button>
+        </div>
+      )}
+      {!drafts.length && <p>No unpublished drafts.</p>}
+      <div className="submission-list">
+        {drafts.map((c) => {
+          const ready = c.status === 'pending',
+            locked = blocked.includes(c.id)
+          return (
+            <div key={c.id} className="choice">
+              <input
+                type="checkbox"
+                aria-label={'Include ' + (c.title || c.file || 'general comment')}
+                disabled={!ready || locked || busy || changed}
+                checked={ids.includes(c.id)}
+                onChange={(e) => select(e.target.checked ? [...ids, c.id] : ids.filter((id) => id !== c.id))}
+              />
+              <div className="grow">
+                <b>
+                  {c.title || c.file || 'General'}
+                  {c.start ? ' · L' + c.start : ''}
+                </b>
+                <small>
+                  {c.author}
+                  {c.raw.original_body ? ' · edited' : ''}
+                  {c.stale ? ' · outdated' : ''}
+                  {locked ? ' · blocked' : ''}
+                </small>
+                <Markdown source={c.body} />
+              </div>
+              <button
+                className="outline"
+                disabled={busy || changed || c.raw.submission_in_progress || (!ready && c.stale)}
+                onClick={() =>
+                  perform(async () => {
+                    if (await write(ready ? 'unapprove' : 'approve', { id: c.id })) await refresh(c.id)
+                    else fail('Review changed. Refresh the preview and try again.')
+                  })
+                }
+              >
+                {ready ? (
+                  <>
+                    <SquareCheckBig />
+                    Unapprove
+                  </>
+                ) : (
+                  'Approve'
+                )}
+              </button>
+            </div>
+          )
+        })}
+      </div>
+      {!!blocked.length && (
+        <div className="warning">
+          Blocked operations are excluded. Check outdated anchors, linked fixes or uncertain submissions.
+        </div>
+      )}
+      {error && <div className="warning">{error}</div>}
+      <div className="footer">
+        <button disabled={busy} onClick={close}>
+          Cancel
+        </button>
+        <button className="primary" disabled={!ids.length || busy || changed} onClick={() => perform(submit)}>
+          <Send />
+          Submit {ids.length} approved
+        </button>
+      </div>
+    </Modal>
+  )
+}

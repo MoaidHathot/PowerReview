@@ -179,8 +179,10 @@ public sealed partial class StudioDesk
             }
             else
             {
-                var snapshot = IsDocument(url) ? DocumentFor(url).Version : (await Reviews.PrepareReviewSnapshotAsync(url,
-                    expectedSource: s.Iteration.SourceCommit, expectedTarget: s.Iteration.TargetCommit, ct: turn.Token)).Id;
+                var snapshot = IsDocument(url) ? DocumentFor(url).Version : Number(args, "to") is int to
+                    ? (await Reviews.PrepareComparisonSnapshotAsync(url, Number(args, "from"), to, args.Optional("source"), turn.Token)).Id
+                    : (await Reviews.PrepareReviewSnapshotAsync(url, expectedSource: args.Optional("source") ?? s.Iteration.SourceCommit,
+                        expectedTarget: s.Iteration.TargetCommit, ct: turn.Token)).Id;
                 request = (await _api.PrepareAsync(IsDocument(url) ? null : url, IsDocument(url) ? Address(url) : null, null, null,
                     snapshot, null, reviewer, DeliveryMode.Report, turn.Token)) with { Question = question, Selection = selection };
             }

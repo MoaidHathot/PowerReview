@@ -46,25 +46,35 @@ public sealed partial class StudioDesk
         else
         {
             var session = Session(url);
-            var git = session.Git.RepoPath ?? session.Git.WorktreePath ?? throw new ArgumentException("Image preview requires a checkout.");
+            var git = session.Git.RepoPath ?? session.Git.WorktreePath;
             if (!session.Review.Iterations.Append(session.Iteration).Any(i => i.SourceCommit == version) ||
                 version.Length is not (40 or 64) || !version.All(char.IsAsciiHexDigit)) throw new ArgumentException("Unknown comparison.");
-            var full = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file) ?? "", source), git);
-            var name = Path.GetRelativePath(git, full).Replace('\\', '/');
+            var root = git ?? AppContext.BaseDirectory;
+            var full = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file.TrimStart('/')) ?? "", source), root);
+            var name = Path.GetRelativePath(root, full).Replace('\\', '/');
             if (name.StartsWith("../", StringComparison.Ordinal) || Path.IsPathRooted(name)) throw new ArgumentException("Outside repository.");
-            using var proc = Process.Start(new ProcessStartInfo("git")
-            {
-                ArgumentList = { "cat-file", "blob", version + ":" + name }, WorkingDirectory = git,
-                RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true
-            }) ?? throw new IOException("Cannot load image.");
-            try
-            {
-                bytes = await ReadImageAsync(proc.StandardOutput.BaseStream, ct);
-                await proc.WaitForExitAsync(ct);
-                if (proc.ExitCode != 0) throw new IOException("Image is unavailable at this revision.");
-            }
-            finally { if (!proc.HasExited) proc.Kill(true); }
+            if (!Directory.Exists(git)) bytes = await Reviews.DownloadReviewImageAsync(url, name, version, ct);
+            else bytes = await ReadGitImageAsync(git, name, version, ct);
         }
         return "data:" + mime + ";base64," + Convert.ToBase64String(bytes);
+    }
+
+    private static async Task<byte[]> ReadGitImageAsync(string git, string name, string version, CancellationToken ct)
+    {
+        using var proc = Process.Start(new ProcessStartInfo("git")
+        {
+            ArgumentList = { "cat-file", "blob", version + ":" + name }, WorkingDirectory = git,
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true
+        }) ?? throw new IOException("Cannot load image.");
+        try
+        {
+            var error = proc.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
+            var bytes = await ReadImageAsync(proc.StandardOutput.BaseStream, ct);
+            await proc.WaitForExitAsync(ct);
+            await error;
+            if (proc.ExitCode != 0) throw new IOException("Image is unavailable at this revision.");
+            return bytes;
+        }
+        finally { if (!proc.HasExited) proc.Kill(true); }
     }
 }

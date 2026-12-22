@@ -39,6 +39,31 @@ public sealed partial class ReviewService
 
     public ReviewSnapshot GetReviewSnapshot(string url, string id) => _store.ReadSnapshot(SessionIdFor(url), id);
 
+    /// <summary>Capture the code in an older comparison for a private investigation.
+    /// Never advance the shared review or present its latest threads as historical.</summary>
+    public async Task<SnapshotDescriptor> PrepareComparisonSnapshotAsync(string url, int? from, int to,
+        string? expectedSource = null, CancellationToken ct = default)
+    {
+        var session = ResolveSession(url);
+        if (to < 1 || from < 1 || from >= to || to > session.Iteration.Id)
+            throw new ArgumentException("Invalid comparison endpoints.");
+        if (from == null && to == session.Iteration.Id)
+            return await PrepareReviewSnapshotAsync(url, expectedSource: expectedSource, ct: ct);
+        var history = session.Review.Iterations.Append(session.Iteration).ToList();
+        if (session.LocalReview == null && (history.All(i => i.Id != to) || from.HasValue && history.All(i => i.Id != from)))
+            history = await IterationsAsync(url, ct);
+        var end = history.LastOrDefault(i => i.Id == to) ?? throw new ReviewServiceException("Unknown iteration.");
+        var basis = from.HasValue ? history.LastOrDefault(i => i.Id == from)?.SourceCommit : end.CommonCommit;
+        VerifyExpected(end, expectedSource, null);
+        if (!IsObjectId(basis) || !IsObjectId(end.SourceCommit) || !IsObjectId(end.TargetCommit))
+            throw new ReviewServiceException("Comparison requires pinned commits.");
+        var files = await ComparisonFilesAsync(url, from, to, ct);
+        session.Iteration = new() { Id = to, SourceCommit = end.SourceCommit, TargetCommit = end.TargetCommit, CommonCommit = basis };
+        var snapshot = new ReviewSnapshot(session.Id, session.Workspace, session.LocalIdentity?.Id, ComparisonId(session),
+            session.Provider, session.PullRequest, session.Iteration, files, null, [], null);
+        return DescribeSnapshot(snapshot, _store.SaveSnapshot(snapshot));
+    }
+
     private ReviewSession Materialize(string url, string id)
     {
         var s = GetReviewSnapshot(url, id);

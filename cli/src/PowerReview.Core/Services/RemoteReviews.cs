@@ -30,6 +30,17 @@ public sealed partial class ReviewService
         return await azure.CommitsAsync(s.PullRequest.Id, ct);
     }
 
+    public async Task<byte[]> DownloadReviewImageAsync(string url, string file, string commit, CancellationToken ct = default)
+    {
+        var session = ResolveSession(url);
+        if (!IsObjectId(commit) || !session.Review.Iterations.Append(session.Iteration).Any(it => it.SourceCommit == commit) ||
+            Path.GetExtension(file).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg" or ".gif" or ".webp") ||
+            file.Contains('\\') || file.Contains(':') || file.Split('/').Any(s => s is ".." or "." or ""))
+            throw new ArgumentException("Choose a repository image from a known iteration.");
+        var (_, azure) = await RemoteAsync(url, ct, session);
+        return await azure.DownloadAtCommitAsync(file, commit, 8_000_000, ct);
+    }
+
     public async Task<List<IterationMeta>> IterationsAsync(string url, CancellationToken ct = default)
     {
         var s = ResolveSession(url);

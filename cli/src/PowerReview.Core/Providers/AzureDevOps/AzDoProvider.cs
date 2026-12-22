@@ -550,6 +550,19 @@ public sealed partial class AzDoProvider : IProvider
     public Task<string> GetFileContentAsync(string filePath, string branch, CancellationToken ct = default)
         => GetBlobAsync(filePath, branch, 2_000_000, ct, "branch");
 
+    internal async Task<byte[]> DownloadAtCommitAsync(string filePath, string commit, int limit, CancellationToken ct)
+    {
+        var url = BuildUrl("/items", new Dictionary<string, string>
+        {
+            ["path"] = "/" + filePath.TrimStart('/'), ["versionDescriptor.version"] = commit,
+            ["versionDescriptor.versionType"] = "commit", ["download"] = "true", ["$format"] = "octetStream"
+        });
+        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(limit, ct);
+        return await response.Content.ReadAsByteArrayAsync(ct);
+    }
+
     internal async Task<string> GetBlobAsync(string filePath, string branch, int maxChars, CancellationToken ct, string kind = "commit")
     {
         var path = filePath.StartsWith('/') ? filePath : $"/{filePath}";

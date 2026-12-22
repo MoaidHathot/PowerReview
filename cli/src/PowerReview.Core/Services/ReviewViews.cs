@@ -312,8 +312,8 @@ public sealed partial class ReviewService
         using var owned = _objects == null ? new GitObjectReader() : null;
         var objects = _objects ?? owned!;
         AzDoProvider? azure = null;
-        if (dir == null || (s.LocalReview == null && (from != null || to != null) &&
-            !await objects.HasRevisionsAsync(dir, [left, right], ct)))
+        if (dir == null || (s.LocalReview == null && (!Directory.Exists(dir) ||
+            !await objects.HasRevisionsAsync(dir, [left, right], ct))))
         {
             dir = null;
             azure = (await ResolveSessionAndProviderAsync(url, ct, s)).Provider as AzDoProvider;

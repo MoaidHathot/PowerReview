@@ -219,6 +219,14 @@ public class WorkspaceTests : IDisposable
         var historic = await _reviews.GetDiffViewAsync(url, "a b.txt", from: initial.Iteration.Id, to: next.Iteration.Id);
         Assert.Equal("a1\n", historic.Left.Text!.ReplaceLineEndings("\n"));
         Assert.Equal("a2\n", historic.Right.Text!.ReplaceLineEndings("\n"));
+        var current = _reviews.Session(url).Iteration.SourceCommit;
+        var pinned = await _reviews.PrepareComparisonSnapshotAsync(url, initial.Iteration.Id, next.Iteration.Id!.Value, next.Iteration.SourceCommit);
+        var snapshot = _reviews.GetReviewSnapshot(url, pinned.Id);
+        Assert.Equal(initial.Iteration.SourceCommit, snapshot.Iteration.CommonCommit);
+        Assert.Equal(next.Iteration.SourceCommit, snapshot.Iteration.SourceCommit);
+        Assert.Equal("a b.txt", Assert.Single(snapshot.Files).Path);
+        Assert.Empty(snapshot.Discussions);
+        Assert.Equal(current, _reviews.Session(url).Iteration.SourceCommit);
         Assert.Equal("a2\n", (await _reviews.GetDiffViewAsync(url, "a b.txt", true)).Left.Text!.ReplaceLineEndings("\n"));
         Assert.Equal("b1\n", (await _reviews.GetDiffViewAsync(url, "b.txt", true)).Left.Text!.ReplaceLineEndings("\n"));
         Assert.Throws<SessionServiceException>(() => _drafts.CreateDraftBatch(initial.Id,

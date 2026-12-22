@@ -75,6 +75,9 @@ def fixture_agent():
         assert 'at least one item' in data['question'] and data['parts'][0]['id']=='section1'
         assert data['selection']['aspect']=='text'
         result = dict(text='Correct context', evidence=['section1'])
+    elif job['id'] == 'ask' and data['question'].startswith('Earlier comparison'):
+        assert 'Count() > 0' in str(data['parts']) and 'Count() != 0' not in str(data['parts'])
+        result = dict(text='Earlier iteration', evidence=['p1'])
     elif job['id'] == 'ask':
         result = dict(text='The existing collection is materialized. I would keep the short circuit.',
                       evidence=['p1'], proposed_body='Could we keep the short circuit here?',
@@ -117,13 +120,43 @@ class Desk:
         self.proc.stdin.close(); self.proc.wait(timeout=20)
 
 
-def browser(desk, url, doc, output):
+def seed_azure(s,folder):
+    """Synthetic hosted discussions on the disposable Git objects. No provider access."""
+    s=json.loads(json.dumps(s))
+    s.update(id='azdo_example_team_commerce_4242', local_review=None, draft_operations={}, history=[],
+             provider=dict(type='AzDo',organization='example',project='team',repository='Commerce'),
+             local_identity=dict(id='me', display_name='You', unique_name='user@example.org'))
+    url='https://dev.azure.com/example/team/_git/Commerce/pullrequest/4242'
+    s['pull_request'].update(id=4242,url=url,title='Check inventory before checkout', status='Active',
+        author=dict(name='Alex Chen',id='alex'),description='Check the **available stock** first.',
+        work_items=[dict(id=27,title='Checkout reliability',url='https://example.org/27')])
+    s['git']['strategy']='Cwd'
+    for f in s['files']:f['change_type']='Edit'
+    def item(tid,cid,aid,name,body,liked=False):
+        return dict(id=cid,thread_id=tid,author=dict(name=name,id=aid),body=body,
+                    likes=[dict(name='You',id='me')] if liked else [],created_at=s['created_at'],updated_at=s['updated_at'])
+    s['threads']['items']=[dict(id=12,status='Active',file_path='Checkout.cs',line_start=6,line_end=6,
+        comments=[item(12,1,'me','You','Can we stop early?'),item(12,2,'alex','Alex Chen','The order may be empty.',True)]),
+        dict(id=13,status='WontFix',file_path='Checkout.cs',line_start=6,line_end=6,
+             comments=[item(13,1,'me','You','Consider the other case.')])]
+    s['threads']['unread']=dict(reply_to_human=[dict(thread_id=12,comment_id=2,body='The order may be empty.')])
+    (folder/(s['id']+'.json')).write_text(json.dumps(s),encoding='utf-8')
+    return url
+
+
+def browser(desk, url, doc, output, after=False):
     from playwright.sync_api import sync_playwright
+    remote=[]
     def call(msg):
         method=msg['method']
         try:
             if method in ['ready','window','external']: data=True
             elif method=='browse': data=str(doc)
+            elif method in ['vote','submit']:
+                p=msg['params']
+                assert p['url'].startswith('https://dev.azure.com/example/')
+                remote.append((method,p))
+                data=desk.request('session',url=p['url']) if method=='vote' else {'submitted':len(p['ids']),'failed':0}
             else: data=desk.request(method,**msg['params'])
             return dict(id=msg['id'],data=data)
         except ValueError as exc: return dict(id=msg['id'],error=str(exc))
@@ -149,11 +182,68 @@ def browser(desk, url, doc, output):
         try:
             page.goto('https://studio.powerreview.local/index.html')
             page.locator('.sidebar').wait_for()
+            if after:
+                click('Review history')
+                page.locator('.subject').filter(has_text='Orders').first.click()
+                machine=page.locator('.comment.machine').first
+                machine.get_by_text('Evidence',exact=True).click()
+                page.locator('.proof-card').first.wait_for()
+                page.get_by_text('Operations',exact=True).first.wait_for()
+                screen('evidence');page.get_by_title('Close dialog').click()
+                machine.get_by_text('Ask',exact=True).click()
+                assert page.get_by_label('Responding agent').input_value()=='origin'
+                page.get_by_text('Responding as whole').wait_for()
+                page.locator('.inspector-tabs button',has_text='Agent').click()
+                page.get_by_text('Avoid the second pass',exact=True).wait_for()
+                page.get_by_title('Close PR view').click()
+                click('Open review');page.get_by_placeholder('Paste a link or type #12345').fill('#4242')
+                click('Queue instead');page.get_by_text('Run PowerReviewer',exact=True).wait_for();click('Cancel')
+                click('Local files');page.locator('.pr-row').filter(has_text=doc.name).get_by_title('Queue AI review').click()
+                page.get_by_label('Specialist').select_option('performance');click('Queue review')
+                page.get_by_text('1 review added to the queue').wait_for()
+                page.locator('.sidebar button',has_text='Review queue').click();page.locator('.job').first.wait_for();screen('queue')
+                assert not errors,errors
+                return
+            page.locator('.subject').filter(has_text='#4242').wait_for();screen('inbox')
+            page.get_by_title('Toggle theme').click()
+            page.locator('html[data-theme=dark]').wait_for();screen('midnight')
+            page.get_by_title('Toggle theme').click()
+            page.locator('html[data-theme=light]').wait_for()
+            page.locator('.subject').filter(has_text='#4242').click()
+            page.get_by_text('The order may be empty.',exact=True).wait_for()
+            page.get_by_label('Filter comments').select_option(label='To me');assert page.locator('.comment').count()==1
+            page.get_by_label('Filter comments').select_option(label='My resolved');page.get_by_text('Consider the other case.').wait_for()
+            page.get_by_label('Filter comments').select_option(label='All')
+            page.get_by_title('Remove like').click()
+            page.get_by_text('Unlike comment in thread #12').wait_for();click('Approve')
+            page.get_by_label('Filter comments').select_option(label='All')
+            page.get_by_label('Thread status').first.select_option('fixed')
+            page.get_by_text('Set thread #12 to Fixed').wait_for();page.get_by_label('Filter comments').select_option(label='All')
+            click('Reply here');page.locator('.composer textarea').fill('Thanks for checking.');click('Save draft')
+            page.get_by_text('Thanks for checking.').first.wait_for()
+            page.get_by_title('Select vote').click();page.get_by_label('Wait for author').check();click('Send vote')
+            page.locator('.review-head button',has_text='Submit review').click()
+            page.locator('.submission-list .choice').filter(has_text='Thanks for checking.').get_by_text('Approve',exact=True).click()
+            page.get_by_text('Submit 2 approved').wait_for();screen('submission')
+            page.locator('.submission-list .choice').filter(has_text='Unlike').locator('input').uncheck();click('Submit 1 approved')
+            page.get_by_text('1 submitted to Azure DevOps').wait_for()
+            page.locator('.toast button').click()
+            assert remote[0][0]=='vote' and remote[0][1]['vote']=='wait_for_author'
+            assert remote[1][0]=='submit' and len(remote[1][1]['ids'])==1
+            reply=desk.request('session',url=remote[1][1]['url'])['session']['draft_operations'][remote[1][1]['ids'][0]]
+            assert reply['parent_comment_id']==2 and reply['thread_id']==12
+            click('Review details');page.get_by_text('available stock',exact=True).wait_for()
+            page.get_by_text('Checkout reliability',exact=False).wait_for()
+            page.get_by_title('Close PR view').click()
             click('Review history');page.locator('.subject').first.wait_for();screen('history')
             page.locator('.subject').filter(has_text='Orders').first.click()
             page.locator('.monaco-diff-editor').first.wait_for()
             page.get_by_text('Check the return value.',exact=True).wait_for()
             screen('diff')
+            handle=page.get_by_title('Drag to arrange').first.bounding_box()
+            page.mouse.move(handle['x']+4,handle['y']+4);page.mouse.down();page.mouse.move(660,420,steps=8);page.mouse.up()
+            page.locator('.floating-note svg>path[d^="M"][stroke-dasharray]').wait_for(state='attached')
+            screen('detached');click('Reset layout');assert not page.locator('.floating-note').count()
             page.get_by_title('Edit wording').first.click()
             page.locator('.composer textarea').fill('What should happen when the list is empty?')
             click('Save edit');page.get_by_text('Edited',exact=True).first.click()
@@ -168,16 +258,29 @@ def browser(desk, url, doc, output):
             page.get_by_title('Back to discussions').click();page.get_by_text('Could we keep the short circuit here?',exact=True).first.wait_for()
             page.get_by_title('Close PR view').click();click('Open review');page.get_by_text('Text or Markdown file').click()
             page.locator('.preview-pane h1').wait_for()
+            assert page.locator('.preview-pane img').evaluate('async image=>{await image.decode();return image.naturalWidth}')==1
+            assert page.locator('.preview-pane input[type=checkbox]').is_disabled()
             page.locator('.preview-pane strong').first.evaluate('''el=>{const r=document.createRange();r.selectNodeContents(el.querySelector('span').firstChild);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))}''')
             click('Note');page.locator('.composer textarea').fill('Clarify the boundary.');click('Save note')
             page.locator('.paper-pin').first.wait_for();page.locator('.monaco-editor .pin').first.wait_for()
             assert page.locator('.preview-pane table').count()==1
             assert page.get_by_text('Submit review',exact=False).count()==0
-            screen('markdown');page.get_by_role('button',name='Rendered',exact=True).click()
+            screen('markdown')
+            page.locator('.source-pane .view-lines').first.click()
+            page.keyboard.press('Control+Home');page.keyboard.press('Shift+End')
+            click('Note');page.locator('.composer textarea').fill('Review the heading.');click('Save note')
+            page.locator('.paper-pin').nth(1).wait_for()
+            assert 'Checkout policy' in page.evaluate('Array.from(CSS.highlights.get("current-comment"),r=>r.toString()).join("")')
+            page.locator('.preview-pane strong').last.evaluate('''el=>{const n=el.querySelector('span').firstChild; const r=document.createRange();r.setStart(n,n.data.indexOf('international'));r.setEnd(n,n.data.length);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))}''')
+            click('Note');page.locator('.composer textarea').fill('Unicode anchor.');click('Save note')
+            page.get_by_text('Unicode anchor.', exact=True).wait_for()
+            page.get_by_role('button',name='Rendered',exact=True).click()
             page.locator('.canvas.preview').wait_for();page.set_viewport_size(dict(width=1010,height=660));screen('compact')
             assert page.evaluate('document.body.scrollWidth<=window.innerWidth')
             page.get_by_title('Close PR view').click();click('Local files');page.get_by_title('Save for later').first.click();click('Saved')
             page.locator('.subject').first.wait_for()
+            page.locator('.sidebar button',has_text='Connections').click()
+            page.get_by_text('Missing STUDIO_FAKE_TENANT').wait_for();click('Test');page.get_by_text('2 tools available').wait_for();click('Cancel')
             assert not errors,errors
         except Exception:
             print('Errors:',errors); print(ascii(page.locator('body').inner_text()[-1100:]));screen('failure');raise
@@ -219,6 +322,9 @@ def main():
             assert d.request('connect',id='calendar')['reason']=='Set STUDIO_FAKE_TENANT first.'
             url=d.request('local',path=str(repo),mode='staged');view=d.request('open',url=url)
             s=view['session'];assert not view['capabilities']['remote']
+            hosted=seed_azure(s,cfg/'sessions')
+            assert d.request('resolve',reference='https://example.visualstudio.com/team/_git/Commerce/pullrequest/4242?discussionId=12')==hosted
+            assert d.request('resolve',reference='#4242')==hosted
             origin=d.request('draft',url=url,action='create',revision=s['revision'],file='Checkout.cs',start=6,end=6,side='right',body='Check the return value.',commit=s['iteration']['source_commit'])
             try:d.request('draft',url=url,action='approve',id=origin['id'],revision=s['revision']);assert False
             except ValueError:pass
@@ -227,6 +333,8 @@ def main():
             if '--browser' in sys.argv:
                 note=next(n for n in other['session']['draft_operations'].values() if n['body']=='Clarify the boundary.')
                 assert note['line_start']==3 and note['col_start']==23,note
+                unicode=next(n for n in other['session']['draft_operations'].values() if n['body']=='Unicode anchor.')
+                assert unicode['col_start']==len('Please **check 😄 '.encode('utf-8'))+1,unicode
             addr=doc['address']
             asset=d.request('image',url=addr,file=document.name,version=doc['version'],source='review.png')
             assert asset=='data:image/png;base64,'+DOT
@@ -275,11 +383,47 @@ def main():
         try:
             assert d.request('session',url=url)['saved']
             assert len(d.request('queue'))==2
+            if '--browser' in sys.argv:
+                browser(d,url,document,CAPTURES,after=True)
+                deadline=time.time()+25
+                while time.time()<deadline:
+                    latest=d.request('queue')[0]
+                    if latest['state']=='complete':break
+                    assert latest['state'] not in ['cancelled','failed'],latest
+                    time.sleep(.15)
+                else:raise AssertionError(latest)
+                assert latest['assignment']['agent']=='performance'
+            settings=d.request('init')['settings']
+            d.request('settings', settings={**settings,'concurrency':2})
+            jobs=[d.request('enqueue',assignment=dict(address=a,title='Concurrent',mode='report')) for a in (url,doc['address'])]
+            live=d.request('queue')
+            assert len([j for j in live if j['state']=='running'])==2,live
+            waiting=d.request('enqueue',assignment=dict(address=url,title='Same review',mode='report',strategy='whole_only'))
+            assert d.request('queue')[0]['state']=='queued'
+            d.request('cancel',id=waiting['id'])
+            deadline=time.time()+35
+            while time.time()<deadline:
+                states={j['id']:j['state'] for j in d.request('queue')}
+                assert states[waiting['id']]=='cancelled'
+                if all(states[j['id']]=='complete' for j in jobs):break
+                assert 'failed' not in states.values(),states
+                time.sleep(.15)
+            else:raise AssertionError(states)
+            src.write_text(src.read_text().replace('Count() > 0','Count() != 0'))
+            git('add','.')
+            current=d.request('refresh',url=url)['session']
+            assert current['iteration']['id']==2
+            chat=d.request('chat',url=url,topic='history',question='Earlier comparison',to=1,source=s['iteration']['source_commit'])[-1]
+            assert chat['text']=='Earlier iteration',chat['text']
+            assert d.request('session',url=url)['session']['iteration']['id']==2
+            anchored=d.request('draft',action='reanchor',url=url,id=origin['id'],revision=current['revision'],file='Checkout.cs',
+                               start=6,end=6,col_start=9,col_end=14,commit=current['iteration']['source_commit'])['view']['session']['draft_operations'][origin['id']]
+            assert not anchored['outdated'] and anchored['col_start']==9 and anchored['previous_anchors']
             assert len(d.request('conversation',url=doc['address'],topic='selection'))==4
             d.request('discard',url=doc['address']);assert document.exists()
             assert not d.request('conversation',url=doc['address'],topic='selection')
         finally:d.close()
-        print('Studio contract passed: real Git, optimistic drafts, local documents, queue, restore and discard.')
+        print('Studio contract passed: real Git, pinned iterations, local notes, delegates, evidence, C# experiment, concurrent queue, restart and discard.')
 
 
 if __name__=='__main__':

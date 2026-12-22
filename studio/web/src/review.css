@@ -1,0 +1,161 @@
+.inspector,
+.explorer {
+  position: relative;
+  container-type: inline-size;
+}
+.inspector {
+  max-width: 44vw;
+}
+.explorer {
+  max-width: 29vw;
+}
+.resize-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  z-index: 15;
+  cursor: col-resize;
+  touch-action: none;
+}
+.resize-bar.left {
+  right: -4px;
+}
+.resize-bar.right {
+  left: -4px;
+}
+.resize-bar:hover,
+.resize-bar:focus-visible {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.submission-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-height: 55vh;
+  overflow: auto;
+}
+.submission-list .choice {
+  align-items: start;
+}
+.submission-list input {
+  margin: 3px 0 0;
+}
+.submission-list .md-compact {
+  padding-top: 4px;
+}
+.preview-pane .page-sheet {
+  padding-left: clamp(33px, 3vw, 66px);
+}
+.proof-card figure figcaption {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.proof-card pre mark {
+  background: #f8e087;
+  color: #392d0c;
+}
+.proof-card pre {
+  position: relative;
+}
+.agent-header {
+  max-height: 34%;
+  overflow: auto;
+}
+.agent-header small {
+  line-height: 1.6;
+}
+.assistant .conversation .message:last-child {
+  padding-bottom: 24px;
+}
+.chat-compose .chat-controls + small {
+  margin: 0 0 6px;
+  color: var(--red);
+}
+.monaco-editor .pin::after {
+  min-height: 10px;
+  min-width: 10px;
+}
+.markdown input[type='checkbox'] {
+  vertical-align: middle;
+}
+.inspector-tabs button:last-child {
+  flex-shrink: 0;
+}
+.review-head .review-title small .crop {
+  flex: 1;
+}
+.explorer .mark:hover {
+  font-size: 0;
+}
+.explorer .mark:hover:after {
+  font: 12px Geist;
+  content: '✓';
+}
+.explorer .mark.done:hover:after {
+  content: '';
+}
+.sort:focus-within,
+.space:focus-within {
+  outline: 2px solid var(--accent);
+}
+.sidebar select {
+  color: var(--ink);
+  background: var(--sheet);
+}
+@container (max-width:345px) {
+  .inspector-tabs button {
+    padding-inline: 7px;
+  }
+  .discuss-bar select {
+    width: 108px;
+  }
+  .inspector-tabs .icon {
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 1040px) {
+  .review-head .review-title small .crop {
+    display: none;
+  }
+  .review-head .review-title small {
+    white-space: nowrap;
+  }
+  .review-head .outline,
+  .review-head .primary {
+    font-size: 11px;
+  }
+  .inspector {
+    min-width: 300px;
+  }
+  .viewer-bar > .icon {
+    padding: 4px;
+  }
+}
+@media (max-width: 970px) {
+  .home {
+    grid-template-columns: 171px minmax(0, 1fr);
+  }
+  .titlebar .brand {
+    width: 213px;
+  }
+  .pr-row {
+    grid-template-columns: 16px minmax(158px, 1fr) 90px 91px 48px 83px;
+  }
+  .sidebar button {
+    gap: 8px;
+  }
+  .dashboard {
+    padding: 16px;
+  }
+  .metric {
+    padding: 11px 10px;
+  }
+  .pr-row .person .avatar {
+    display: none;
+  }
+  .tabs button {
+    padding-inline: 7px;
+  }
+}
