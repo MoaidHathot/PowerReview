@@ -23,10 +23,10 @@ internal static class Program
         powerreviewer challenge RUN --finding ID [--question TEXT]
         powerreviewer evidence RUN [--id ID]
         powerreviewer reproduce RUN --experiment ID
-        powerreviewer playground RUN [--experiment ID] [--variant source|base|variant] [--file FILE]
+        powerreviewer playground RUN [--experiment ID] [--variant source|base|variant|scratch] [--file FILE]
         powerreviewer mcp|serve
 
-        Common: --workspace NAME --profile NAME --config FILE --format json|markdown|html
+        Common: --workspace NAME --profile NAME --config FILE --temp-dir DIR --format json|markdown|html
         Progress: --progress (stderr; automatic in terminals) | --events (JSON Lines on stdout) | --quiet
         PR reviews record an advisory assessment by default. --drafts also creates local AI drafts.
         --report-only skips delivery. --independent also skips all comparison to existing feedback.
@@ -44,7 +44,7 @@ internal static class Program
             var cli = new Arguments(args);
             var platform = ConfigLoader.Load();
             platform = platform.ForWorkspace(cli["workspace"] ?? Environment.GetEnvironmentVariable("POWERREVIEW_WORKSPACE") ?? platform.Workspace);
-            var api = new ReviewerApi(platform, ReviewerConfig.Load(cli["config"]));
+            var api = new ReviewerApi(platform, ReviewerConfig.Load(cli["config"], cli["temp-dir"]));
             var result = await ExecuteAsync(api, cli, stop.Token);
             if (result == null) return 0;
             if (result is ReviewReport report && cli["format"] is "markdown" or "html")
@@ -173,7 +173,7 @@ internal static class Program
                 {
                     "events" or "progress" or "quiet" or "staged" or "working-tree" or "drafts" or "report-only" or "independent" or "include-untracked" or "overlay-stdin" => "true",
                     "url" or "article" or "commit" or "base" or "head" or "snapshot" or "since" or "profile" or "workspace" or
-                    "config" or "format" or "question" or "file" or "line" or "end" or "side" or "after" or "id" or "experiment" or "labels" or
+                    "config" or "temp-dir" or "format" or "question" or "file" or "line" or "end" or "side" or "after" or "id" or "experiment" or "labels" or
                     "variant" or "repo-path" or "from" or "finding" => ++i < args.Length && !args[i].StartsWith("--", StringComparison.Ordinal)
                         ? args[i] : throw new ArgumentException("Expected a value for " + arg),
                     _ => throw new ArgumentException("Unknown option " + arg)

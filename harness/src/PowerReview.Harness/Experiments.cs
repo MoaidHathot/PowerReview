@@ -9,3 +9,16 @@ public interface IExperimentRunner
 {
     Task<ExperimentResult> RunAsync(Subject subject, ExperimentDefinition experiment, CancellationToken ct);
 }
+
+/// <summary>Only the unique child belongs to the caller. Never use the shared parent as a disposable workspace.</summary>
+public static class ReviewScratch
+{
+    public static DirectoryInfo Create(string? parent = null)
+    {
+        if (parent == null) return Directory.CreateTempSubdirectory("powerreviewer-");
+        ArgumentException.ThrowIfNullOrWhiteSpace(parent);
+        var path = Path.Combine(Path.GetFullPath(parent), $"powerreviewer-{Guid.NewGuid():N}");
+        return OperatingSystem.IsWindows() ? Directory.CreateDirectory(path) : Directory.CreateDirectory(path,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+}

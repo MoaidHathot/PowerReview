@@ -59,6 +59,10 @@ def agent():
                                edits=[{'path':'Orders.cs', 'replace':'ToUnixTimeSeconds()', 'content':'ToUnixTimeMilliseconds()'}])
             rows = json.loads(observed['result']['content'])['measurements']
             assert len({row['output'] for row in rows}) == 3
+            snippet = observe('experiment',recipe='snippet',hypothesis='Can I run without the repository?',
+                              edits=[{'path':'sample.py','content':'import os\nassert not os.path.exists("Orders.cs")\nprint(6 * 7)'}])
+            trial, = json.loads(snippet['result']['content'])['measurements']
+            assert trial['variant'] == 'scratch' and trial['exit_code'] == 0 and trial['output'].strip() == '42'
             findings.append(dict(title='Expiry', condition='For a new order,', claim='the value is in seconds.',
                                  impact='The milliseconds consumer sees immediate expiry.', recommendation='Convert to milliseconds.',
                                  category='correctness', severity='high', evidence=['p2', 'p1'],
@@ -110,8 +114,10 @@ def main():
                            agents={'default':dict(runtime='fixture', instructions='file:style.md')},
                            references=[dict(name='team',path='style.md',private=False)],
                            mcp=[dict(name='docs',command=sys.executable,arguments=[script, '--mcp'],tools=['lookup'],private=False)],
-                           experiments=dict(runner='trusted-local', recipes={'compare':['git','hash-object','Orders.cs']}))
-            config.joinpath('powerreviewer.json').write_text(json.dumps(dict(profiles={'team':profile},
+                           temp_directory='scratch folder', experiments=dict(recipes={'compare':['git','hash-object','Orders.cs']},
+                               scratch_recipes={'snippet':[sys.executable,'sample.py']}))
+            missing = dict(agents={'default':dict(instructions='file:unavailable.md')})
+            config.joinpath('powerreviewer.json').write_text(json.dumps(dict(profiles={'team':profile,'other':missing},
                 bindings=[dict(match=dict(repository='Orders',module='pr'),profile='team')])))
         result = json.loads(run(tool + ['review','--workspace','lab','--base','main','--head','feature','--drafts'], timeout=300))
         key = result['run_id']
@@ -144,15 +150,26 @@ def main():
         assert cli('explain',key,'--finding','f1')['issue']['state'] == 'confirmed'
         assert 'new selection' in cli('ask',key,'--question','Why?', '--overlay-stdin',stdin='new selection')['summary']
         evidence = cli('evidence',key)
-        exp = next(e for e in evidence if e['tool'] == 'experiment')
+        exp = next(e for e in evidence if e['result']['source'] == 'experiment:compare')
+        scratch = next(e for e in evidence if e['result']['source'] == 'scratch:snippet')
+        assert not list((config / 'scratch folder').iterdir())
+        sample = cli('playground',key,'--experiment',scratch['id'],'--file','sample.py')
+        assert sample['variant'] == 'scratch' and 'print(6 * 7)' in Path(sample['path']).read_text()
+        assert not (Path(sample['directory']) / 'Orders.cs').exists()
+        shutil.rmtree(sample['directory'])
         fresh = cli('reproduce',key,'--experiment',exp['id'])
         assert len(fresh['measurements']) == 3
         copy = cli('playground',key,'--experiment',exp['id'],'--file','Orders.cs')
         try:
+            assert Path(copy['directory']).parent == config / 'scratch folder'
             assert 'ToUnixTimeMilliseconds()' in Path(copy['path']).read_text()
             assert 'uncommitted edit' in orders.read_text()
         finally:
             shutil.rmtree(copy['directory'])
+        override = root / 'override path'
+        copy = cli('playground',key,'--file','Orders.cs','--temp-dir',str(override))
+        assert Path(copy['directory']).parent == override
+        shutil.rmtree(copy['directory'])
         with subprocess.Popen(tool + ['mcp','--workspace','lab'], cwd=repo, env=env, text=True, encoding='utf-8',
                               stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
             def rpc(method, params, idx):

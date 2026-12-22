@@ -103,29 +103,42 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
     {
         var run = Store.Open(runId);
         var subject = run.Subject;
-        if (run.Header.Request.Target.Module != "pr") throw new ArgumentException("Expected a PR or local Git review.");
-        using var module = new PullRequestModule(platform);
+        var profile = config.Resolve(run.Header.Request.Profile);
+        using var module = run.Header.Request.Target.Module == "pr" ? new PullRequestModule(platform) : null;
         ExperimentDefinition? plan = null;
+        bool scratch = false;
         if (experimentId != null)
         {
             var evidence = run.GetEvidence(experimentId);
             if (evidence.Tool != "experiment") throw new ArgumentException("Expected experiment evidence.");
             plan = ReviewJson.Read<ExperimentDefinition>(evidence.Input.GetRawText());
+            scratch = evidence.Result.Source.StartsWith("scratch:", StringComparison.Ordinal);
         }
         if (reproduce)
         {
-            var profile = config.Resolve(run.Header.Request.Profile);
             if (plan == null || profile.Experiments == null) throw new ArgumentException("Supply --experiment and the originating profile.");
-            var runner = new ExperimentRunner(module, platform, profile.Experiments);
+            if (scratch != (profile.Experiments.ScratchRecipes?.ContainsKey(plan.Recipe) == true))
+                throw new InvalidOperationException("The recipe's workspace type has changed.");
+            var runner = new ExperimentRunner(module, platform, profile.Experiments, profile.TempDirectory);
             return await runner.RunAsync(subject, plan, ct);
         }
-        variant ??= plan?.Edits is { Length: > 0 } ? "variant" : "source";
-        if (variant is not ("source" or "base" or "variant") || variant == "variant" && plan == null)
-            throw new ArgumentException("Choose source, base, or supply an experiment for variant.");
-        var revision = subject.Metadata[variant == "base" ? "base" : "source"];
-        var root = module.Repository(subject) ?? throw new InvalidOperationException("Playground needs a local repository.");
-        if (file != null) Playground.LocalPath(root, file);
-        var directory = await Playground.CreateAsync(root, revision, variant == "variant" ? plan?.Edits : null, ct);
+        variant ??= scratch ? "scratch" : plan?.Edits is { Length: > 0 } ? "variant" : "source";
+        if (variant is not ("source" or "base" or "variant" or "scratch") || variant == "variant" && (plan == null || scratch) ||
+            variant == "scratch" && !scratch)
+            throw new ArgumentException("Choose source, base, or supply the matching experiment for variant or scratch.");
+        if (file != null) Playground.LocalPath(".", file);
+        string directory, revision;
+        if (variant == "scratch")
+        {
+            revision = ReviewJson.Hash(plan!.Edits);
+            directory = await Playground.CreateScratchAsync(plan.Edits, ct, profile.TempDirectory);
+        }
+        else
+        {
+            var root = module?.Repository(subject) ?? throw new InvalidOperationException("Repository playground needs a local repository.");
+            revision = subject.Metadata[variant == "base" ? "base" : "source"];
+            directory = await Playground.CreateAsync(root, revision, variant == "variant" ? plan?.Edits : null, ct, profile.TempDirectory);
+        }
         return new { directory, revision, variant, path = file == null ? null : Playground.LocalPath(directory, file) };
     }
 

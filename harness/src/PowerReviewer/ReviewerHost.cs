@@ -29,14 +29,14 @@ public sealed class ReviewerHost : IAsyncDisposable
                 Pr = new(platform, profile.Guidance, profile.PeerWorkspaces);
                 module = Pr;
                 providers.Add(Pr);
-                if (!interactiveAgent && profile.Experiments is { } experiments)
-                {
-                    Experiments = new(Pr, platform, experiments);
-                    providers.Add(Experiments);
-                }
                 break;
             case "article": module = new ArticleModule(_http); break;
             default: throw new ArgumentException("Unknown module.");
+        }
+        if (!interactiveAgent && profile.Experiments is { } experiments)
+        {
+            Experiments = new(Pr, platform, experiments, profile.TempDirectory);
+            providers.Add(Experiments);
         }
         foreach (var server in profile.Mcp ?? []) _mcp.Add(new(server));
         providers.AddRange(_mcp);
@@ -46,7 +46,7 @@ public sealed class ReviewerHost : IAsyncDisposable
             _web = new(hosts);
             providers.Add(_web);
         }
-        _copilot = new(profile.CopilotPath, profile.MaxToolTurns);
+        _copilot = new(profile.CopilotPath, profile.MaxToolTurns, profile.TempDirectory);
         var runtimes = new Dictionary<string, IAgentRuntime> { ["copilot"] = _copilot };
         foreach (var (name, argv) in profile.Processes ?? [])
         {

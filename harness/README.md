@@ -102,7 +102,17 @@ Configure actual server names, endpoints and read-only tool names for your organ
 
 ## Experiments and playground
 
-Experiments are optional. An agent requests a hypothesis, a configured recipe, optional comparison with the base and optional trial edits. Each variant gets a separate exported Git tree. Existing text must match exactly once, or the edit must create a new file. A trial can add tests, compile a snippet or run a benchmark. Measurements include revision, exit status, process elapsed time and bounded output tails; process startup time is not a microbenchmark.
+Experiments are optional. To allow generated C# samples on your machine with the .NET 10+ SDK, use the included [local C# profile](examples/local-csharp.json):
+
+```powershell
+dotnet run --project harness/src/PowerReviewer -c Release -- review --staged --independent --config harness/examples/local-csharp.json --temp-dir D:\ReviewScratch
+```
+
+`temp_directory` can be set globally or per profile. `--temp-dir` overrides `POWERREVIEWER_TEMP_DIR`, then the profile, then the global setting. Config paths are relative to the config file; `~/` is supported. The default is the OS temporary directory. Copilot runtime state, trial files and editable playgrounds each use a unique child directory. Automatic trials clean up just their own child, including on failure. Persistent reports, experiment inputs and results stay in the review workspace.
+
+`scratch_recipes` start in an empty directory, even without Git or when reviewing an article. The agent supplies new files as `edits` and the host executes the configured command once. For example the `csharp` recipe can run a generated `Program.cs` with `dotnet run --file Program.cs`. `powerreviewer playground RUN --experiment ID --file Program.cs` recreates the editable snippet. The `local` runner executes with your OS permissions, so configure only recipes and inputs you trust. A temp path alone never enables execution.
+
+`recipes` run against an exported Git tree: the pinned source, optional base, and optional edited variant. Existing text must match exactly once, or the edit must create a new file. Measurements include revision, exit status, process elapsed time and bounded output tails; process startup time is not a microbenchmark. Docker and Podman are optional. Example container configuration:
 
 ```json
 {
@@ -118,7 +128,7 @@ Experiments are optional. An agent requests a hypothesis, a configured recipe, o
 }
 ```
 
-Docker and Podman require an installed image with the needed dependencies. The runner disables networking and image pulling, limits resources, and mounts only the temporary copy. `runner: "trusted-local"` explicitly runs trusted project and trial code with your OS authority in a separate directory with reduced environment; it is **not** a sandbox. `share_scope` opts cooperating processes into PowerReview's host-local work receipts for equivalent experiments. It stores measurement results in the workspace. Omit for independent measurements. Duplicate reads within a run are coalesced.
+Docker and Podman require an installed image with the needed dependencies. The runner disables networking and image pulling, limits resources, and mounts only the temporary copy. With recipes configured, omitting `runner` selects `local` unless an image was specified, which retains Docker behavior. `trusted-local` remains an alias. A failed container run does not fall back to local execution. `share_scope` opts cooperating processes into PowerReview's host-local work receipts for equivalent experiments. It stores measurement results in the workspace. Omit for independent measurements. Duplicate reads within a run are coalesced.
 
 ```sh
 powerreviewer reproduce RUN --experiment EVIDENCE_ID
@@ -126,7 +136,7 @@ powerreviewer playground RUN --file Orders.cs
 powerreviewer playground RUN --experiment EVIDENCE_ID --file Orders.cs
 ```
 
-The editable playground persists at the returned `directory` until you remove it. `--variant base|source|variant` selects the version. Export requires local Git objects, regular files, no links/submodules, and a tree up to 512 MiB. A trial does not become an author-facing fix automatically.
+The editable playground persists at the returned `directory` until you remove it. `--variant base|source|variant|scratch` selects the version. Repository export requires local Git objects, regular files, no links/submodules, and a tree up to 512 MiB. A trial does not become an author-facing fix automatically.
 
 ## Neovim, MCP and RPC
 

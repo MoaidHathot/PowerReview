@@ -8,14 +8,27 @@ namespace PowerReview.Harness.PullRequests;
 /// checkout filters, hooks, .git directory, symlinks or live branch are involved.</summary>
 public static class Playground
 {
-    public static async Task<string> CreateAsync(string root, string revision, TrialEdit[]? edits, CancellationToken ct)
+    public static Task<string> CreateAsync(string root, string revision, TrialEdit[]? edits, CancellationToken ct, string? tempDirectory = null)
     {
         if (revision.Length is not (40 or 64) || !revision.All(char.IsAsciiHexDigit))
             throw new ArgumentException("An immutable Git object ID is required.");
-        var folder = Directory.CreateTempSubdirectory("powerreviewer-").FullName;
+        return PrepareAsync(edits, tempDirectory, dir => ExportAsync(root, revision, dir, ct), ct);
+    }
+
+    public static Task<string> CreateScratchAsync(TrialEdit[]? edits, CancellationToken ct, string? tempDirectory = null)
+    {
+        if (edits is not { Length: > 0 } || edits.Any(e => e == null || e.Replace != null))
+            throw new ArgumentException("A scratch experiment requires new files only, with no replace field.");
+        return PrepareAsync(edits, tempDirectory, null, ct);
+    }
+
+    private static async Task<string> PrepareAsync(TrialEdit[]? edits, string? tempDirectory, Func<string, Task>? export, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var folder = ReviewScratch.Create(tempDirectory).FullName;
         try
         {
-            await ExportAsync(root, revision, folder, ct);
+            if (export != null) await export(folder);
             foreach (var edit in edits ?? [])
             {
                 var path = LocalPath(folder, edit.Path);

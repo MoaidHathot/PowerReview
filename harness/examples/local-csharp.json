@@ -1,0 +1,16 @@
+{
+  "temp_directory": "~/.cache/PowerReviewer/trials",
+  "default_profile": "local-csharp",
+  "profiles": {
+    "local-csharp": {
+      "budget": { "max_experiments": 2 },
+      "experiments": {
+        "runner": "local",
+        "roles": ["investigator", "verifier", "ask"],
+        "scratch_recipes": {
+          "csharp": ["dotnet", "run", "--file", "Program.cs"]
+        }
+      }
+    }
+  }
+}

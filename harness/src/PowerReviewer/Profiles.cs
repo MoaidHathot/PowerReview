@@ -14,16 +14,21 @@ public sealed record ReviewerProfile(string? Reviewer = null, StrategySettings? 
     Budget? Budget = null, Dictionary<string, AgentSettings>? Agents = null, ReferenceFile[]? References = null,
     string[]? Guidance = null, string[]? PeerWorkspaces = null, McpSourceSettings[]? Mcp = null,
     [property: JsonPropertyName("nuget")] NuGetSettings? NuGet = null, string[]? DocumentationHosts = null, ExperimentSettings? Experiments = null,
-    string? CopilotPath = null, Dictionary<string, string[]>? Processes = null, int Retries = 1, uint MaxToolTurns = 12);
+    string? CopilotPath = null, Dictionary<string, string[]>? Processes = null, int Retries = 1, uint MaxToolTurns = 12,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TempDirectory = null);
 
 public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profiles = null,
-    ProfileBinding[]? Bindings = null, string DefaultProfile = "default")
+    ProfileBinding[]? Bindings = null, string DefaultProfile = "default", string? TempDirectory = null)
 {
+    [JsonIgnore] private string? OverrideDirectory { get; init; }
     public static string DefaultFile => Path.Combine(ConfigLoader.GetConfigDir(), "powerreviewer.json");
 
-    public static ReviewerConfig Load(string? file)
+    public static ReviewerConfig Load(string? file, string? tempDirectory = null)
     {
-        if (file == null && !File.Exists(DefaultFile)) return new();
+        tempDirectory ??= Environment.GetEnvironmentVariable("POWERREVIEWER_TEMP_DIR");
+        if (!string.IsNullOrWhiteSpace(tempDirectory)) tempDirectory = Path.GetFullPath(tempDirectory);
+        else tempDirectory = null;
+        if (file == null && !File.Exists(DefaultFile)) return new(TempDirectory: tempDirectory);
         var path = Path.GetFullPath(file ?? DefaultFile);
         var options = new JsonSerializerOptions(ReviewJson.Options)
         {
@@ -43,18 +48,20 @@ public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profile
             foreach (var (role, agent) in profile.Agents ?? [])
             {
                 if (agent.Instructions?.StartsWith("file:", StringComparison.Ordinal) == true)
-                    roles[role] = agent with { Instructions = File.ReadAllText(Resolve(agent.Instructions[5..])) };
+                    roles[role] = agent with { Instructions = "file:" + Resolve(agent.Instructions[5..]) };
                 else roles[role] = agent;
             }
             profiles[key] = profile with
             {
                 Agents = roles,
+                TempDirectory = profile.TempDirectory == null ? null : Resolve(profile.TempDirectory),
                 References = profile.References?.Select(r => r with { Path = Resolve(r.Path) }).ToArray(),
                 NuGet = profile.NuGet?.Directory is { } dir ? profile.NuGet with { Directory = Resolve(dir) } : profile.NuGet,
                 CopilotPath = profile.CopilotPath == null ? null : Resolve(profile.CopilotPath)
             };
         }
-        return config with { Profiles = profiles };
+        return config with { Profiles = profiles, OverrideDirectory = tempDirectory,
+            TempDirectory = config.TempDirectory == null ? null : Resolve(config.TempDirectory) };
     }
 
     // Only host-supplied metadata is matched. Subject text and repository files
@@ -68,8 +75,14 @@ public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profile
         return DefaultProfile;
     }
 
-    public ReviewerProfile Resolve(string name) => Profiles?.GetValueOrDefault(name) ??
-        (name == "default" ? new() : throw new ArgumentException("Unknown reviewer profile: " + name));
+    public ReviewerProfile Resolve(string name)
+    {
+        var profile = Profiles?.GetValueOrDefault(name) ??
+            (name == "default" ? new ReviewerProfile() : throw new ArgumentException("Unknown reviewer profile: " + name));
+        var roles = profile.Agents?.ToDictionary(p => p.Key, p => p.Value.Instructions?.StartsWith("file:", StringComparison.Ordinal) == true
+            ? p.Value with { Instructions = File.ReadAllText(p.Value.Instructions[5..]) } : p.Value);
+        return profile with { Agents = roles, TempDirectory = OverrideDirectory ?? profile.TempDirectory ?? TempDirectory };
+    }
 }
 
 internal sealed class WithReferences(IReviewModule module, ReferenceFile[] files) : IReviewModule

@@ -21,6 +21,35 @@ public sealed class SourceTests : IDisposable
     }
 
     [Fact]
+    public async Task ScratchCSharpRunsOnceInConfiguredRootWithoutGitOrContainers()
+    {
+        var parent = Path.Combine(_temp, "nested", "scratch folder");
+        var settings = new ExperimentSettings(ScratchRecipes: new() { ["snippet"] = ["dotnet", "run", "--file", "Program.cs"] });
+        var runner = new ExperimentRunner(null, new(), settings, parent);
+        var subject = new Subject("v1", "s1", "article", "", [], [], new());
+        var plan = new ExperimentDefinition("snippet", "Can the program read the second generated file?", [
+            new("Program.cs", """
+                #:property PublishAot=false
+                #:property NuGetAudit=false
+                System.Console.WriteLine(System.IO.Directory.GetCurrentDirectory());
+                System.Console.WriteLine(System.IO.File.ReadAllText("data/input.txt"));
+                """),
+            new("data/input.txt", "scratch evidence 42")]);
+        var result = await runner.RunAsync(subject, plan, default);
+        var measurement = Assert.Single(result.Measurements);
+        Assert.True(measurement.ExitCode == 0, measurement.Output);
+        Assert.Equal("scratch", measurement.Variant);
+        Assert.Contains("scratch evidence 42", measurement.Output);
+        Assert.Contains(parent, measurement.Output);
+        Assert.Empty(Directory.GetFileSystemEntries(parent));
+        await File.WriteAllTextAsync(Path.Combine(parent, "keep"), "unrelated");
+        await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(subject, plan with { Edits = [new("../keep", "changed")] }, default));
+        await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(subject, plan with { CompareBase = true }, default));
+        Assert.Equal("unrelated", await File.ReadAllTextAsync(Path.Combine(parent, "keep")));
+        Assert.Single(Directory.GetFileSystemEntries(parent));
+    }
+
+    [Fact]
     public async Task RealDotnetTrialMeasuresShortCircuitingWithoutPersistingThePatch()
     {
         var root = Directory.CreateDirectory(Path.Combine(_temp, "fixture")).FullName;

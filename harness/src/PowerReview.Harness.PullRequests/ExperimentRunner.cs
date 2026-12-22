@@ -7,32 +7,44 @@ using PowerReview.Core.Store;
 
 namespace PowerReview.Harness.PullRequests;
 
-public sealed record ExperimentSettings(Dictionary<string, string[]> Recipes, string Runner = "docker", string? Image = null,
-    int Seconds = 120, string[]? Roles = null, string? ShareScope = null, bool Private = false);
+public sealed record ExperimentSettings(Dictionary<string, string[]>? Recipes = null, string? Runner = null, string? Image = null,
+    int Seconds = 120, string[]? Roles = null, string? ShareScope = null, bool Private = false,
+    Dictionary<string, string[]>? ScratchRecipes = null)
+{
+    // Retain the original image-only configuration. Container failure never falls back to the host.
+    internal string Backend => Runner ?? (Image == null ? "local" : "docker");
+}
 
 /// <summary>Agents select user-defined recipes. Command, arguments, runtime,
 /// permissions and working directory never come from the model or the PR.</summary>
-public sealed class ExperimentRunner(PullRequestModule module, PowerReviewConfig config, ExperimentSettings settings)
+public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfig config, ExperimentSettings settings, string? tempDirectory = null)
     : IExperimentRunner, IContextProvider
 {
     public Task<IReadOnlyList<ReviewTool>> ToolsAsync(string runId, Subject subject, CancellationToken ct)
     {
-        var recipes = ReviewJson.Write(settings.Recipes);
+        var recipes = module == null ? null : settings.Recipes;
+        if (recipes is not { Count: > 0 } && settings.ScratchRecipes is not { Count: > 0 })
+            return Task.FromResult<IReadOnlyList<ReviewTool>>([]);
+        if (recipes != null && settings.ScratchRecipes?.Keys.Any(recipes.ContainsKey) == true)
+            throw new ArgumentException("Scratch and repository recipes must have different names.");
         return Task.FromResult<IReadOnlyList<ReviewTool>>([new("experiment",
-            "Test a specific hypothesis only if it can change your conclusion. Run pinned source and optionally base and " +
-            "a variant (source with temporary edits) in separate environments. Input: " + ReviewJson.Schema<ExperimentDefinition>() +
-            ". For edits give path, content and optional replace (exact unique text to replace; omit for NEW files). Recipes: " + recipes,
+            "Test a specific hypothesis only if it can change your conclusion. Input: " + ReviewJson.Schema<ExperimentDefinition>() +
+            ". For edits give path, content and optional replace (exact unique text to replace; omit for NEW files). " +
+            "Scratch recipes run once in an EMPTY directory; supply all new files such as Program.cs via edits. No base. " +
+            ReviewJson.Write(settings.ScratchRecipes) + ". Repository recipes run pinned source, optionally base and an edited variant: " +
+            ReviewJson.Write(recipes),
             async (input, token) =>
             {
                 var plan = ReviewJson.Read<ExperimentDefinition>(input.GetRawText());
                 var result = await SharedAsync(runId, subject, plan, token);
-                return new("experiment:" + plan.Recipe, ReviewJson.Write(result), subject.Version, settings.Private);
+                string kind = settings.ScratchRecipes?.ContainsKey(plan.Recipe) == true ? "scratch:" : "experiment:";
+                return new(kind + plan.Recipe, ReviewJson.Write(result), subject.Version, settings.Private);
             }, Experiment: true, Roles: settings.Roles ?? ["investigator", "verifier", "whole", "ask"])]);
     }
 
     private async Task<ExperimentResult> SharedAsync(string runId, Subject subject, ExperimentDefinition plan, CancellationToken ct)
     {
-        if (settings.ShareScope == null) return await RunAsync(subject, plan, ct);
+        if (settings.ShareScope == null || module == null) return await RunAsync(subject, plan, ct);
         var store = new DiscoveryStore(config);
         var key = ReviewJson.Hash(new { plan, settings, Environment.MachineName, Environment.Version });
         var identity = new WorkIdentity(subject.Metadata["resource"], settings.ShareScope, subject.Version, key);
@@ -54,24 +66,34 @@ public sealed class ExperimentRunner(PullRequestModule module, PowerReviewConfig
 
     public async Task<ExperimentResult> RunAsync(Subject subject, ExperimentDefinition experiment, CancellationToken ct)
     {
-        if (!settings.Recipes.TryGetValue(experiment.Recipe, out var command) || command.Length == 0 ||
+        var command = settings.ScratchRecipes?.GetValueOrDefault(experiment.Recipe);
+        bool scratch = command != null;
+        command ??= settings.Recipes?.GetValueOrDefault(experiment.Recipe);
+        if (command is not { Length: > 0 } || string.IsNullOrWhiteSpace(command[0]) ||
             string.IsNullOrWhiteSpace(experiment.Hypothesis) || settings.Seconds is < 1 or > 3600 ||
-            experiment.Edits?.Sum(e => e.Content.Length + (e.Replace?.Length ?? 0)) > 100000)
+            experiment.Edits?.Any(e => e == null) == true || experiment.Edits?.Sum(e => (long)e.Content.Length + (e.Replace?.Length ?? 0)) > 100000)
             throw new ArgumentException("Unknown recipe or invalid experiment.");
-        var root = module.Repository(subject) ?? throw new InvalidOperationException("An experiment needs local Git objects.");
+        if (scratch && experiment.CompareBase) throw new ArgumentException("Scratch experiments have no base version.");
+        var root = scratch ? null : module?.Repository(subject) ?? throw new InvalidOperationException("Repository recipes need local Git objects.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(settings.Seconds));
         var observations = new List<Measurement>();
         async Task Measure(string variant, string revision, TrialEdit[]? edits = null)
         {
-            string dir = await Playground.CreateAsync(root, revision, edits, deadline.Token);
+            string dir = scratch ? await Playground.CreateScratchAsync(edits, deadline.Token, tempDirectory)
+                : await Playground.CreateAsync(root!, revision, edits, deadline.Token, tempDirectory);
             try { observations.Add(await ExecuteAsync(command, dir, variant, revision, deadline.Token)); }
             finally { Directory.Delete(dir, recursive: true); }
         }
-        if (experiment.CompareBase) await Measure("base", subject.Metadata["base"]);
-        await Measure("source", subject.Metadata["source"]);
-        if (experiment.Edits is { Length: > 0 }) await Measure("variant", subject.Metadata["source"], experiment.Edits);
-        return new(experiment.Hypothesis, settings.Image ?? $"{Environment.OSVersion}, .NET host {Environment.Version}", observations.ToArray());
+        if (scratch) await Measure("scratch", ReviewJson.Hash(experiment.Edits), experiment.Edits);
+        else
+        {
+            if (experiment.CompareBase) await Measure("base", subject.Metadata["base"]);
+            await Measure("source", subject.Metadata["source"]);
+            if (experiment.Edits is { Length: > 0 }) await Measure("variant", subject.Metadata["source"], experiment.Edits);
+        }
+        var environment = settings.Backend is "docker" or "podman" ? $"{settings.Backend}:{settings.Image}" : $"{Environment.OSVersion}, .NET host {Environment.Version}";
+        return new(experiment.Hypothesis, environment, observations.ToArray());
     }
 
     private async Task<Measurement> ExecuteAsync(string[] command, string dir, string variant, string revision, CancellationToken ct)
@@ -82,16 +104,17 @@ public sealed class ExperimentRunner(PullRequestModule module, PowerReviewConfig
             RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true
         };
         string? container = null;
-        if (settings.Runner is "docker" or "podman" && settings.Image is { Length: > 0 } image && !image.StartsWith('-'))
+        if (settings.Backend is "docker" or "podman" && settings.Image is { Length: > 0 } image && !image.StartsWith('-'))
         {
-            start.FileName = settings.Runner;
+            start.FileName = settings.Backend;
             container = "powerreviewer-" + Guid.NewGuid().ToString("N");
             foreach (var arg in new[] { "run", "--rm", "--name", container, "--pull=never", "--network=none", "--cap-drop=ALL",
                 "--security-opt=no-new-privileges", "--memory=2g", "--pids-limit=256", "--cpus=2", "--read-only", "--tmpfs", "/tmp:rw,size=512m",
-                "-e", "HOME=/tmp", "-e", "DOTNET_CLI_HOME=/tmp", "-v", dir + ":/work", "-w", "/work", image }.Concat(command))
+                "-e", "HOME=/tmp", "-e", "DOTNET_CLI_HOME=/tmp", "-v", dir + ":/work", "-w", "/work",
+                "--entrypoint", command[0], image }.Concat(command.Skip(1)))
                 start.ArgumentList.Add(arg);
         }
-        else if (settings.Runner == "trusted-local")
+        else if (settings.Backend is "local" or "trusted-local")
         {
             start.FileName = command[0];
             foreach (var arg in command.Skip(1)) start.ArgumentList.Add(arg);
@@ -106,10 +129,11 @@ public sealed class ExperimentRunner(PullRequestModule module, PowerReviewConfig
                 start.Environment[name] = home;
             start.Environment["NUGET_PACKAGES"] = Path.Combine(home, "packages");
             start.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
+            start.Environment["UseSharedCompilation"] = "false";
             start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
             start.Environment["DOTNET_NOLOGO"] = "1";
         }
-        else throw new InvalidOperationException("Configure a docker/podman image or explicitly select trusted-local.");
+        else throw new InvalidOperationException("Choose local, or configure docker/podman with an image.");
         ct.ThrowIfCancellationRequested();
         var elapsed = Stopwatch.StartNew();
         using var process = Process.Start(start) ?? throw new IOException("Recipe process failed to start.");
@@ -127,7 +151,7 @@ public sealed class ExperimentRunner(PullRequestModule module, PowerReviewConfig
             await process.WaitForExitAsync();
             if (container != null)
             {
-                using var cleanup = Process.Start(new ProcessStartInfo(settings.Runner)
+                using var cleanup = Process.Start(new ProcessStartInfo(settings.Backend)
                     { ArgumentList = { "rm", "-f", container }, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false });
                 if (cleanup != null && !cleanup.WaitForExit(5000)) Playground.Kill(cleanup);
             }

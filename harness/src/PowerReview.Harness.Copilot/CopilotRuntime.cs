@@ -6,7 +6,7 @@ namespace PowerReview.Harness.Copilot;
 
 /// <summary>One client per host, a fresh empty Copilot session per assignment.
 /// The application tool definitions are the only tools exposed to the agent.</summary>
-public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns = 12) : IAgentRuntime, IAsyncDisposable
+public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns = 12, string? tempDirectory = null) : IAgentRuntime, IAsyncDisposable
 {
     private readonly SemaphoreSlim _start = new(1);
     private CopilotClient? _client;
@@ -23,7 +23,7 @@ public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns 
                 (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
                 .Where(Path.IsPathFullyQualified).Select(dir => Path.Combine(dir, command)).FirstOrDefault(File.Exists)
                 ?? throw new FileNotFoundException("Install Copilot CLI or configure copilot_path.");
-            _scratch ??= Directory.CreateTempSubdirectory("powerreviewer-runtime-");
+            _scratch ??= ReviewScratch.Create(tempDirectory);
             var runtime = RuntimeConnection.ForSpawnedStdio(path);
             runtime.BaseDirectory = _scratch.FullName;
             runtime.WorkingDirectory = _scratch.FullName;
