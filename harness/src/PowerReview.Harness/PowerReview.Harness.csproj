@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>SDK for building evidence-based reviewers. Subject modules, agents, execution checkpoints and delivery contracts.</Description>
+  </PropertyGroup>
+</Project>

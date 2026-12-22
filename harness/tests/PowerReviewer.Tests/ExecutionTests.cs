@@ -1,0 +1,80 @@
+using System.Text.Json;
+using PowerReview.Harness.Articles;
+
+namespace PowerReviewer.Tests;
+
+public sealed class ExecutionTests : IDisposable
+{
+    private readonly string _temp = Directory.CreateTempSubdirectory().FullName;
+    public void Dispose() => Directory.Delete(_temp, true);
+
+    private sealed class Runtime : IAgentRuntime
+    {
+        public int Calls;
+        public async Task<AgentResponse> ExecuteAsync(AgentAssignment request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Calls);
+            var tool = Assert.Single(request.Tools);
+            Assert.Equal("measure", tool.Name);
+            var args = JsonSerializer.SerializeToElement(new { sample = 1 });
+            var pair = await Task.WhenAll(tool.Call(args, ct), tool.Call(args, ct));
+            Assert.Equal(pair[0], pair[1]);
+            return new("true", 10, 2);
+        }
+    }
+
+    private sealed class Strategy : IReviewStrategy, IContextProvider
+    {
+        public int Measured;
+        public bool Block = true;
+        public TaskCompletionSource Reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<IReadOnlyList<ReviewTool>> ToolsAsync(string runId, Subject subject, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ReviewTool>>([new("measure", "Measure", async (_, token) =>
+            {
+                Interlocked.Increment(ref Measured);
+                await Task.Yield();
+                return new("test", "private result", Private: true);
+            }, Experiment: true, Roles: ["test"])]);
+
+        public async Task<ReviewReport> ReviewAsync(ReviewContext c, CancellationToken ct)
+        {
+            var result = await c.AskAsync<bool>("agent1", "test", "test", c.Subject, ct);
+            Assert.True(result.Private);
+            Reached.TrySetResult();
+            if (Block) await Task.Delay(Timeout.Infinite, ct);
+            return new(c.Header.Id, c.Options.Reviewer, c.Subject.Version, c.Subject.Snapshot, "ok", "test", new("check", []), [], [], [], [], []);
+        }
+    }
+
+    [Fact]
+    public async Task CancelResumeAndReplayUsePinnedContentAndDoNotRepeatSuccessfulWork()
+    {
+        var runtime = new Runtime();
+        var strategy = new Strategy();
+        var path = Path.Combine(_temp, "a.md");
+        await File.WriteAllTextAsync(path, "# First\nA\n# Second\nB");
+        var request = new ReviewRequest(new("article", path));
+        var harness = new ReviewHarness(new(_temp), new("reader", new(), new() { ["test"] = new(Tools: ["measure"]) }, "config1"),
+            [new ArticleModule()], strategy, new Dictionary<string, IAgentRuntime> { ["copilot"] = runtime }, [strategy]);
+        var handle = harness.Start(request);
+        await Task.WhenAny(strategy.Reached.Task, handle.Completion).WaitAsync(TimeSpan.FromSeconds(10));
+        var run = harness.Open(handle.Id);
+        run.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handle.Completion);
+        Assert.False(run.Running);
+        strategy.Block = false;
+        File.Delete(path);
+        await harness.ResumeAsync(handle.Id);
+        Assert.Equal(2, run.Subject.Parts.Length);
+        Assert.Equal(1, runtime.Calls);
+        Assert.Equal(1, strategy.Measured);
+        Assert.Equal(1, run.Report.Usage!.Experiments);
+        Assert.Contains(run.Events(), e => e.Kind == "restored");
+        var replay = await harness.Start(request with { Parent = handle.Id }).Completion;
+        Assert.Equal(run.Report.Snapshot, replay.Snapshot);
+        Assert.Equal(2, runtime.Calls);
+        Assert.Equal(2, strategy.Measured);
+        Assert.Throws<ArgumentException>(() => harness.Open("../outside"));
+        Assert.Throws<ArgumentException>(() => run.GetEvidence("../run"));
+    }
+}

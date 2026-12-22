@@ -1,0 +1,180 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+
+namespace PowerReview.Harness;
+
+/// <summary>Run-scoped services shared by strategy steps. Checkpoint keys bind the exact
+/// assignment and its settings. Child assignments share the same budgets and evidence.</summary>
+public sealed class ReviewContext : IDisposable
+{
+    public RunHeader Header { get; }
+    public ReviewRun Run { get; }
+    public ReviewRun? Parent { get; }
+    public Subject Subject { get; }
+    public HarnessOptions Options { get; }
+    public IReviewPublisher? Publisher { get; }
+    public Budget Budget => Options.Budget;
+    public IReadOnlyCollection<string> Tools => _tools.Keys;
+    private readonly IReadOnlyDictionary<string, IAgentRuntime> _runtimes;
+    private readonly Dictionary<string, ReviewTool> _tools;
+    private readonly Action<ReviewEvent>[] _hooks;
+    private readonly ConcurrentDictionary<string, Lazy<Task<Evidence>>> _pending = new();
+    private readonly SemaphoreSlim _parallel;
+    private int _agents, _calls, _experiments;
+
+    internal ReviewContext(RunHeader header, ReviewRun run, ReviewRun? parent, Subject subject, HarnessOptions options,
+        IReadOnlyDictionary<string, IAgentRuntime> runtimes, Dictionary<string, ReviewTool> tools,
+        Action<ReviewEvent>[] hooks, IReviewPublisher? publisher)
+    {
+        (Header, Run, Parent, Subject, Options, _runtimes, _tools, _hooks, Publisher) =
+            (header, run, parent, subject, options, runtimes, tools, hooks, publisher);
+        _parallel = new(Budget.Parallelism);
+        var events = Run.Events().ToArray();
+        _agents = events.Count(e => e.Kind == "agent");
+        _calls = events.Count(e => e.Kind == "tool");
+        _experiments = events.Count(e => e.Kind == "experiment");
+    }
+
+    public void Dispose() => _parallel.Dispose();
+
+    public void Emit(string kind, string step, long input = 0, long output = 0)
+    {
+        var item = Run.Emit(kind, step, input, output);
+        foreach (var hook in _hooks) hook(item);
+    }
+
+    internal RunUsage Usage()
+    {
+        var events = Run.Events().ToArray();
+        int Count(string kind) => events.Count(e => e.Kind == kind);
+        return new(Count("agent"), Count("tool"), Count("experiment"), events.Sum(e => e.InputTokens),
+            events.Sum(e => e.OutputTokens), (DateTimeOffset.UtcNow - Header.Started).TotalSeconds);
+    }
+
+    public Task<TOut> StepAsync<TIn, TOut>(string key, TIn input, IReviewStep<TIn, TOut> step, CancellationToken ct) =>
+        CheckpointAsync(key, input, token => step.ExecuteAsync(input, this, token), ct);
+
+    public async Task<T> CheckpointAsync<T>(string step, object? input, Func<CancellationToken, Task<T>> execute, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var key = "steps/" + ReviewJson.Hash(new { step, input, Subject.Snapshot, Header.ConfigurationId });
+        if (Run.Has(key))
+        {
+            Emit("restored", step);
+            return Run.Read<T>(key);
+        }
+        Emit("begin", step);
+        try
+        {
+            var result = await execute(ct);
+            Run.Write(key, result);
+            Emit("end", step);
+            return result;
+        }
+        catch
+        {
+            Emit("interrupted", step);
+            throw;
+        }
+    }
+
+    public AgentSettings Settings(string role) => Options.Agents.GetValueOrDefault(role)
+        ?? Options.Agents.GetValueOrDefault("default") ?? new();
+
+    private IEnumerable<ReviewTool> Allowed(string role) => _tools.Values.Where(tool =>
+        (tool.Roles == null || tool.Roles.Contains(role)) &&
+        (Settings(role).Tools == null || Settings(role).Tools!.Contains(tool.Name)));
+
+    public Task<AgentResult<T>> AskAsync<T>(string id, string role, string instructions, object input,
+        CancellationToken ct, bool tools = true, Func<T, bool>? validate = null)
+    {
+        var settings = Settings(role);
+        if (!_runtimes.TryGetValue(settings.Runtime, out var runtime))
+            throw new InvalidOperationException($"Unknown runtime '{settings.Runtime}' for {role}.");
+        string schema = ReviewJson.Schema<T>();
+        string payload = ReviewJson.Write(input);
+        if (payload.Length + instructions.Length + schema.Length > Budget.MaxInputChars)
+            throw new ReviewLimitException($"Assignment '{id}' exceeds the input budget.");
+        return CheckpointAsync(id, new { role, instructions, payload, schema, settings, tools }, async token =>
+        {
+            await _parallel.WaitAsync(token);
+            try
+            {
+                for (int attempt = 0; ; attempt++)
+                {
+                    if (Interlocked.Increment(ref _agents) > Budget.MaxAgents) throw new ReviewLimitException("Agent budget exhausted.");
+                    Emit("agent", id);
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(Budget.AgentSeconds));
+                    var reads = new ConcurrentDictionary<string, bool>();
+                    var available = tools ? Allowed(role).Select(tool => new AgentTool(tool.Name, tool.Description,
+                        async (args, callToken) =>
+                        {
+                            using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, callToken);
+                            var evidence = await ObserveAsync(role, tool.Name, args, linked.Token);
+                            reads[evidence.Id] = evidence.Result.Private;
+                            return ReviewJson.Write(new { evidence.Id, evidence.Result });
+                        })).ToArray() : [];
+                    var prompt = attempt == 0 ? instructions : instructions + " Return valid JSON matching the schema and all required constraints.";
+                    try
+                    {
+                        var answer = await runtime.ExecuteAsync(new(id, role, settings, prompt, payload, schema, available), timeout.Token);
+                        Emit("response", id, answer.InputTokens, answer.OutputTokens);
+                        var json = answer.Content.Trim();
+                        if (json.StartsWith("```") && json.EndsWith("```") && json.IndexOf('\n') is int line && line >= 0 && line < json.Length - 3)
+                            json = json[(line + 1)..^3].Trim();
+                        var value = ReviewJson.Read<T>(json);
+                        if (validate != null && !validate(value)) throw new JsonException("Invalid assignment result.");
+                        return new AgentResult<T>(value, reads.Keys.Order().ToArray(), reads.Values.Any(v => v));
+                    }
+                    catch (JsonException e) when (attempt >= Options.Retries) { throw new AgentOutputException($"Invalid JSON result from '{id}'.", e); }
+                    catch (Exception e) when (attempt < Options.Retries && e is JsonException or HttpRequestException)
+                    {
+                        Emit("retry", id);
+                        await Task.Delay(TimeSpan.FromMilliseconds(200 * (attempt + 1)), token);
+                    }
+                    catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                    {
+                        throw new TimeoutException($"Assignment '{id}' timed out.");
+                    }
+                }
+            }
+            finally { _parallel.Release(); }
+        }, ct);
+    }
+
+    public async Task<Evidence> ObserveAsync(string role, string name, JsonElement input, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var tool = Allowed(role).FirstOrDefault(t => t.Name == name) ?? throw new InvalidOperationException($"Tool '{name}' unavailable to {role}.");
+        if (input.ValueKind != JsonValueKind.Object) throw new ArgumentException("Expected tool input object.");
+        if (Interlocked.Increment(ref _calls) > Budget.MaxTools) throw new ReviewLimitException("Tool budget exhausted.");
+        Emit("tool", name);
+        var id = ReviewJson.Hash(new { Subject.Snapshot, Header.ConfigurationId, name, input, nonce = tool.Cache ? null : Guid.NewGuid().ToString() });
+        if (Run.Has("evidence/" + id)) return Run.GetEvidence(id);
+        var task = _pending.GetOrAdd(id, _ => new(() => CaptureAsync(id, tool, input.Clone(), ct)));
+        try { return await task.Value.WaitAsync(ct); }
+        finally
+        {
+            if (task.IsValueCreated && task.Value.IsCompleted) _pending.TryRemove(new(id, task));
+        }
+    }
+
+    private async Task<Evidence> CaptureAsync(string id, ReviewTool tool, JsonElement input, CancellationToken ct)
+    {
+        if (Run.Has("evidence/" + id)) return Run.GetEvidence(id);
+        if (tool.Experiment)
+        {
+            if (Interlocked.Increment(ref _experiments) > Budget.MaxExperiments)
+                throw new ReviewLimitException("Experiment budget exhausted.");
+            Emit("experiment", tool.Name);
+        }
+        var result = await tool.Execute(input, ct);
+        if (result.Content.Length > Budget.MaxEvidenceChars)
+            result = result with { Content = result.Content[..Budget.MaxEvidenceChars] + "\n[truncated]" };
+        var evidence = new Evidence(id, tool.Name, input, result, DateTimeOffset.UtcNow);
+        Run.Write("evidence/" + id, evidence);
+        Emit("evidence", id);
+        return evidence;
+    }
+}

@@ -1,0 +1,117 @@
+namespace PowerReview.Harness;
+
+public sealed record RunHandle(string Id, Task<ReviewReport> Completion);
+
+public interface IReviewHarness
+{
+    RunHandle Start(ReviewRequest request, CancellationToken ct = default);
+    Task<ReviewReport> ResumeAsync(string runId, CancellationToken ct = default);
+    ReviewRun Open(string runId);
+}
+
+/// <summary>The SDK has no dependency on any review platform, AI runtime, or module.</summary>
+public sealed class ReviewHarness : IReviewHarness
+{
+    private readonly RunStore _store;
+    private readonly HarnessOptions _options;
+    private readonly Dictionary<string, IReviewModule> _modules;
+    private readonly IReviewStrategy _strategy;
+    private readonly IReadOnlyDictionary<string, IAgentRuntime> _runtimes;
+    private readonly IContextProvider[] _providers;
+    private readonly IReviewPublisher? _publisher;
+    private readonly Action<ReviewEvent>[] _hooks;
+
+    public ReviewHarness(RunStore store, HarnessOptions options, IEnumerable<IReviewModule> modules,
+        IReviewStrategy strategy, IReadOnlyDictionary<string, IAgentRuntime> runtimes,
+        IEnumerable<IContextProvider>? providers = null, IReviewPublisher? publisher = null,
+        IEnumerable<Action<ReviewEvent>>? hooks = null)
+    {
+        options.Budget.Validate();
+        if (options.Retries is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(options));
+        _store = store;
+        _options = options;
+        _modules = modules.ToDictionary(m => m.Name);
+        _strategy = strategy;
+        _runtimes = runtimes;
+        _providers = providers?.ToArray() ?? [];
+        _publisher = publisher;
+        _hooks = hooks?.ToArray() ?? [];
+    }
+
+    public ReviewRun Open(string runId) => _store.Open(runId);
+
+    public RunHandle Start(ReviewRequest request, CancellationToken ct = default)
+    {
+        if (!_modules.ContainsKey(request.Target.Module)) throw new ArgumentException("Unknown review module.");
+        if (request.Delivery != DeliveryMode.Report && (_publisher == null || request.Question != null || request.Parent != null))
+            throw new ArgumentException("Only original reviews with a publisher can deliver assessments.");
+        if (request.Overlay != null && request.Question == null) throw new ArgumentException("Overlays require a question.");
+        if (request.Parent == null && request.From != ReplayStage.Investigate) throw new ArgumentException("Replay requires a parent run.");
+        var run = _store.Create(request, _options);
+        return new(run.Header.Id, ExecuteAsync(run, ct));
+    }
+
+    public Task<ReviewReport> ResumeAsync(string runId, CancellationToken ct = default) => ExecuteAsync(Open(runId), ct);
+
+    private async Task<ReviewReport> ExecuteAsync(ReviewRun run, CancellationToken cancellationToken)
+    {
+        using var writer = run.Acquire();
+        var header = run.Header;
+        var request = header.Request;
+        if (header.ConfigurationId != _options.ConfigurationId || header.Reviewer != _options.Reviewer)
+            throw new InvalidOperationException("Reviewer configuration changed. Start a new run or replay the original.");
+        if (run.Has("report")) return run.Report;
+        run.ClearCancellation();
+        run.Emit("started", request.Target.Module);
+        using var scope = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        scope.CancelAfter(TimeSpan.FromSeconds(_options.Budget.Seconds));
+        await using var monitor = new Timer(_ => { if (run.Has("cancel")) scope.Cancel(); }, null, 100, 200);
+        var ct = scope.Token;
+        try
+        {
+            await Task.Yield();
+            var module = _modules[request.Target.Module];
+            var parent = request.Parent == null ? null : _store.Open(request.Parent);
+            if (parent != null && parent.Header.Request.Target != request.Target)
+                throw new InvalidOperationException("Replay target must match the parent run.");
+            if (!run.Has("subject"))
+            {
+                var captured = parent?.Subject ?? await module.CaptureAsync(request.Target, ct);
+                if (captured.Parts.Select(p => p.Id).Distinct().Count() != captured.Parts.Length)
+                    throw new InvalidDataException("Review part IDs must be unique.");
+                run.Write("subject", captured);
+            }
+            var subject = run.Subject;
+            var tools = ReferenceTools.For(subject).ToList();
+            if (module is IContextProvider source) tools.AddRange(await source.ToolsAsync(header.Id, subject, ct));
+            foreach (var provider in _providers) tools.AddRange(await provider.ToolsAsync(header.Id, subject, ct));
+            if (parent != null && request.From != ReplayStage.Investigate)
+                foreach (var item in parent.Evidence()) run.Write("evidence/" + item.Id, item);
+            using var context = new ReviewContext(header, run, parent, subject, _options, _runtimes,
+                tools.ToDictionary(t => t.Name), _hooks, _publisher);
+            var result = run.Has("prepared") ? run.Read<ReviewReport>("prepared") : await _strategy.ReviewAsync(context, ct);
+            if (result.RunId != header.Id || result.Snapshot != subject.Snapshot || result.Version != subject.Version)
+                throw new InvalidOperationException("The strategy returned a report for a different subject or run.");
+            result = result with { Usage = context.Usage() };
+            if (request.Delivery != DeliveryMode.Report)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (_publisher == null || request.Parent != null || request.Question != null)
+                    throw new InvalidOperationException("No publisher is available for this run.");
+                // Freeze the exact input to delivery before the first attempt, including rendered prose.
+                run.Write("prepared", result);
+                run.Emit("delivering", "publish");
+                var receipt = await _publisher.DeliverAsync(subject, result, request.Delivery, ct);
+                result = result with { Receipt = receipt };
+            }
+            run.Write("report", result);
+            run.Emit("completed", result.Conclusion);
+            return result;
+        }
+        catch (Exception e)
+        {
+            run.Emit(e is OperationCanceledException ? "cancelled" : "failed", e.GetType().Name);
+            throw;
+        }
+    }
+}

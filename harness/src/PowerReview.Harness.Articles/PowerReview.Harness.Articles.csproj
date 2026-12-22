@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Review a versioned text or Markdown article, independently or within a larger review.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PowerReview.Harness/PowerReview.Harness.csproj" />
+  </ItemGroup>
+</Project>
