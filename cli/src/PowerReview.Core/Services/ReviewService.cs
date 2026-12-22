@@ -714,7 +714,9 @@ public sealed partial class ReviewService
     /// Close a review session. Optionally cleans up git worktree.
     /// The session file is preserved on disk for future resume.
     /// </summary>
-    public async Task CloseAsync(string prUrl, CancellationToken ct = default)
+    public async Task CloseAsync(string prUrl, CancellationToken ct = default) => await CloseWithArtifactsAsync(prUrl, ct);
+
+    public async Task<ArtifactAction[]> CloseWithArtifactsAsync(string prUrl, CancellationToken ct = default)
     {
         var parsed = UrlParser.Parse(prUrl)
             ?? throw new ReviewServiceException($"Could not parse PR URL: {prUrl}");
@@ -728,7 +730,7 @@ public sealed partial class ReviewService
 
         var session = _store.Load(sessionId);
         if (session == null)
-            return; // Nothing to close
+            return []; // Nothing to close
 
         // Git cleanup (conditional)
         if (_config.Git.CleanupOnClose && session.Git.WorktreePath != null && session.Git.Strategy == GitStrategy.Worktree)
@@ -757,7 +759,8 @@ public sealed partial class ReviewService
         {
             await _fixWorktreeService.CleanupAsync(sessionId, ct);
         }
-        // Session file is preserved on disk — not deleted
+        // Keep the review and its history for the next iteration.
+        return _config.Artifacts.CleanupOnClose ? new ReviewArtifacts(_config).Inspect(sessionId, clean: true) : [];
     }
 
     /// <summary>

@@ -16,6 +16,31 @@ internal static partial class CommandBuilder
         workspaces.SetAction(_ => CliOutput.WriteJson(new { active = sv.Config.Workspace,
             workspaces = Core.Configuration.ConfigLoader.Workspaces(sv.Config), sv.Config.Origin }));
         root.Add(workspaces);
+        var artifacts = new Command("artifacts", "Manage workspace-owned review files without deleting history.");
+        foreach (var action in new[] { "list", "clean" })
+        {
+            var pr = PrUrlOption(false);
+            var session = new Option<string?>("--session-id");
+            var all = new Option<bool>("--all");
+            var id = new Option<string?>("--id");
+            var dry = new Option<bool>("--dry-run");
+            var discard = new Option<bool>("--discard-modified");
+            var command = new Command(action, "Select a PR, session ID, or --all for this workspace.") { pr, session, all, id };
+            if (action == "clean") { command.Add(dry); command.Add(discard); }
+            command.SetAction(p =>
+            {
+                var url = p.GetValue(pr);
+                var resource = p.GetValue(session);
+                if ((url != null ? 1 : 0) + (resource != null ? 1 : 0) + (p.GetValue(all) ? 1 : 0) != 1)
+                    throw new ArgumentException("Select --pr-url, --session-id or --all.");
+                if (url != null) resource = sv.ReviewService.Session(url).Id;
+                var clean = action == "clean";
+                CliOutput.WriteJson(new Core.Store.ReviewArtifacts(sv.Config).Inspect(resource, clean, clean && p.GetValue(dry),
+                    p.GetValue(id), clean && p.GetValue(discard)));
+            });
+            artifacts.Add(command);
+        }
+        root.Add(artifacts);
         var contract = new Command("contract", "Discover client protocol, sessions, command names and options.");
         contract.SetAction(_ => CliOutput.WriteJson(Describe(root)));
         root.Add(contract);

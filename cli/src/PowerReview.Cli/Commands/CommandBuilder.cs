@@ -1033,8 +1033,8 @@ internal static partial class CommandBuilder
             var url = parseResult.GetValue(prUrl)!;
             try
             {
-                await services.ReviewService.CloseAsync(url, ct);
-                CliOutput.WriteJson(new { closed = true });
+                var artifacts = await services.ReviewService.CloseWithArtifactsAsync(url, ct);
+                CliOutput.WriteJson(new { closed = true, artifacts });
             }
             catch (ReviewServiceException ex)
             {
@@ -1094,6 +1094,7 @@ internal static partial class CommandBuilder
         cmd.SetAction(parseResult =>
         {
             var id = parseResult.GetValue(sessionId)!;
+            using var gate = services.Store.AcquireLock(id);
             var deleted = services.Store.Delete(id);
             CliOutput.WriteJson(new { deleted, session_id = id });
             return 0;

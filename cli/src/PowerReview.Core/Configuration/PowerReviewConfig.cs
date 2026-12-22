@@ -34,6 +34,9 @@ public sealed class PowerReviewConfig
     [JsonPropertyName("cache")]
     public ReviewCacheConfig Cache { get; set; } = new();
 
+    [JsonPropertyName("artifacts")]
+    public ReviewArtifactConfig Artifacts { get; set; } = new();
+
     [JsonPropertyName("discovery")]
     public DiscoveryConfig Discovery { get; set; } = new();
 
@@ -57,6 +60,15 @@ public sealed class PowerReviewConfig
 
     [JsonPropertyName("providers")]
     public ProvidersConfig Providers { get; set; } = new();
+}
+
+public sealed class ReviewArtifactConfig
+{
+    [JsonPropertyName("directory")] public string? Directory { get; set; }
+    [JsonPropertyName("cleanup_on_close")] public bool CleanupOnClose { get; set; } = true;
+    [JsonPropertyName("cleanup_on_delete")] public bool CleanupOnDelete { get; set; } = true;
+    [JsonPropertyName("preserve_experiment_sources")] public bool PreserveExperimentSources { get; set; } = true;
+    [JsonPropertyName("preserve_modified_playgrounds")] public bool PreserveModifiedPlaygrounds { get; set; } = true;
 }
 
 public sealed class ReviewCacheConfig

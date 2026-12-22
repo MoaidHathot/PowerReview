@@ -19,6 +19,7 @@ public sealed partial class SessionStore
     };
 
     private readonly string _sessionsDir;
+    private readonly PowerReviewConfig? _config;
     public string Workspace { get; } = "default";
     public ReviewOrigin Origin { get; } = new();
 
@@ -32,6 +33,7 @@ public sealed partial class SessionStore
 
     public SessionStore(PowerReviewConfig config)
     {
+        _config = config;
         Workspace = config.Workspace;
         Origin = config.Origin;
         _sessionsDir = ConfigLoader.GetSessionsDir(config);
@@ -292,6 +294,8 @@ public sealed partial class SessionStore
             return false;
 
         File.Delete(path);
+        if (_config?.Artifacts.CleanupOnDelete == true)
+            new ReviewArtifacts(_config).Inspect(sessionId, clean: true);
         return true;
     }
 
@@ -315,9 +319,16 @@ public sealed partial class SessionStore
             return 0;
 
         var files = Directory.GetFiles(_sessionsDir, "*.json");
+        int deleted = 0;
         foreach (var file in files)
         {
-            try { File.Delete(file); } catch { /* best effort */ }
+            try
+            {
+                var id = Path.GetFileNameWithoutExtension(file);
+                using var gate = AcquireLock(id);
+                if (Delete(id)) deleted++;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* best effort */ }
         }
         lock (_indexLock)
         {
@@ -325,7 +336,7 @@ public sealed partial class SessionStore
             _initialized = false;
             try { File.Delete(IndexFile); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
-        return files.Length;
+        return deleted;
     }
 
     /// <summary>
