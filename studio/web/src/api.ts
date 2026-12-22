@@ -1,0 +1,96 @@
+import { useEffect, useState } from 'react'
+
+type Result = { id: number; data?: unknown; error?: string }
+type Host = { addEventListener(evt: 'message', listener: (e: MessageEvent<Result>) => void): void; postMessage(value: unknown): void }
+declare global {
+  interface Window { chrome?: { webview?: Host }; studioTest?: (msg: unknown) => Promise<Result> }
+}
+const host = window.chrome?.webview
+let next = 0
+const pending = new Map<number, (result: Result) => void>()
+host?.addEventListener('message', ({data}) => pending.get(data.id)?.(data))
+
+export function api<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  const id = ++next
+  const message = {id, method, params}
+  return new Promise((resolve, reject) => {
+    const finish = (reply: Result) => {
+      pending.delete(id)
+      if (reply.error) reject(new Error(reply.error))
+      else resolve(reply.data as T)
+    }
+    if (host) { pending.set(id, finish); host.postMessage(message) }
+    else if (window.studioTest) window.studioTest(message).then(finish, reject)
+    else reject(new Error('Open this interface in PowerReviewer Studio.'))
+  })
+}
+
+export function report(e: unknown) { notify(e instanceof Error ? e.message : String(e), true) }
+export function notify(text: string, error = false) { window.dispatchEvent(new CustomEvent('toast', {detail: {text, error}})) }
+export const external = (url: string) => api('external', {url}).catch(report)
+export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
+  const [state, set] = useState<{value?: T; error?: string}>({})
+  useEffect(() => {
+    let dead = false
+    set({})
+    load().then(value => { if (!dead) set({value}) }, e => { if (!dead) set({error: e.message}) })
+    return () => { dead = true }
+  }, deps)
+  return state
+}
+
+export type Settings = {projects: string[]; concurrency: number; refresh_minutes: number; theme: string; connections: string[]}
+export type Setup = {workspace: string; workspaces: string[]; settings: Settings; config_path: string; open_code_file: string;
+  default_profile: string; profiles: {name:string; agents:string[]; planning:string; experiments:boolean}[];
+  projects:string[]; sources: {name:string; transport:string; requires_sign_in:boolean; missing:string; disabled_in_open_code:boolean}[]}
+export type Inbox = {items: any[]; sessions:any[]; documents:any[]; visits:Record<string,any>; states:Record<string,string>; warnings:string[]}
+export type Row = {url:string; title:string; number?:number; author:string; repo:string; project:string; status:string;
+  reasons:string[]; unread:number; iteration?:number; touched:string; saved:boolean; local:boolean; session:boolean;
+  changed:boolean; mine:boolean; draftCount:number; vote?:number; build?:string; stale?:boolean; file?:boolean; fresh:boolean}
+export type Job = {id:string; assignment:{address:string;title:string;profile?:string};state:string;run?:string;activity?:string;error?:string;created:string}
+export type Anchor = {file:string; start:number; end:number; col_start?:number; col_end?:number; side:string; text?:string}
+export type Mode = 'split'|'inline'|'code'|'preview'|'both'
+export type Diff = {path:string;left:Side;right:Side;iteration?:number;base_iteration?:number}
+type Side = {text:string|null;missing:boolean;binary:boolean;revision:string;path:string}
+export type Comment = {id:string;kind:'thread'|'draft'|'finding';body:string;title?:string;author:string;status:string;
+  file?:string;start?:number;end?:number;col_start?:number;col_end?:number;side:string;ai?:boolean;raw:any;when:string;
+  unread?:boolean;toMe?:boolean;mine?:boolean;run?:string;finding?:string;stale?:boolean}
+export type Chat = {topic:string; title:string; anchor?:Anchor; comment?:Comment; role?:string; prompt?:string}
+export type View = {session:any; document:boolean; capabilities?:any; comparison:string; saved:boolean}
+
+export function rows(data: Inbox): Row[] {
+  const all = new Map<string, Row>()
+  for (const s of data.sessions) {
+    const v = data.visits[s.pr_url]
+    all.set(s.pr_url,{url:s.pr_url,title:s.pr_title,number:s.pr_id,repo:s.repository,author:s.author||'',project:s.project,
+      reasons:[],unread:s.unread||0,status:data.states[s.pr_url]||s.pr_status,touched:v?.at||s.updated_at,saved:!!v?.saved,
+      local:s.provider_type==='local',session:true,changed:!!(v?.source&&s.source&&v.source!==s.source),mine:s.mine,draftCount:s.draft_count,iteration:s.iteration||v?.iteration,fresh:false})
+  }
+  for (const pr of data.items) {
+    const v = data.visits[pr.url], saved = all.get(pr.url)
+    all.set(pr.url,{url:pr.url,title:pr.title,number:pr.id,repo:pr.repository,project:pr.project,author:pr.author,
+      reasons:pr.reasons,unread:saved?.unread??pr.unread,status:pr.draft?'draft':'active',touched:pr.latest_activity||pr.last_changed_at||pr.created,
+      saved:!!v?.saved,session:!!saved,local:false,changed:!!(v?.source && pr.commit && v.source!==pr.commit)||pr.reasons.includes('rereview'),
+      mine:pr.reasons.some((r:string)=>['mine','authored','author'].includes(r)),draftCount:saved?.draftCount||0,build:pr.build,
+      vote:pr.vote,stale:pr.stale,iteration:saved?.iteration||v?.iteration,fresh:!v?.at&&!pr.last_reviewed})
+  }
+  for(const doc of data.documents) all.set(doc.address,{url:doc.address,title:doc.title,repo:'Local file',project:doc.path,
+    author:'You',status:'private',reasons:[],unread:0,changed:false,mine:false,draftCount:0,saved:!!data.visits[doc.address]?.saved,
+    local:true,session:true,file:true,touched:doc.updated,fresh:false})
+  return [...all.values()].sort((a,b)=>Number(!!b.unread)-Number(!!a.unread)||Number(b.changed)-Number(a.changed)||b.touched.localeCompare(a.touched))
+}
+
+export function ago(value?: string) {
+  if(!value) return ''
+  const minutes=Math.max(0,(Date.now()-new Date(value).getTime())/60000)
+  return minutes<1?'now':minutes<60?`${Math.floor(minutes)}m`:minutes<1440?`${Math.floor(minutes/60)}h`:
+    minutes<10080?`${Math.floor(minutes/1440)}d`:new Date(value).toLocaleDateString(undefined,{month:'short',day:'numeric'})
+}
+export const pretty=(value:string)=>value?.replace(/[_-]+/g,' ').replace(/^./, c=>c.toUpperCase())||''
+export const nameOf=(path:string)=>path.split('/').pop()||path
+export const short=(s:string)=>s?.slice(0,8)||''
+export const active=(job:Job)=>['queued','running'].includes(job.state)
+export function sourceLink(url:string,file?:string,line?:number) {
+  if(!file || !/^https?:/.test(url))return url
+  const u=new URL(url);u.searchParams.set('path','/'+file.replace(/^\//,''));if(line)u.searchParams.set('line',String(line));return u.toString()
+}

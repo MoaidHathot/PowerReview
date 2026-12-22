@@ -1,0 +1,169 @@
+import {createRoot} from 'react-dom/client'
+import {useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense} from 'react'
+import {ArrowUpRight, Inbox, GitPullRequest, GitMerge, FileText, FolderClock, Plus, GitBranch, Sparkles, Bookmark, Layers, Sun, Moon,
+  SlidersHorizontal, ArrowDownUp, CircleCheck, RefreshCw, ExternalLink, Plug, ChevronDown, Clock, Settings2, MessageSquare, ListChecks,
+  Trash2, X, LoaderCircle, CircleDot, Check, Minus, Square, ArrowRight, Users, AtSign, CheckCheck, TriangleAlert, AlertCircle, Archive, Play} from 'lucide-react'
+import {api, report, notify, rows, active, ago, pretty, type Inbox as Feed, type Row, type Setup, type Job} from './api'
+import {Mark, Avatar, WindowButtons, Empty, Loading, SearchBox, Toast} from './ui'
+import {ReviewDialog,OpenDialog,SettingsDialog,Confirm,type QueueTarget} from './dialogs'
+import './style.css'
+
+const Cockpit=lazy(()=>import('./cockpit'))
+const empty:Feed={items:[],sessions:[],visits:{},documents:[],states:{},warnings:[]}
+const nav=[['Inbox',Inbox],['My pull requests',GitPullRequest],['Review history',FolderClock],['Saved',Bookmark],['Local files',FileText],['Review queue',Layers]] as const
+const filters=['All','New','Replies','Updated','Required','Merged']
+
+function App(){
+  const [setup,setSetup]=useState<Setup>(),[feed,setFeed]=useState(empty),[jobs,setJobs]=useState<Job[]>([])
+  const [page,go]=useState<string>('Inbox'), [filter,filterBy]=useState('All'), [sort,sortBy]=useState('Attention')
+  const [query,search]=useState(''),[selected,choose]=useState<string[]>([]),[current,select]=useState<string>()
+  const [dialog,modal]=useState(''), [targets,setTargets]=useState<QueueTarget[]>([]),[previous,setPrevious]=useState<string>()
+  const [discard,setDiscard]=useState<Row>(), [busy,setBusy]=useState(false), [opening,setOpening]=useState(''),[error,setError]=useState('')
+  const [warn,showWarnings]=useState(false),[synced,syncTime]=useState<Date>(),[stamp,setStamp]=useState(0)
+  const refreshLock=useRef(false), generation=useRef(0), driver=useRef('')
+  const refresh=useCallback(async(refresh=true)=>{
+    if(refreshLock.current)return
+    const version=generation.current;refreshLock.current=true;setBusy(true)
+    try{const next=await api<Feed>('inbox',{refresh});if(generation.current!==version)return
+      setFeed(next); if(refresh)syncTime(new Date())
+    }catch(e){report(e)}finally{if(generation.current===version){setBusy(false);refreshLock.current=false}}
+  },[])
+  const loadJobs=useCallback(async()=>{
+    const version=generation.current
+    const list=await api<Job[]>('queue');if(version!==generation.current)return
+    setJobs(list)
+    const key=list.filter(j=>j.state==='complete').map(j=>j.id).join()
+    if(key!==driver.current){if(driver.current||key){setStamp(v=>v+1);refresh(false)}driver.current=key}
+  },[refresh])
+  async function boot(workspace?:string){
+    generation.current++; setError('');refreshLock.current=false
+    try{
+      if(workspace){await api('switch',{workspace});select(undefined);setFeed(empty);setJobs([]);navigate('Inbox')}
+      const info=await api<Setup>('init');setSetup(info)
+      await Promise.all([refresh(false),loadJobs()]);requestAnimationFrame(()=>requestAnimationFrame(()=>api('ready').catch(report)))
+      if(info.settings.refresh_minutes>0)refresh()
+    }catch(e:any){setError(e.message)}
+  }
+  useEffect(()=>{boot(); const onkey=(e:KeyboardEvent)=>{
+    if((e.ctrlKey||e.metaKey)&&e.key==='k'){e.preventDefault();modal('open')}
+    if(e.key==='F5'){e.preventDefault(); refresh()}
+  };window.addEventListener('keydown',onkey);return ()=>window.removeEventListener('keydown',onkey)},[])
+  useEffect(()=>{if(!setup)return
+    document.documentElement.dataset.theme=setup.settings.theme
+    const mins=setup.settings.refresh_minutes
+    const updates=window.setInterval(()=>loadJobs().catch(report),2200)
+    const sync=mins?window.setInterval(()=>refresh(),60000*mins):undefined
+    return ()=>{clearInterval(updates);clearInterval(sync)}
+  },[setup])
+  const all=useMemo(()=>rows(feed),[feed]);const queue=jobs.filter(active)
+  function navigate(target:string){go(target);filterBy('All');search('');choose([]);select(undefined)}
+  async function open(url:string){
+    setOpening(url)
+    try{const opened=await api('open',{url});select(opened.session.pull_request.url);choose([])}finally{setOpening('')}
+  }
+  const show=(url:string)=>open(url).catch(report)
+  const run=(list:QueueTarget[],parent?:string)=>{setTargets(list);setPrevious(parent);modal('run')}
+  const save=async(row:Row)=>{const v=await api('save',{url:row.url,value:!row.saved});setFeed(f=>({...f,visits:{...f.visits,[row.url]:v}}))}
+  const inbox=all.filter(r=>!r.local&&!r.mine&&(r.reasons.length>0||r.status==='active'||r.unread>0))
+  const source=page==='My pull requests'?all.filter(r=>r.mine):page==='Saved'?all.filter(r=>r.saved):page==='Local files'?all.filter(r=>r.local):page==='Review history'?all.filter(r=>r.session):inbox
+  const filtered=source.filter(r=>`${r.title} ${r.author} ${r.repo} ${r.number}`.toLowerCase().includes(query.toLowerCase()))
+  const matches=(r:Row,f:string)=>f==='New'?r.fresh:f==='Replies'?r.unread>0:f==='Updated'?r.changed:f==='Required'?r.reasons.includes('required'):f==='Merged'?r.status==='completed':true
+  const list=filtered.filter(r=>matches(r,filter))
+  if(sort!=='Attention') list.sort((a,b)=>sort==='Repository'?a.repo.localeCompare(b.repo):b.touched.localeCompare(a.touched))
+  const queuePage=page==='Review queue'
+  const close=()=>modal('')
+  if(error)return <Empty title="Studio couldn't start" icon={AlertCircle}>{error}<button onClick={()=>boot()}>Try again</button></Empty>
+  if(!setup)return <Loading text="Opening your workspace…"/>
+  return <div className="studio">
+    <div className="titlebar"><div className="brand"><Mark size={24}/> PowerReviewer <em>Studio</em></div>
+      <span className="drag"></span><button className="command" onClick={()=>modal('open')}><Plus/>Open PR, URL or file<kbd>Ctrl K</kbd></button><span className="drag"/>
+      <button className={'queue-counter '+(queue.length?'running':'')} onClick={()=>navigate('Review queue')}><Layers/>{queue.length} in queue</button>
+      <button className="icon" title="Settings" onClick={()=>modal('settings')}><Settings2/></button><WindowButtons/></div>
+    {current?<Suspense fallback={<Loading text="Opening review tools…"/>}><Cockpit key={current} url={current} setup={setup} jobs={jobs} stamp={stamp}
+      close={()=>{select(undefined);refresh(false)}} run={run} settings={()=>modal('sources')}/></Suspense>:<div className="home">
+      <aside className="sidebar">
+        <div className="space"><div className="space-icon">{setup.workspace[0].toUpperCase()}</div><div className="grow"><small>Workspace</small><b>{setup.workspace}</b></div><ChevronDown/>
+          <select aria-label="Workspace" value={setup.workspace} onChange={e=>boot(e.target.value)}>{Array.from(new Set([setup.workspace,...setup.workspaces])).map(w=><option key={w}>{w}</option>)}</select>
+        </div>
+        <span className="overline">Review</span>
+        {nav.map(([name,Icon],i)=><button key={name} className={page===name?'active':''} onClick={()=>navigate(name)}><Icon/>{name}
+          {i===0?<span className="count">{inbox.length}</span>:i===5&&queue.length?<span className="count">{queue.length}</span>:null}</button>)}
+        <div className="rail-line"/><span className="overline">Repositories</span>
+        <div className="repos">{Array.from(new Set(all.filter(r=>!r.local).map(r=>r.repo))).slice(0,9).map((repo,i)=><button key={repo} title={repo} onClick={()=>{navigate('Inbox');search(repo)}}><i className={'dot a'+(i%6)}/><span className="crop">{repo}</span></button>)}
+          {!all.some(r=>!r.local)&&<button onClick={()=>modal('settings')}><Plus/>Add project</button>}</div>
+        <div className="grow"/>
+        <button onClick={()=>modal('sources')}><Plug/>Connections<span className="subcount">{setup.sources.length}</span></button>
+        <button onClick={()=>modal('settings')}><SlidersHorizontal/>Preferences</button>
+        <div className="rail-line"/><div className="connection"><i className="led"/> Local workspace <span className="grow"/><button className="icon" title="Toggle theme" onClick={()=>api<Setup>('settings',{settings:{...setup.settings,theme:setup.settings.theme==='light'?'dark':'light'}}).then(setSetup).catch(report)}>{setup.settings.theme==='dark'?<Sun/>:<Moon/>}</button></div>
+      </aside>
+      <main className="dashboard">
+        <header className="mast"><div><span className="eyebrow">{setup.projects[0]?.replace('/','   /   ') || 'Personal workspace'}{setup.projects.length>1?` + ${setup.projects.length-1}`:''}</span>
+          <h1>{page==='Inbox'?'Review inbox':page}<span>.</span></h1></div>
+          <div className="grow"/>
+          {!queuePage&&<button className="icon outline" title="Refresh inbox" disabled={busy} onClick={()=>refresh()}><RefreshCw className={busy?'spin':''}/></button>}
+          <button className="primary" onClick={()=>modal('open')}><Plus/>Open review</button>
+        </header>
+        {queuePage?<Queue jobs={jobs} open={show} refresh={loadJobs} settings={()=>modal('settings')} max={setup.settings.concurrency}/>:<>
+          <div className="cards">
+            <button className="metric" onClick={()=>filterBy('All')}><span className="chip violet"><GitPullRequest/></span><span><b>{source.length}</b><small>{page==='Inbox'?'In your inbox':'Reviews'}</small></span></button>
+            <button className="metric" onClick={()=>filterBy('Replies')}><span className="chip coral"><MessageSquare/></span><span><b>{source.reduce((sum,r)=>sum+r.unread,0)}</b><small>Unread replies</small></span></button>
+            <button className="metric" onClick={()=>filterBy('Updated')}><span className="chip teal"><GitBranch/></span><span><b>{source.filter(r=>r.changed).length}</b><small>New iterations</small></span></button>
+            <button className="metric special" onClick={()=>navigate('Review queue')}><div className="orb"/><span className="chip"><Sparkles/></span><span><b>{queue.length?`${jobs.filter(j=>j.state==='running').length} running`:'Ready'}</b><small>{queue.length?`${queue.filter(j=>j.state==='queued').length} waiting`:'PowerReviewer'}</small></span><ArrowUpRight/></button>
+          </div>
+          <div className="feed-meta"><div className="tabs">{filters.filter(f=>f!=='Merged'||page!=='Inbox').map(f=><button key={f} className={filter===f?'selected':''} onClick={()=>filterBy(f)}>{f}{f==='All'&&<span>{filtered.length}</span>}</button>)}</div>
+            <div className="grow"/><SearchBox placeholder="Search reviews" value={query} change={search}/>
+            <label className="sort outline" title={'Sort by '+sort}><ArrowDownUp/><select aria-label="Sort reviews" value={sort} onChange={e=>sortBy(e.target.value)}>{['Attention','Latest','Repository'].map(s=><option key={s}>{s}</option>)}</select></label>
+          </div>
+          {feed.warnings.length>0&&<button className="warning inline-warning" onClick={()=>showWarnings(!warn)}><TriangleAlert/>{warn?feed.warnings.join(' • '):`${feed.warnings.length} discovery notice${feed.warnings.length!==1?'s':''} · View details`}</button>}
+          <section className="board">
+            <div className="pr-row labels"><input aria-label="Select visible reviews" type="checkbox" checked={list.length>0&&list.every(r=>selected.includes(r.url))} onChange={e=>choose(e.target.checked?list.map(r=>r.url):[])}/>
+              <span>Review</span><span>Author</span><span>Activity</span><span>Updated</span><span/></div>
+            <div className="records">{list.map(r=>{
+              const isSelected=selected.includes(r.url),running=queue.some(job=>job.assignment.address===r.url)
+              return <div key={r.url} className={'pr-row '+(isSelected?'pick':'')}>
+                <input aria-label={'Select '+r.title} type="checkbox" checked={isSelected} onChange={()=>choose(isSelected?selected.filter(a=>a!==r.url):[...selected,r.url])}/>
+                <button className="subject" onClick={()=>show(r.url)} title={r.title}>{opening===r.url?<LoaderCircle className="spin"/>:r.local?<FileText/>:r.status==='completed'?<GitMerge className="purple"/>:<GitPullRequest className="green"/>}
+                  <span className="grow"><b className="crop">{r.title}</b><small>{!!r.number&&<>#{r.number}<i>·</i></>}<span className="crop">{r.repo}</span>{!!r.iteration&&<><i>·</i>v{r.iteration}</>}{r.draftCount>0&&<><i>·</i>{r.draftCount} drafts</>}</small></span></button>
+                <div className="person"><Avatar name={r.author||r.repo} size={26}/><span className="crop">{r.author||'Saved session'}</span></div>
+                <button className="activity" onClick={()=>show(r.url)} title={r.reasons.join(', ') || pretty(r.status)}>
+                  {running?<span className="badge violet"><LoaderCircle className="spin"/>Reviewing</span>:r.status==='completed'?<span className="badge violet">Merged</span>:r.status==='abandoned'?<span className="badge">Abandoned</span>:
+                    r.unread?<span className="badge coral"><MessageSquare/>{r.unread} unread</span>:r.changed?<span className="badge teal"><GitBranch/>Updated</span>:r.stale?<span className="badge">Cached</span>:
+                    r.fresh?<span className="badge violet"><CircleDot/>New review</span>:r.vote&&r.vote>0?<span className="badge teal"><Check/>Approved</span>:<span className="badge">{pretty(r.status)}</span>}
+                </button>
+                <time title={r.touched}>{ago(r.touched)}</time>
+                <div className="actions"><button className={'icon '+(r.saved?'purple':'')} title={r.saved?'Remove from saved':'Save for later'} onClick={()=>save(r).catch(report)}><Bookmark fill={r.saved?'currentColor':'none'}/></button>
+                  <button title="Queue AI review" className="icon" onClick={()=>run([r])}><Sparkles/></button>
+                  {r.session&&<button className="icon danger" title="Discard session" onClick={()=>setDiscard(r)}><Trash2/></button>}
+                </div>
+              </div>})}
+              {list.length===0&&(busy?<Loading text="Checking for new reviews…"/>:<Empty title={query||filter!=='All'?'Nothing matches':'Nothing waiting here'} icon={Inbox}>
+                {query||filter!=='All'?<button onClick={()=>{filterBy('All');search('')}}>Clear filters</button>:<>Open a PR or choose a local file to get started.<br/><button className="outline" onClick={()=>modal('settings')}>Configure discovery</button></>}
+              </Empty>)}
+            </div>
+            <div className="feed-footer">{selected.length?<><b>{selected.length} selected</b><button onClick={()=>choose([])}>Clear</button><span className="grow"/><button className="primary" onClick={()=>run(all.filter(r=>selected.includes(r.url)))}><Sparkles/>Review selected</button></>:<>
+              {list.length} {list.length===1?'review':'reviews'} <span className="grow"/>{busy?'Refreshing…':synced?`Last refresh ${synced.toLocaleTimeString()}`:'Showing local data'}</>}</div>
+          </section>
+        </>}
+      </main>
+    </div>}
+    {dialog==='open'&&<OpenDialog setup={setup} close={close} open={open}/>}
+    {dialog==='run'&&<ReviewDialog setup={setup} targets={targets} previous={previous} close={close} done={loadJobs}/>}
+    {['sources','settings'].includes(dialog)&&<SettingsDialog initial={dialog} setup={setup} update={s=>{setSetup(s);refresh()}} close={close}/>}
+    {discard&&<Confirm title="Discard this session?" close={()=>setDiscard(undefined)} label="Discard session" action={async()=>{await api('discard',{url:discard.url});await refresh(false)}}>
+      <p>Remove the local session, drafts and eligible work files for <b>{discard.title}</b>? Published feedback and the original files stay intact.</p></Confirm>}
+    <Toast/>
+  </div>
+}
+
+function Queue({jobs,open,refresh,settings,max}:{jobs:Job[];open:(url:string)=>void;refresh:()=>void;settings:()=>void;max:number}) {
+  return <section className="board"><div className="section-heading"><Layers/> {jobs.filter(active).length} active <span className="grow"/><button className="outline" onClick={settings}>{max} concurrent <Settings2/></button></div>
+    <div className="records">{jobs.length===0&&<Empty title="Queue is clear" icon={ListChecks}>Select one or more reviews in the inbox to get started.</Empty>}
+      {jobs.map(job=><div className="job" key={job.id}>
+        {job.state==='running'?<LoaderCircle className="spin purple"/>:job.state==='complete'?<CircleCheck className="green"/>:job.error?<AlertCircle className="red"/>:<Clock/>}
+        <button className="grow vertical" onClick={()=>open(job.assignment.address)}><b>{job.assignment.title}</b><small>{job.error||job.activity||job.assignment.profile||'Default profile'}</small></button>
+        <span className="badge">{pretty(job.state)}</span><time>{ago(job.created)}</time>
+        <button className="outline" onClick={()=>api(active(job)?'cancel':'retry',{id:job.id}).then(refresh).catch(report)}>{active(job)?<><X/>Cancel</>:<><Play/>Run again</>}</button>
+      </div>)}
+    </div></section>
+}
+createRoot(document.getElementById('root')!).render(<App/>)
