@@ -220,7 +220,12 @@
 .repo-options .check:hover {
   background: var(--wash);
 }
-.repo-options .check:has(:checked) b {
+.repo-options .check select {
+  width: 210px;
+  padding: 6px;
+  font-size: 12px;
+}
+.repo-options .check:not(:has(option[value='hidden']:checked)) b {
   color: var(--ink);
 }
 .repo-options small {

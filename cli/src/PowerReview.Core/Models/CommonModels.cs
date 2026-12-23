@@ -7,6 +7,10 @@ namespace PowerReview.Core.Models;
 /// </summary>
 public sealed class PersonIdentity
 {
+    [JsonPropertyName("kind")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Kind { get; set; }
+
     [JsonPropertyName("name")]
     public string Name { get; set; } = "";
 

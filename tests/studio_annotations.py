@@ -40,13 +40,13 @@ def exercise(page, click, screen):
     assert page.locator('.comments .ado-mention').first.inner_text()=='@Alex Chen'
     assert code.locator('.pin').count() == 2, 'A multiline range must have only one marker'
     assert 'AI draft' in code.locator('.pin.ai').get_attribute('title')
-    assert 'L6–9' in code.locator('.pin.discussion').get_attribute('title')
+    assert 'L6–9' in code.locator('.pin.you').get_attribute('title')
     line(8).hover(position=dict(x=60, y=9))
     page.locator('.inspector [data-comment="thread:12"].linked').wait_for()
     page.locator('.inspector .comment.machine').hover()
     code.locator('.ai.focus-strip').first.wait_for()
     screen('annotations')
-    code.locator('.pin.discussion').click()
+    code.locator('.pin.you').click()
     inline = page.locator('.code-thread')
     inline.get_by_text('The order may be empty.', exact=True).wait_for()
     settled()

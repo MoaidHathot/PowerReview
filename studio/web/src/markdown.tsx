@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, useLayoutEffect, useMemo, useContext } from 'react'
 import { Mentions, renderMentions } from './mentions'
+import { Snippets, type Suggestion } from './snippets'
 import { createPortal } from 'react-dom'
 import { lineStarts } from './reading-position'
 import DOMPurify from 'dompurify'
@@ -7,6 +8,7 @@ import { api, external, useLoad, type Anchor, type Comment } from './api'
 import {
   fullLine,
   markerTitle,
+  Marker,
   tone,
   traceClass,
   type InlineThread,
@@ -60,6 +62,7 @@ function anchorAt(root: HTMLElement, source: string, node: Node, index: number, 
   return Number(end ? mark.dataset.prEnd : mark.dataset.prStart)
 }
 type Props = {
+  suggestion?: Suggestion
   source: string
   discussion?: boolean
   url?: string
@@ -78,6 +81,7 @@ type Props = {
   thread?: InlineThread
 }
 export function Markdown({
+  suggestion,
   source,
   discussion = false,
   url,
@@ -166,6 +170,7 @@ export function Markdown({
               'disabled',
               'type',
               'open',
+              'class',
             ],
             ALLOW_DATA_ATTR: false,
             ALLOW_ARIA_ATTR: false,
@@ -176,7 +181,11 @@ export function Markdown({
       RETURN_DOM_FRAGMENT: true,
     })
     if (!fragment) return ''
-    if (discussion) renderMentions(fragment, people)
+    if (discussion) {
+      for (const el of fragment.querySelectorAll('[class]'))
+        if (el.tagName !== 'CODE' || !/^language-[\w+#.-]+$/.test(el.className)) el.removeAttribute('class')
+      renderMentions(fragment, people)
+    }
     for (const checkbox of fragment.querySelectorAll('input')) {
       checkbox.type = 'checkbox'
       checkbox.disabled = true
@@ -453,6 +462,7 @@ export function Markdown({
           }}
           dangerouslySetInnerHTML={markup}
         />
+        <Snippets root={root} html={html} file={file} target={suggestion} />
         {thread && mount && createPortal(thread.body, mount)}
         {plus && onCreate && (
           <button
@@ -490,8 +500,7 @@ export function Markdown({
               )
             }
           >
-            {t.items[0].ordinal}
-            {t.items.length > 1 && '+'}
+            <Marker item={t.items[0]} group={t.items.length > 1} />
           </button>
         ))}
         {error && <p className="warning">{error}</p>}

@@ -14,6 +14,7 @@ import {
 import { api, report, pretty, nameOf, external, useLoad, type Chat, type Setup, type View } from './api'
 import { Avatar, Empty, Loading, Modal } from './ui'
 import { Markdown } from './markdown'
+import { EvidenceCode } from './snippets'
 import type { Write } from './discussions'
 
 function Exhibit({ data }: { data: any }) {
@@ -206,7 +207,7 @@ export function ProofDialog({ url, item, close }: { url: string; item: Proof; cl
                     {c.label} · {c.locator}
                   </p>
                 ))}
-              <pre>{p.text}</pre>
+              <EvidenceCode text={p.text} file={p.location.resource} />
             </div>
           ))}
           {value.issue?.concern?.exhibits?.map((v: any, i: number) => <Exhibit key={i} data={v} />)}

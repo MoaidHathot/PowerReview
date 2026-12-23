@@ -1,13 +1,62 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 import type { Anchor, Comment } from './api'
+import { Bot, Cog, Info, UserRound, UserRoundCheck, Sparkles, CircleHelp } from 'lucide-react'
 
 export type Surface = 'source' | 'preview'
 export type InlineThread = { id: string; side: string; line: number; surface: Surface; body: ReactNode }
 export type Locate = () => { x: number; top: number; bottom: number; above?: boolean } | undefined
 export const lines = (c: Pick<Comment, 'start' | 'end'>) =>
   c.start ? `L${c.start}${c.end && c.end !== c.start ? `–${c.end}` : ''}` : ''
-export const tone = (c: Comment) => (c.ai ? 'ai' : 'discussion')
+export const authorKinds = {
+  you: ['You', UserRoundCheck],
+  person: ['Person', UserRound],
+  reviewer: ['PowerReviewer', Sparkles],
+  external_ai: ['External AI', Bot],
+  automation: ['Automation', Cog],
+  system: ['System', Info],
+  unknown: ['Unknown', CircleHelp],
+} as const
+export type AuthorKind = keyof typeof authorKinds
+export function identify(message: any, me?: string): AuthorKind {
+  const author = message?.author
+  if (me && author?.id?.toLowerCase() === me.toLowerCase()) return 'you'
+  if (author?.kind === 'external_ai') return 'external_ai'
+  // Old snapshots predate provider descriptors. Require both the service name
+  // and the assistant's signature; prose alone cannot change a person's badge.
+  if (/^GitOps \(Git LowPriv\)$/i.test(author?.name || '') && author?.kind !== 'person')
+    return /PR Assistant/i.test(message.body) && /AI Code Review/i.test(message.body)
+      ? 'external_ai'
+      : 'automation'
+  if (author?.kind === 'automation' || author?.kind === 'group') return 'automation'
+  if (author?.kind === 'system') return 'system'
+  if (author?.kind === 'person' || author?.unique_name?.includes('@')) return 'person'
+  return 'unknown'
+}
+export function authorKind(c: Comment): AuthorKind {
+  return c.authorKind || (c.ai ? 'reviewer' : c.mine ? 'you' : 'unknown')
+}
+export function AuthorIcon({ kind }: { kind: AuthorKind }) {
+  const [name, Icon] = authorKinds[kind]
+  return (
+    <span className={'author-icon ' + kind} title={name} aria-label={name}>
+      <Icon />
+    </span>
+  )
+}
+export function Marker({ item, group }: { item: Comment; group: boolean }) {
+  return (
+    <>
+      <AuthorIcon kind={authorKind(item)} />
+      {item.ordinal}
+      {group && '+'}
+    </>
+  )
+}
+export const tone = (c: Comment) => {
+  const kind = authorKind(c)
+  return kind === 'reviewer' ? 'ai' : kind === 'person' ? 'discussion' : kind
+}
 export function annotationTitle(c: Comment) {
   const kind =
     c.kind === 'finding'
@@ -17,7 +66,7 @@ export function annotationTitle(c: Comment) {
         : c.kind === 'thread'
           ? 'Discussion'
           : 'Personal draft'
-  return `${c.ordinal ? `${c.ordinal} · ` : ''}${kind} · ${c.author} · ${lines(c)}${c.side === 'left' ? ' (original)' : ''}`
+  return `${c.ordinal ? `${c.ordinal} · ` : ''}${authorKinds[authorKind(c)][0]} · ${kind} · ${c.author} · ${lines(c)}${c.side === 'left' ? ' (original)' : ''}`
 }
 export function markerTitle(comments: Comment[]) {
   return comments.map(annotationTitle).join('\n') + '\nClick to read inline · Click the line number to comment'

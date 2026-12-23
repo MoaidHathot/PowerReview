@@ -61,10 +61,21 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private static string RepositoryKey(string organization, string project, string name) => $"{organization.TrimEnd('/')}/{project}/{name}";
     private static string RepositoryKey(InboxItem i) => RepositoryKey(i.Organization, i.Project, i.Repository);
     private static string RepositoryKey(SessionSummary s) => RepositoryKey(s.Organization, s.Project, s.Repository);
-    private bool ShowInInbox(InboxItem i) => Settings.InboxRepositories?.Shows(RepositoryKey(i)) != false &&
+    private bool ShowInInbox(InboxItem i) => Settings.InboxRepositories?.Shows(RepositoryKey(i), i.Mentions.Length > 0 || i.Reasons.Contains("mentioned"),
+        Direct(i), i.ReviewerOrigin) != false &&
         !_dismissed.ContainsKey(PrKey(i.Organization, i.Id));
-    private bool ShowInInbox(SessionSummary s) => Settings.InboxRepositories?.Shows(RepositoryKey(s)) != false &&
-        !_dismissed.ContainsKey(PrKey(s.Organization, s.PrId));
+    private bool ShowInInbox(SessionSummary s)
+    {
+        if (_dismissed.ContainsKey(PrKey(s.Organization,s.PrId))) return false;
+        var rules = Settings.InboxRepositories;
+        var key = RepositoryKey(s);
+        if (rules == null || rules.Policy(key) == "all") return true;
+        if (rules.Policy(key) == "hidden" || string.IsNullOrEmpty(s.MyId)) return false;
+        var assigned = s.Reviewers.Any(r=>string.Equals(r.Id,s.MyId,StringComparison.OrdinalIgnoreCase));
+        if (rules.Shows(key,false,assigned,null)) return true;
+        return _sessions.Load(s.Id)?.Threads.Items.Any(t => !t.IsDeleted && t.Comments.Any(c => !c.IsDeleted &&
+            !string.Equals(c.Author.Id,s.MyId,StringComparison.OrdinalIgnoreCase) && c.MentionedIds?.Contains(s.MyId,StringComparer.OrdinalIgnoreCase) == true)) == true;
+    }
 
     private async Task<object> InitAsync()
     {
@@ -181,13 +192,17 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 .Concat(Platform.Discovery.Repositories.Select(r => RepositoryKey(r.Organization, r.Project, r.Repository)))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var visible = items.Where(ShowInInbox).ToArray();
+            // Prefer discovery's assignment evidence over an older saved session.
+            var discovered = items.Select(i=>PrKey(i.Organization,i.Id)).ToHashSet();
+            var eligibleSessions = sessions.Where(s=>s.ProviderType==ProviderType.AzDo && !discovered.Contains(PrKey(s.Organization,s.PrId)) && ShowInInbox(s))
+                .Select(s=>s.PrUrl).ToArray();
             _lastInbox = visible;
             var counts = _files.Read<Dictionary<string, IterationCount>>("iteration-counts", []);
             var iterations = visible.Where(i => counts.TryGetValue(i.Url, out var count) && count.Commit == i.Commit)
                 .ToDictionary(i => i.Url, i => counts[i.Url].Count);
             // My pull requests still needs authored items. History and Saved need every session.
             items.RemoveAll(i => !ShowInInbox(i) && !i.Reasons.Any(r => r is "mine" or "author" or "authored"));
-            return new { items, sessions, availableRepositories, dismissed = _dismissed.Values,
+            return new { items, sessions, eligibleSessions, availableRepositories, dismissed = _dismissed.Values,
                 visits = _files.Visits, documents = _files.Documents.Values, states, iterations,
                 traffic = AzureTraffic.Snapshot(), refreshed = refresh, warnings = warnings.Distinct().ToArray() };
         }

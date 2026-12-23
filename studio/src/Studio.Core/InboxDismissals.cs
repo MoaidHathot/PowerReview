@@ -27,7 +27,7 @@ public sealed partial class StudioDesk
         var ids = _dismissed.Values.Where(d =>
             string.Equals(d.Organization, organization, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(d.Project, project, StringComparison.OrdinalIgnoreCase) &&
-            Settings.InboxRepositories?.Shows(RepositoryKey(d.Organization, d.Project, d.Repository)) != false)
+            Settings.InboxRepositories?.Policy(RepositoryKey(d.Organization, d.Project, d.Repository)) != "hidden")
             .Select(d => d.Id).Order().ToArray();
         const int batch = 6;
         if (ids.Length <= batch) return ids;

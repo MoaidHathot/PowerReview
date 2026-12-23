@@ -17,12 +17,14 @@ public sealed class InboxRepositories
     private readonly HashSet<string> _keys = new(StringComparer.OrdinalIgnoreCase);
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string[]? Include { get; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string[]? Exclude { get; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string,string>? Policies { get; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool IncludeUnknown { get; }
 
-    public InboxRepositories(string[]? include = null, string[]? exclude = null)
+    public InboxRepositories(string[]? include = null, string[]? exclude = null, Dictionary<string,string>? policies = null, bool includeUnknown = false)
     {
         if (include != null && exclude != null)
             throw new ArgumentException("Use either include or exclude for inbox_repositories.");
-        foreach (var raw in include ?? exclude ?? [])
+        static string Normalize(string raw)
         {
             var key = raw?.Trim() ?? "";
             var server = key.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
@@ -30,13 +32,30 @@ public sealed class InboxRepositories
             if ((server ? parts.Length < 3 : parts.Length != 3) || parts.Any(string.IsNullOrEmpty) ||
                 key.IndexOfAny(['\\', '?', '#']) >= 0 || parts.Contains("_git", StringComparer.OrdinalIgnoreCase))
                 throw new ArgumentException("Enter inbox repositories as organization/project/repository or https://server/collection/project/repository.");
-            _keys.Add((server ? "https://" : "") + string.Join('/', parts));
+            return (server ? "https://" : "") + string.Join('/', parts);
         }
+        foreach (var raw in include ?? exclude ?? []) _keys.Add(Normalize(raw));
         if (include != null) Include = [.. _keys];
         else Exclude = [.. _keys];
+        IncludeUnknown = includeUnknown;
+        if (policies is {Count: > 0})
+        {
+            Policies = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key,value) in policies)
+                if (value is not ("all" or "hidden" or "direct" or "personal" or "mentions") || !Policies.TryAdd(Normalize(key),value))
+                    throw new ArgumentException("Use one inbox policy per repository: all, direct, personal, mentions or hidden.");
+        }
     }
 
-    public bool Shows(string key) => _keys.Contains(key) == (Include != null);
+    public string Policy(string key) => Policies?.GetValueOrDefault(key) ?? (_keys.Contains(key) == (Include != null) ? "all" : "hidden");
+    public bool Shows(string key, bool mentioned, bool direct, string? origin) => Policy(key) switch
+    {
+        "all" => true,
+        "mentions" => mentioned,
+        "direct" => mentioned || direct,
+        "personal" => mentioned || direct && (origin == "manual" || IncludeUnknown && origin is null or "unknown"),
+        _ => false
+    };
 }
 
 public sealed record Visit(string? Source, int? Iteration, string At, bool Saved = false);

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as monaco from 'monaco-editor/editor/editor.api.js'
+import { createPortal } from 'react-dom'
 import '../node_modules/monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css'
 import 'monaco-editor/editor/browser/coreCommands.js'
 import 'monaco-editor/editor/contrib/find/browser/findController.js'
@@ -31,6 +32,7 @@ import {
   SelectionTools,
   fullLine,
   markerTitle,
+  Marker,
   tone,
   traceClass,
   type InlineThread,
@@ -39,39 +41,8 @@ import {
 } from './annotations'
 import { useReadingPosition } from './reading-position'
 import { FileFind } from './file-find'
+import { languageOf } from './snippets'
 ;(globalThis as any).MonacoEnvironment = { getWorker: () => new Worker('./worker.js', { type: 'module' }) }
-const languages: Record<string, string> = {
-  cs: 'csharp',
-  fs: 'fsharp',
-  md: 'markdown',
-  markdown: 'markdown',
-  ts: 'typescript',
-  tsx: 'typescript',
-  js: 'javascript',
-  jsx: 'javascript',
-  py: 'python',
-  xml: 'xml',
-  props: 'xml',
-  csproj: 'xml',
-  slnx: 'xml',
-  sql: 'sql',
-  yml: 'yaml',
-  yaml: 'yaml',
-  lua: 'lua',
-  ps1: 'powershell',
-  sh: 'shell',
-  cpp: 'cpp',
-  h: 'cpp',
-  c: 'cpp',
-  rs: 'rust',
-  go: 'go',
-  java: 'java',
-  json: 'javascript',
-  jsonc: 'javascript',
-  html: 'html',
-  bicep: 'bicep',
-  css: 'css',
-}
 export const bytes = (s: string) => new TextEncoder().encode(s).length
 export function utf16(line: string, col: number) {
   let at = 1
@@ -134,6 +105,7 @@ export function Editor({
   const combined = mode === 'split' || mode === 'inline',
     code = mode !== 'preview'
   const [epoch, refresh] = useState(0)
+  const [glyphs, setGlyphs] = useState<{ node: HTMLButtonElement; group: Comment[] }[]>([])
   const [paper, setPaper] = useState<HTMLElement | null>(null)
   const [search, find] = useState('')
   const lastPane = useRef('right')
@@ -189,7 +161,7 @@ export function Editor({
       },
     })
     monaco.editor.setTheme('studio')
-    const language = languages[diff.path.split('.').pop()!.toLowerCase()] || 'plaintext'
+    const language = languageOf(diff.path)
     const right = monaco.editor.createModel(source, language)
     const left = monaco.editor.createModel(text(diff.left.text), language)
     const common: monaco.editor.IStandaloneEditorConstructionOptions = {
@@ -375,6 +347,7 @@ export function Editor({
   }, [diff, layout, theme, wrap, hidden])
   useEffect(() => {
     const remove: (() => void)[] = []
+    const next: typeof glyphs = []
     for (const [side, pane] of Object.entries(edit.current)) {
       const groups = new Map<number, Comment[]>()
       for (const c of comments) {
@@ -386,7 +359,7 @@ export function Editor({
         const first = group[0],
           button = document.createElement('button')
         button.className = `pin ${tone(first)} ${group.map((c) => traceClass(c.id)).join(' ')}`
-        button.textContent = `${first.ordinal}${group.length > 1 ? '+' : ''}`
+        next.push({ node: button, group })
         button.title = markerTitle(group)
         button.setAttribute('aria-label', button.title)
         button.onmousedown = (e) => {
@@ -402,6 +375,7 @@ export function Editor({
         })
       }
     }
+    setGlyphs(next)
     return () => remove.forEach((fn) => fn())
   }, [comments, epoch])
   useEffect(() => {
@@ -483,6 +457,10 @@ export function Editor({
         />
       )}
       {code && <div ref={box} className="source-pane" />}
+      {code &&
+        glyphs.map(({ node, group }) =>
+          createPortal(<Marker item={group[0]} group={group.length > 1} />, node, group[0].id),
+        )}
       {(mode === 'preview' || mode === 'both') && (
         <Markdown
           url={url}

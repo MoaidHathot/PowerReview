@@ -71,6 +71,29 @@ public class DiscoveryProviderTests
     }
 
     [Fact]
+    public async Task ReviewerAttributionUsesExplicitEventParticipantsAndOnlyLabelsTheAssistantRoot()
+    {
+        var client = new AzDoProvider("org", "project", "repo", "Bearer fixture", handler:new FakeHttp(_=>"""
+            {"value":[
+             {"id":8,"properties":{"CodeReviewThreadType":{"$value":"ReviewersUpdate"},"CodeReviewReviewersUpdatedAddedIdentity":{"$value":"1"},
+              "CodeReviewReviewersUpdatedByIdentity":{"$value":"2"},"CodeReviewReviewersUpdatedNumAdded":{"$value":1}},
+              "identities":{"1":{"id":"alice"},"2":{"descriptor":"aad.user"}}},
+             {"id":9,"properties":{"CodeReviewThreadType":{"$value":"ReviewersUpdate"},"CodeReviewReviewersUpdatedAddedIdentity":{"$value":"1"},
+              "CodeReviewReviewersUpdatedByIdentity":{"$value":"2"}},"identities":{"1":{"id":"bob"},"2":{"descriptor":"aadsp.policy"}}},
+             {"id":10,"properties":{"CodeReviewThreadType":{"$value":"ReviewersUpdate"},"CodeReviewReviewersUpdatedAddedIdentity":{"$value":"1"},
+              "CodeReviewReviewersUpdatedByIdentity":{"$value":"2"},"CodeReviewReviewersUpdatedNumAdded":{"$value":4}},"identities":{"1":{"id":"lee"},"2":{"descriptor":"aad.user"}}},
+             {"id":11,"properties":{"GitOpsUserAgent":{"$value":"agent"},"LLMModel":{"$value":"model"}},
+              "comments":[{"id":1,"author":{"descriptor":"s2s.bot"},"content":"PR Assistant"},{"id":2,"parentCommentId":1,"author":{"descriptor":"aad.person"},"content":"Thanks"}]}]}
+            """));
+        var seen = await client.ReadDiscussionAsync(42,null,null,default,"Alice");
+        Assert.Equal("manual",seen.ReviewerOrigin);
+        Assert.Equal("automatic",(await client.ReadDiscussionAsync(42,null,null,default,"bob")).ReviewerOrigin);
+        Assert.Equal("unknown",(await client.ReadDiscussionAsync(42,null,null,default,"lee")).ReviewerOrigin);
+        Assert.Equal("unknown",(await client.ReadDiscussionAsync(42,null,null,default,"absent")).ReviewerOrigin);
+        Assert.Equal(["external_ai","person"],Assert.Single(seen.Threads).Comments.Select(c=>c.Author.Kind));
+    }
+
+    [Fact]
     public async Task DefaultComparisonRequestsBothTrackingEndpointsAndNormalizesFullLines()
     {
         var client = new AzDoProvider("org", "p", "repo", "Bearer fixture", handler: new FakeHttp(request =>

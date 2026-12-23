@@ -1253,15 +1253,27 @@ export default function Cockpit({
             <span className="grow" />
             <details className="annotation-key">
               <summary title="Annotation colors and shortcuts">
-                <i className="key-dot ai" /> AI <i className="key-dot discussion" /> Discussion <Info />
+                <i className="key-dot ai" /> Authors <Info />
               </summary>
               <div>
                 <strong>Line annotations</strong>
                 <span>
-                  <i className="key-dot ai" /> Purple · AI drafts and findings
+                  <i className="key-dot ai" /> Sparkles · PowerReviewer
                 </span>
                 <span>
-                  <i className="key-dot discussion" /> Orange · discussions, your drafts and notes
+                  <i className="key-dot discussion" /> Person · human reviewer
+                </span>
+                <span>
+                  <i className="key-dot you" />
+                  Blue · your comments and notes
+                </span>
+                <span>
+                  <i className="key-dot external_ai" />
+                  Robot · external AI
+                </span>
+                <span>
+                  <i className="key-dot automation" />
+                  Gear · automation · ? unknown
                 </span>
                 <p>Click a number to read inline. Drag a card by its grip to float it.</p>
                 <p>Click + or a line number to comment. Ctrl+Enter uses your selection or the whole line.</p>

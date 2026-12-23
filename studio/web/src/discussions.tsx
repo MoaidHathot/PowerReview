@@ -18,9 +18,8 @@ import {
 } from 'lucide-react'
 import { ago, external, nameOf, pretty, type Anchor, type Comment, type Chat, type View } from './api'
 import { MentionInput } from './mentions'
-import { Avatar } from './ui'
 import { Markdown } from './markdown'
-import { annotationTitle, lines, tone } from './annotations'
+import { annotationTitle, lines, tone, identify, authorKind, authorKinds, AuthorIcon } from './annotations'
 
 export function commentsFor(view: View, positions?: any[], destination?: number): Comment[] {
   const s = view.session,
@@ -44,6 +43,10 @@ export function commentsFor(view: View, positions?: any[], destination?: number)
         kind: 'thread',
         raw: t,
         author: first?.author.name || 'Deleted',
+        authorKind:
+          own.has(t.id) && s.draft_operations[own.get(t.id)!]?.author === 'ai'
+            ? 'reviewer'
+            : identify(first, me),
         file: t.file_path,
         start: left ? t.left_line_start : t.line_start,
         end: left ? t.left_line_end : t.line_end,
@@ -76,6 +79,7 @@ export function commentsFor(view: View, positions?: any[], destination?: number)
           kind: 'draft',
           author: d.author_name || (d.author === 'ai' ? 'AI reviewer' : 'You'),
           ai: d.author === 'ai',
+          authorKind: d.author === 'ai' ? 'reviewer' : 'you',
           file: d.file_path,
           start: d.line_start,
           end: d.line_end,
@@ -252,6 +256,17 @@ export function Card({
     : []
   const root = thread && a.mineOnly ? messages[0] : undefined
   const threadId = thread ? d.id : d.thread_id
+  const kind = root ? identify(root, identity) : authorKind(c)
+  const suggestion =
+    c.file && c.start && c.side === 'right' && !c.stale && !local
+      ? {
+          url: a.view.session.pull_request.url,
+          file: c.file,
+          start: c.start,
+          end: c.end || c.start,
+          commit: a.view.session.iteration.source_commit,
+        }
+      : undefined
   const showInAzure = (commentId?: number) => {
     const url = new URL(a.view.session.pull_request.url)
     url.searchParams.set('discussionId', String(threadId))
@@ -386,9 +401,11 @@ export function Card({
       {!minimized && (
         <>
           <div className="byline">
-            <Avatar size={24} name={root?.author.name || c.author} ai={c.ai} />
+            <AuthorIcon kind={kind} />
             <b className="crop">{root?.author.name || c.author}</b>
-            {c.ai && <span className="ai-label">AI</span>}
+            {kind !== 'person' && kind !== 'unknown' && (
+              <span className="ai-label">{authorKinds[kind][0]}</span>
+            )}
             {c.private && <span className="badge">Private</span>}
             <span className="grow" />
             <time title={new Date(root?.created_at || c.when || '').toLocaleString()}>
@@ -432,7 +449,9 @@ export function Card({
               · {new Date(d.published_at || c.when).toLocaleString()}
             </small>
           )}
-          {c.body && <Markdown source={root?.body || c.body} discussion />}
+          {c.body && (
+            <Markdown source={root?.body || c.body} file={c.file} suggestion={suggestion} discussion />
+          )}
           {mode === 'history' && (
             <div className="revisions">
               <b>Original</b>
@@ -468,7 +487,7 @@ export function Card({
             messages.slice(1).map((m: any) => (
               <section className="reply" key={m.id}>
                 <div className="byline">
-                  <Avatar size={22} name={m.author.name} />
+                  <AuthorIcon kind={identify(m, identity)} />
                   <b>{m.author.name}</b>
                   <span className="grow" />
                   <time title={new Date(m.created_at).toLocaleString()}>{ago(m.created_at)}</time>
@@ -481,7 +500,7 @@ export function Card({
                   </button>
                   {reaction(m)}
                 </div>
-                <Markdown source={m.body} discussion />
+                <Markdown source={m.body} file={c.file} suggestion={suggestion} discussion />
                 <button className="small" onClick={() => set('reply:' + m.id)}>
                   <Reply />
                   Reply here

@@ -60,11 +60,20 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   return state
 }
 
-export type InboxRepositories = { include?: string[]; exclude?: string[] }
+export type Policy = 'all' | 'direct' | 'personal' | 'mentions' | 'hidden'
+export type InboxRepositories = {
+  include?: string[]
+  exclude?: string[]
+  policies?: Record<string, Policy>
+  include_unknown?: boolean
+}
 
-export function repositoryVisibility(rules?: InboxRepositories) {
+export function repositoryPolicy(rules?: InboxRepositories) {
   const keys = new Set((rules?.include ?? rules?.exclude ?? []).map((k) => k.toLowerCase()))
-  return (key: string) => keys.has(key.toLowerCase()) === (rules?.include != null)
+  const exceptions = new Map(Object.entries(rules?.policies ?? {}).map(([k, v]) => [k.toLowerCase(), v]))
+  return (key: string): Policy =>
+    exceptions.get(key.toLowerCase()) ??
+    (keys.has(key.toLowerCase()) === (rules?.include != null) ? 'all' : 'hidden')
 }
 
 export type Settings = {
@@ -147,6 +156,7 @@ export type Inbox = {
   items: any[]
   sessions: any[]
   available_repositories: string[]
+  eligible_sessions?: string[]
   dismissed: {
     url: string
     organization: string
@@ -179,6 +189,8 @@ export type Row = {
   author: string
   repo: string
   repositoryKey: string
+  inboxEligible?: boolean
+  reviewerOrigin?: string
   project: string
   status: string
   reasons: string[]
@@ -303,6 +315,7 @@ export type Diff = { path: string; left: Side; right: Side; iteration?: number; 
 type Side = { text: string | null; missing: boolean; binary: boolean; revision: string; path: string }
 export type Comment = {
   id: string
+  authorKind?: 'you' | 'person' | 'reviewer' | 'external_ai' | 'automation' | 'system' | 'unknown'
   ordinal?: number
   kind: 'thread' | 'draft' | 'finding'
   body: string
@@ -358,6 +371,7 @@ export function rows(data: Inbox): Row[] {
     `${r.organization.replace(/\/+$/, '')}/${r.project}/${r.repository}`
   // A dismissed PR need not have a saved session or still match discovery.
   const discovered = new Set(data.items.map((pr) => pr.url))
+  const eligible = new Set(data.eligible_sessions || [])
   for (const d of data.dismissed) {
     if (discovered.has(d.url)) continue
     all.set(d.url, {
@@ -390,6 +404,7 @@ export function rows(data: Inbox): Row[] {
       number: s.pr_id,
       repo: s.repository,
       repositoryKey: s.provider_type === 'local' ? '' : key(s),
+      inboxEligible: eligible.has(s.pr_url),
       author: s.author || '',
       project: s.project,
       reasons: [],
@@ -420,6 +435,8 @@ export function rows(data: Inbox): Row[] {
       number: pr.id,
       repo: pr.repository,
       repositoryKey: key(pr),
+      inboxEligible: true,
+      reviewerOrigin: pr.reviewer_origin,
       project: pr.project,
       author: pr.author,
       reasons: pr.reasons,

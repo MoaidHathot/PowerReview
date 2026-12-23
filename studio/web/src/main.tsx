@@ -39,7 +39,7 @@ import {
   report,
   notify,
   rows,
-  repositoryVisibility,
+  repositoryPolicy,
   active,
   ago,
   pretty,
@@ -312,7 +312,7 @@ function App() {
   // Saved sessions can contribute rows even when a PR isn't in discovery. Apply
   // the current preference after the merge, including during a remote refresh.
   const rules = setup?.settings.inbox_repositories
-  const visible = repositoryVisibility(rules)
+  const policy = repositoryPolicy(rules)
   const dismissed = new Set(feed.dismissed.map((d) => d.url))
   const dismissedPage = page === 'Dismissed'
   const inbox = all.filter(
@@ -320,10 +320,11 @@ function App() {
       !r.local &&
       !r.mine &&
       !dismissed.has(r.url) &&
-      visible(r.repositoryKey) &&
+      policy(r.repositoryKey) !== 'hidden' &&
+      (policy(r.repositoryKey) === 'all' || r.inboxEligible) &&
       (!['completed', 'abandoned'].includes(r.status) || r.unread > 0),
   )
-  const restricted = rules?.include != null || !!rules?.exclude?.length
+  const restricted = rules?.include != null || !!rules?.exclude?.length || !!rules?.policies
   // Only the latest report for each PR drives inbox attention. Older reports
   // are still individually available from the queue and the Agent run picker.
   const reports = new Map<string, Job>()
@@ -741,6 +742,13 @@ function App() {
                                   </>
                                 )}
                                 {r.reasons.includes('required') && <span className="purple">Required</span>}
+                                {r.reviewerOrigin && (
+                                  <span title="How you were added as a reviewer">
+                                    {r.reviewerOrigin === 'unknown'
+                                      ? 'Direct · origin unknown'
+                                      : pretty(r.reviewerOrigin)}
+                                  </span>
+                                )}
                                 {r.reasons.includes('mentioned') && <span className="purple">@mention</span>}
                                 {r.build && <span className="crop">{pretty(r.build)}</span>}
                               </small>
@@ -919,10 +927,18 @@ function App() {
                         {list.length} {list.length === 1 ? 'review' : 'reviews'}
                         {page === 'Inbox' && restricted && (
                           <button className="text-btn" onClick={() => modal('repositories')}>
-                            {rules?.include != null
-                              ? `Only ${rules.include.length}`
-                              : `${rules?.exclude?.length} hidden`}{' '}
-                            {(rules?.include ?? rules?.exclude)?.length === 1 ? 'repository' : 'repositories'}
+                            {rules?.policies ? (
+                              'Repository filters'
+                            ) : (
+                              <>
+                                {rules?.include != null
+                                  ? `Only ${rules.include.length}`
+                                  : `${rules?.exclude?.length} hidden`}{' '}
+                                {(rules?.include ?? rules?.exclude)?.length === 1
+                                  ? 'repository'
+                                  : 'repositories'}
+                              </>
+                            )}
                           </button>
                         )}
                         <span className="grow" />

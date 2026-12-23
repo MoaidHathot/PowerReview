@@ -21,6 +21,7 @@ public record InboxItem(string Url, string Organization, string Project, string 
     public string? MergeStatus { get; init; }
     public DiscoveryReviewer[] Reviewers { get; init; } = [];
     public string? MyId { get; init; }
+    public string? ReviewerOrigin { get; init; }
     public VoteUpdate? LatestVote { get; init; }
     public DiscoveryReason[] Evidence { get; init; } = [];
     public DiscoveryMention[] Mentions { get; init; } = [];

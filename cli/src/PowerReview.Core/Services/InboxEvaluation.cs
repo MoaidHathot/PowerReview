@@ -48,11 +48,13 @@ public sealed partial class InboxService
         var checkedAt = previous?.ActivityCheckedAt;
         var conversation = previous?.ConversationFingerprint;
         var mentions = previous?.Mentions ?? [];
+        var origin = previous?.ReviewerOrigin;
         if (probe)
         {
             try
             {
-                var (threads, observedVote) = await azure.ReadDiscussionAsync(pr.PullRequestId, null, null, ct);
+                var (threads, observedVote, assignedBy) = await azure.ReadDiscussionAsync(pr.PullRequestId, null, null, ct, direct == null ? null : c.Me);
+                origin = assignedBy;
                 latestVote = observedVote;
                 var comments = threads.SelectMany(t => t.Comments).Where(m => !m.IsDeleted && !Names.Equals(c.Me, m.Author.Id))
                     .OrderBy(m => m.ThreadId).ThenBy(m => m.Id).ToArray();
@@ -136,6 +138,7 @@ public sealed partial class InboxService
             LastChangedAt = (time == DateTimeOffset.MinValue ? now : time).ToString("O"),
             LatestActivity = lastActivity,
             MyId = c.Me,
+            ReviewerOrigin = direct != null ? origin ?? "unknown" : reasons.Contains("team") ? "team" : null,
             LatestVote = latestVote != null && reviewers.Any(r => Names.Equals(r.Id, latestVote.Id) && r.Vote == latestVote.Vote)
                 ? latestVote : null,
             Mentions = mentions,

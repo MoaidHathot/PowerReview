@@ -285,6 +285,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             page.locator('.subject').filter(has_text='#4242').click()
             page.get_by_text('The order may be empty.',exact=True).wait_for()
             gitops=page.locator('[data-comment="thread:14"]')
+            gitops.get_by_text('External AI',exact=True).wait_for()
             gitops.locator('summary').click();gitops.locator('strong').get_by_text('About the review').wait_for()
             assert gitops.locator('.markdown [style], .markdown .selection-menu, .markdown script').count()==0
             assert not page.evaluate('window.bad');screen('discussion')
@@ -399,7 +400,7 @@ def wait_job(desk, key, timeout=30):
 
 def repository_ui(page,click,screen):
     def row(number):return page.locator('.subject').filter(has_text='#'+str(number))
-    def visible(key):return page.get_by_label('Show '+key+' in inbox',exact=True)
+    def policy(key):return page.get_by_label('Inbox policy for '+key,exact=True)
     row(4569).wait_for()
     assert not row(4242).count() and not row(4567).count()
     assert page.locator('.metric b').all_inner_texts()[:3]==['3','0','0']
@@ -408,25 +409,29 @@ def repository_ui(page,click,screen):
     click('Review history');row(4242).wait_for()
     page.locator('.sidebar button',has_text='Inbox').first.click()
     click('Manage')
-    assert not visible('example/team/Commerce').is_checked()
-    assert visible('example/other/Commerce').is_checked()
+    assert policy('example/team/Commerce').input_value()=='hidden'
+    assert policy('example/other/Commerce').input_value()=='all'
+    policy('example/team/Commerce').select_option('personal')
+    click('Save preferences');page.locator('dialog').wait_for(state='detached')
+    row(4567).wait_for();assert not row(4242).count()
+    click('Manage');assert policy('example/team/Commerce').input_value()=='personal'
     screen('inbox-repositories')
-    visible('example/team/Commerce').check();click('Save preferences')
+    policy('example/team/Commerce').select_option('all');click('Save preferences')
     row(4242).wait_for();row(4567).wait_for()
     page.get_by_label('Select visible reviews').check()
     click('Preferences');click('Inbox repositories')
-    visible('example/team/Commerce').uncheck()
+    policy('example/team/Commerce').select_option('hidden')
     page.get_by_label('Search repositories').fill('Inventory')
     click('Hide by name');page.get_by_label('Azure project',exact=True).fill('example/team')
     assert page.get_by_label('Repository name').input_value()=='Inventory'
     page.set_viewport_size(dict(width=950,height=620));screen('hide-by-name')
-    click('Hide repository');assert not visible('example/team/Inventory').is_checked()
+    click('Hide repository');assert policy('example/team/Inventory').input_value()=='hidden'
     page.get_by_label('Save all tabs').check();click('Save preferences & studio.json')
     row(4242).wait_for(state='detached');assert not row(4567).count()
     assert not page.get_by_text('Review selected',exact=True).count()
     page.reload();row(4569).wait_for();click('Manage')
-    assert not visible('example/team/Inventory').is_checked()
-    click('Hide all');visible('example/team/Orders').check();click('Save preferences')
+    assert policy('example/team/Inventory').input_value()=='hidden'
+    click('Hide all');policy('example/team/Orders').select_option('all');click('Save preferences')
     row(4570).wait_for(state='detached');assert page.locator('.subject').count()==1
     assert page.locator('.repos button').all_inner_texts()==['Orders']
     click('Open review');page.get_by_placeholder('Paste a link or type #12345').fill('#4242')
@@ -489,6 +494,22 @@ def inbox_contract(root,env):
     try:
         settings=d.request('init')['settings']
         assert settings['inbox_repositories']=={'exclude':['EXAMPLE/team/COMMERCE']}
+        assert settings['discussion_seconds']==settings['metadata_seconds']==0
+        def filter_repo(mode,unknown=False):
+            rules=dict(policies={'example/team/Orders':mode}, include_unknown=unknown)
+            d.request('settings',settings=dict(legacy,inbox_repositories=rules))
+            return any(i['id']==4569 for i in d.request('inbox')['items'])
+        assert not filter_repo('direct'), 'Team assignment alone is not a direct request'
+        def assignment(origin):
+            with sqlite3.connect(db) as con:
+                snap=json.loads(con.execute('SELECT snapshot FROM projects WHERE org="example" AND project="team"').fetchone()[0])
+                snap['Items']['4569'].update(ReviewerOrigin=origin,Reasons=['team'] if not origin else ['assigned'])
+                con.execute('UPDATE projects SET snapshot=? WHERE org="example" AND project="team"',(json.dumps(snap),))
+            con.close()
+        assignment('automatic');assert filter_repo('direct') and not filter_repo('personal',True)
+        assignment('unknown');assert not filter_repo('personal') and filter_repo('personal',True)
+        assignment('manual');assert filter_repo('personal') and not filter_repo('mentions')
+        assignment(None);d.request('settings',settings=settings)
         assert d.request('resolve',reference='#4242')==url and d.request('open',url=url)['session']['pull_request']['id']==4242
         d.request('save',url=url,value=True)
         for refresh in (False,True):

@@ -182,6 +182,156 @@
 :root {
   --pin-ai: #7650df;
   --pin-discussion: #c85b12;
+  --pin-you: light-dark(#166dbc, #76c4ff);
+  --pin-external_ai: light-dark(#9742c7, #d2a3ff);
+  --pin-automation: light-dark(#566783, #abbfda);
+  --pin-system: var(--pin-automation);
+  --pin-unknown: var(--pin-automation);
+}
+.you,
+[data-tone='you'] {
+  --pin: var(--pin-you);
+}
+.external_ai,
+[data-tone='external_ai'] {
+  --pin: var(--pin-external_ai);
+}
+.automation,
+.system,
+.unknown,
+[data-tone='automation'],
+[data-tone='system'],
+[data-tone='unknown'] {
+  --pin: var(--pin-automation);
+}
+.author-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.byline .author-icon {
+  width: 23px;
+  height: 23px;
+  color: var(--pin);
+  background: color-mix(in srgb, var(--pin) 14%, var(--sheet));
+  border-radius: 7px;
+}
+.byline .author-icon svg {
+  height: 15px;
+  width: 15px;
+}
+.byline .ai-label {
+  color: var(--pin);
+  background: color-mix(in srgb, var(--pin) 12%, var(--sheet));
+  font-size: 10px;
+}
+.monaco-editor button.pin,
+.paper-pin {
+  display: flex !important;
+  justify-content: center;
+  gap: 0;
+  align-items: center;
+  font-size: 9px;
+  letter-spacing: -0.5px;
+}
+.monaco-editor button.pin[style*='display: none'] {
+  display: none !important;
+}
+.pin .author-icon svg,
+.paper-pin .author-icon svg {
+  height: 10px;
+  width: 10px;
+  stroke-width: 2.2;
+}
+.snippet-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+  line-height: 1.2;
+  font-size: 11px;
+  color: var(--muted);
+  padding: 5px 7px;
+  border-radius: 8px 8px 0 0;
+  background: var(--wash);
+  border-bottom: 1px solid var(--line);
+}
+.snippet-tools button {
+  padding: 4px;
+  font-size: 11px;
+  gap: 4px;
+}
+.snippet-tools button svg {
+  width: 13px;
+  height: 13px;
+}
+.snippet-tools button:hover,
+.snippet-tools button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--sheet);
+}
+.snippet-head {
+  margin-top: 9px;
+}
+.markdown pre.snippet-block,
+.proof-card pre.snippet-block {
+  white-space: pre;
+  overflow: auto;
+  border-radius: 0 0 9px 9px;
+  margin-top: 0;
+  line-height: 1.5;
+  tab-size: 4;
+}
+pre.snippet-block code {
+  color: var(--ink);
+  font: 12px/1.55 var(--mono);
+  white-space: inherit;
+}
+pre.snippet-block.folded {
+  max-height: 145px;
+}
+pre.snippet-block.wrapped {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+dialog:has(.snippet-editor) {
+  width: 85vw;
+  height: 80vh;
+  min-width: min(480px, 80vw);
+  min-height: 300px;
+  resize: both;
+  max-width: 96vw;
+  max-height: 94vh;
+}
+dialog:has(.snippet-editor) .dialog-content {
+  height: 100%;
+  max-height: none;
+  gap: 8px;
+}
+.snippet-editor {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+::highlight(snippet-keyword) {
+  color: light-dark(#7a32ab, #c3a1ff);
+}
+::highlight(snippet-type),
+::highlight(snippet-tag) {
+  color: light-dark(#006f75, #63ded0);
+}
+::highlight(snippet-string),
+::highlight(snippet-regexp) {
+  color: light-dark(#9e4217, #ffb585);
+}
+::highlight(snippet-comment) {
+  color: light-dark(#467333, #a3c083);
+}
+::highlight(snippet-number),
+::highlight(snippet-attribute) {
+  color: light-dark(#145ba6, #97cfff);
 }
 :root[data-theme='dark'] {
   --pin-ai: #ad99ff;

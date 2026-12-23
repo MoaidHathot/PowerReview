@@ -1,9 +1,19 @@
 import { useState } from 'react'
-import { EyeOff, Plus, Search, X } from 'lucide-react'
-import { nameOf, repositoryVisibility, type InboxRepositories } from './api'
+import { Plus, Search, X } from 'lucide-react'
+import { nameOf, repositoryPolicy, type Policy, type InboxRepositories } from './api'
 
 const scopeOf = (key: string) => key.slice(0, key.lastIndexOf('/'))
-const entries = (rules: InboxRepositories) => rules.include ?? rules.exclude ?? []
+const entries = (rules: InboxRepositories) => [
+  ...(rules.include ?? rules.exclude ?? []),
+  ...Object.keys(rules.policies ?? {}),
+]
+const labels: Record<Policy, string> = {
+  all: 'All matching PRs',
+  direct: 'Direct assignments & mentions',
+  personal: 'Personal requests',
+  mentions: 'Mentions only',
+  hidden: 'Hidden',
+}
 
 export function RepositorySettings({
   repositories,
@@ -25,24 +35,31 @@ export function RepositorySettings({
   const known = new Map([...manual, ...repositories].map((key) => [key.toLowerCase(), key]))
   const keys = [...known.values()]
   const scopes = new Set([...projects, ...keys.map(scopeOf)])
-  const shown = repositoryVisibility(rules)
+  const policy = repositoryPolicy(rules)
   const showNew = rules.include == null
   const action = showNew ? 'Hide' : 'Show'
   const matches = keys
     .filter((key) => key.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b)) || a.localeCompare(b))
 
-  function update(key: string, visible: boolean) {
-    const next = entries(rules).filter((k) => k.toLowerCase() !== key.toLowerCase())
-    if (visible !== showNew) next.push(key)
-    change(showNew ? { exclude: next } : { include: next })
+  function update(key: string, value: Policy) {
+    const keep = (k: string) => k.toLowerCase() !== key.toLowerCase()
+    const next = (rules.include ?? rules.exclude ?? []).filter(keep)
+    const overrides = Object.fromEntries(Object.entries(rules.policies || {}).filter(([k]) => keep(k)))
+    if (value !== 'all' && value !== 'hidden') overrides[key] = value
+    else if ((value === 'all') !== showNew) next.push(key)
+    change({
+      ...(showNew ? { exclude: next } : { include: next }),
+      policies: Object.keys(overrides).length ? overrides : undefined,
+      include_unknown: !!rules.include_unknown,
+    })
   }
 
   return (
     <>
       <p>
-        Checked repositories appear in your inbox. You can always open or queue a PR by URL or number with
-        Ctrl+K.
+        Personal requests include @mentions and individual requests attributed to a person. Direct assignments
+        also include automated requests. Ctrl+K always opens a PR.
       </p>
       <div className="repo-controls">
         <label className="check grow">
@@ -50,13 +67,19 @@ export function RepositorySettings({
             type="checkbox"
             checked={showNew}
             onChange={() =>
-              change(showNew ? { include: keys.filter(shown) } : { exclude: keys.filter((k) => !shown(k)) })
+              change({
+                ...(showNew
+                  ? { include: keys.filter((k) => policy(k) === 'all') }
+                  : { exclude: keys.filter((k) => policy(k) === 'hidden') }),
+                policies: rules.policies,
+                include_unknown: !!rules.include_unknown,
+              })
             }
           />
           Show newly discovered repositories
         </label>
         <small>
-          {keys.filter(shown).length} of {keys.length} shown
+          {keys.filter((k) => policy(k) !== 'hidden').length} of {keys.length} shown
         </small>
         <button className="text-btn" onClick={() => change({ exclude: [] })}>
           Show all
@@ -73,7 +96,7 @@ export function RepositorySettings({
             const path = `${project.trim()}/${name.trim()}`
             const key = known.get(path.toLowerCase()) ?? path
             if (!known.has(path.toLowerCase())) remember([...manual, key])
-            update(key, !showNew)
+            update(key, showNew ? 'hidden' : 'all')
             search(nameOf(key))
             add(false)
           }}
@@ -137,21 +160,21 @@ export function RepositorySettings({
       <div className="repo-options">
         {matches.map((key) => (
           <label className="check" key={key}>
-            <input
-              type="checkbox"
-              aria-label={`Show ${key} in inbox`}
-              checked={shown(key)}
-              onChange={(e) => update(key, e.target.checked)}
-            />
             <span className="grow">
               <b>{nameOf(key)}</b>
               <small>{scopeOf(key)}</small>
             </span>
-            {!shown(key) && (
-              <span className="badge">
-                <EyeOff /> Hidden
-              </span>
-            )}
+            <select
+              aria-label={`Inbox policy for ${key}`}
+              value={policy(key)}
+              onChange={(e) => update(key, e.target.value as Policy)}
+            >
+              {Object.entries(labels).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
           </label>
         ))}
         {!matches.length && (
@@ -162,6 +185,14 @@ export function RepositorySettings({
           </p>
         )}
       </div>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={!!rules.include_unknown}
+          onChange={(e) => change({ ...rules, include_unknown: e.target.checked })}
+        />
+        Include unverified direct assignments in Personal requests
+      </label>
     </>
   )
 }

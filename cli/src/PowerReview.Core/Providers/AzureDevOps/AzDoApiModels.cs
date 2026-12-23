@@ -325,6 +325,8 @@ internal static class AzDoApiModels
 
     internal sealed class IdentityRef
     {
+        public string? Descriptor { get; set; }
+        public bool IsContainer { get; set; }
         [JsonPropertyName("displayName")]
         public string? DisplayName { get; set; }
 

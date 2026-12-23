@@ -304,7 +304,7 @@ public sealed partial class AzDoProvider : IProvider
     public async Task<List<CommentThread>> GetTrackedThreadsAsync(int prId, int? iteration, int? basis, CancellationToken ct = default)
         => (await ReadDiscussionAsync(prId, iteration, basis, ct)).Threads;
 
-    internal async Task<(List<CommentThread> Threads, VoteUpdate? LatestVote)> ReadDiscussionAsync(int prId, int? iteration, int? basis, CancellationToken ct)
+    internal async Task<(List<CommentThread> Threads, VoteUpdate? LatestVote, string? ReviewerOrigin)> ReadDiscussionAsync(int prId, int? iteration, int? basis, CancellationToken ct, string? reviewer = null)
     {
         var query = new Dictionary<string, string>();
         // Azure only projects older threads reliably with both ends supplied.
@@ -335,7 +335,8 @@ public sealed partial class AzDoProvider : IProvider
             by ??= t.Identities?.Count == 1 ? t.Identities.Values.First() : t.Comments?.FirstOrDefault()?.Author;
             if (by?.DisplayName is { Length: > 0 } name) latest = new(by.Id, name, vote, at.ToString("O"));
         }
-        return (all.Select(MapThread).Where(t => t.Comments.Count > 0).ToList(), latest);
+        return (all.Select(MapThread).Where(t => t.Comments.Count > 0).ToList(), latest,
+            reviewer == null ? null : ReviewerOrigin(all, reviewer));
     }
 
     [GeneratedRegex("""@<([^<>\s]+)>|\bdata-vss-mention\s*=\s*["'](?:version:[\d.]+,)?([^"']+)["']""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -416,6 +417,7 @@ public sealed partial class AzDoProvider : IProvider
                     ThreadId = raw.Id,
                     Author = new PersonIdentity
                     {
+                        Kind = CommentKind(raw,c),
                         Name = c.Author?.DisplayName ?? "",
                         Id = c.Author?.Id,
                         UniqueName = c.Author?.UniqueName,

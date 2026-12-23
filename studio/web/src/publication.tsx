@@ -111,7 +111,7 @@ export function Submission({ url, preview, revision, drafts, write, load, close 
                   {c.stale ? ' · outdated' : ''}
                   {locked ? ' · blocked' : ''}
                 </small>
-                <Markdown source={c.body} discussion />
+                <Markdown source={c.body} discussion file={c.file} />
               </div>
               <button
                 className="outline"
