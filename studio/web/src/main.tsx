@@ -160,9 +160,7 @@ function App() {
       for (const job of list) {
         const old = seen.current.get(job.id)
         if (old?.state !== job.state && job.ready)
-          notify(
-            `${job.outcome === 'incomplete' ? 'Incomplete AI review' : 'AI review ready'} · ${job.assignment.title}`,
-          )
+          notify(`${job.incomplete ? 'Incomplete AI review' : 'AI review ready'} · ${job.assignment.title}`)
         else if (old?.state !== job.state && !active(job))
           notify(`${job.assignment.title}: ${job.error || job.activity || pretty(job.state)}`, !!job.error)
         else if ((job.warnings?.length || 0) > (old?.warnings?.length || 0))
@@ -768,7 +766,7 @@ function App() {
                               <>
                                 <span className="badge ready-badge">
                                   <Sparkles />
-                                  {result.outcome === 'incomplete' ? 'Partial AI' : 'AI ready'}
+                                  {result.incomplete ? 'Partial AI' : 'AI ready'}
                                 </span>
                                 <small className="purple">
                                   {r.unread ? `${r.unread} unread` : 'View results →'}
@@ -1045,6 +1043,8 @@ function Queue({
           <div className="job" key={job.id}>
             {job.state === 'running' ? (
               <LoaderCircle className="spin purple" />
+            ) : job.incomplete ? (
+              <TriangleAlert className="red" />
             ) : job.state === 'complete' ? (
               <CircleCheck className="green" />
             ) : job.error ? (

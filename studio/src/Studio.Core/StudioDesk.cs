@@ -75,7 +75,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
             var budget = p.Budget ?? new();
             return new { name, agents = (p.Agents ?? []).Keys.Concat(Specialists.Keys).Distinct().ToArray(),
                 planning = p.Strategy?.Planning ?? PlanningMode.Adaptive, experiments = p.Experiments != null,
-                agent.Model, agent.Effort, agent.Runtime, budget.Seconds, budget.AgentSeconds, budget.Parallelism,
+                agent.Model, agent.Effort, agent.Runtime, budget.Seconds, budget.AgentSeconds, budget.Parallelism,budget.MaxAgents,budget.MaxTools,
                 automatic = (p.Strategy?.PlannerSpecialists?.Select(s => s.Role) ?? Specialists.Keys.Where(k => k != "editor")).ToArray(),
                 required = p.Strategy?.Specialists?.Select(s => s.Role).ToArray() ?? [] };
         });

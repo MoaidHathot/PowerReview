@@ -65,7 +65,8 @@ import { annotationTitle, lines, tone, type InlineThread, type Surface } from '.
 import { Markdown } from './markdown'
 import { Assistant, ProofDialog, type Proof } from './assistant'
 import { Submission } from './publication'
-import { JobSummary } from './progress'
+import { JobSummary, RunLimits, when } from './progress'
+import { ThreadDecisions } from './thread-decisions'
 import { Mentions, useDirectory } from './mentions'
 import { Vote } from './inbox-actions'
 
@@ -88,6 +89,13 @@ const votes: Record<string, string> = {
   wait_for_author: 'Wait for author',
   reject: 'Reject',
   no_vote: 'Reset vote',
+}
+const voteValue: Record<string, number> = {
+  approve: 10,
+  approve_with_suggestions: 5,
+  wait_for_author: -5,
+  reject: -10,
+  no_vote: 0,
 }
 const modes: Record<Mode, [string, any]> = {
   split: ['Side by side', Columns2],
@@ -191,6 +199,23 @@ export default function Cockpit({
     : runs.find((r) => r.completed) || runs[0]
   const runId = selectedRun?.id
   const progressJob = (panel === 'Agent' && runId && jobs.find((job) => job.run === runId)) || latest
+  const acknowledged = useRef<string>('')
+  useEffect(() => {
+    if (
+      !runId ||
+      board?.report?.run_id !== runId ||
+      initial.reportId !== runId ||
+      panel !== 'Agent' ||
+      !right ||
+      chat ||
+      acknowledged.current === runId
+    )
+      return
+    if (jobs.some((j) => j.run === runId && j.ready)) {
+      acknowledged.current = runId
+      markSeen(runId)
+    }
+  }, [runId, board, initial.reportId, panel, right, chat, jobs])
   const install = (v: View) => setView((prev) => (prev.session.revision > v.session.revision ? prev : v))
   const load = async () => {
     try {
@@ -559,7 +584,13 @@ export default function Cockpit({
     if (c.run && !id) {
       const data = await api('report', { url, id: c.run })
       const r = data.report
-      id = r.drafts[r.receipt?.draft_ids.indexOf(c.id)]?.finding
+      const draft = r.drafts[r.receipt?.draft_ids.indexOf(c.id)]
+      if (draft?.thread_action) {
+        const judgment = r.thread_reviews?.find((t: any) => t.thread_id === c.raw.thread_id)
+        showProof({ run: c.run, evidence: judgment?.evidence?.[0] })
+        return
+      }
+      id = draft?.finding
     }
     if (c.run) showProof({ run: c.run, finding: id })
   }
@@ -848,8 +879,14 @@ export default function Cockpit({
                 voting(s.vote || 'approve')
               }}
             >
-              <CircleCheck />
-              {s.vote ? votes[s.vote] : 'Vote'}
+              {s.vote ? (
+                <Vote value={voteValue[s.vote]} caption={votes[s.vote]} />
+              ) : (
+                <>
+                  <CircleCheck />
+                  Vote
+                </>
+              )}
               <ChevronDown />
             </button>
             <button
@@ -1365,7 +1402,8 @@ export default function Cockpit({
                       >
                         {runs.map((r) => (
                           <option value={r.id} key={r.id}>
-                            {r.reviewer} · {ago(r.started)} · {short(r.id)}
+                            {r.iteration ? `v${r.iteration} · ` : ''}
+                            {when(r.started)} · {r.reviewer} · {short(r.id)}
                             {r.completed
                               ? ''
                               : r.running
@@ -1377,12 +1415,17 @@ export default function Cockpit({
                     )}
                     {board?.report && (
                       <>
+                        <small>
+                          Started {new Date(selectedRun!.started).toLocaleString()}
+                          {progressJob?.ended && ` · Finished ${new Date(progressJob.ended).toLocaleString()}`}
+                        </small>
+                        {selectedRun?.iteration && Number(selectedRun.iteration) !== s.iteration.id && (
+                          <b className="red">
+                            Older results · v{selectedRun.iteration} reviewed · latest v{s.iteration.id}
+                          </b>
+                        )}
                         <p>{board.report.summary}</p>
-                        {board.report.limitations.map((msg: string) => (
-                          <small className="red" key={msg}>
-                            {msg}
-                          </small>
-                        ))}
+                        <RunLimits job={progressJob} limitations={board.report.limitations} />
                         <button className="text-btn" onClick={() => showProof({ run: board.report.run_id })}>
                           <Link />
                           Browse all evidence
@@ -1399,7 +1442,7 @@ export default function Cockpit({
                       .filter((j) => j.run === runId && j.run)
                       .map((j) => (
                         <button key={j.id} className="text-btn" onClick={() => track(j.id)}>
-                          View progress · {pretty(j.state)}
+                          View progress · {j.incomplete ? 'Incomplete' : pretty(j.state)}
                         </button>
                       ))}
                   </div>
@@ -1477,6 +1520,19 @@ export default function Cockpit({
                   </div>
                 )}
                 <div className="scroll comments">
+                  {panel === 'Agent' && (
+                    <ThreadDecisions
+                      evidence={(evidence) => runId && showProof({ run: runId, evidence })}
+                      report={board?.report}
+                      comments={comments}
+                      actions={actions}
+                      open={(c) => {
+                        selectPanel('Discuss')
+                        only(false)
+                        navigate(c)
+                      }}
+                    />
+                  )}
                   {visible.map((item) => {
                     const c = byId.get(item.id) ?? item
                     const away = floats[c.id] || stack.includes(c.id)
@@ -1506,47 +1562,49 @@ export default function Cockpit({
                         {f.message && <blockquote>{f.message}</blockquote>}
                       </div>
                     ))}
-                  {!visible.length && !creating && (
-                    <Empty
-                      icon={panel === 'Agent' ? Bot : MessageSquare}
-                      title={
-                        panel !== 'Agent'
-                          ? 'No conversations here'
-                          : working
-                            ? 'Review in progress'
-                            : !selectedRun
-                              ? 'No PowerReviewer run yet'
-                              : !selectedRun.completed
-                                ? 'No report produced'
-                                : 'No findings in this report'
-                      }
-                    >
-                      {panel === 'Agent' ? (
-                        <button
-                          className="outline"
-                          onClick={() =>
-                            working
-                              ? track(working.id)
+                  {!visible.length &&
+                    !creating &&
+                    !(panel === 'Agent' && board?.report?.thread_reviews?.length) && (
+                      <Empty
+                        icon={panel === 'Agent' ? Bot : MessageSquare}
+                        title={
+                          panel !== 'Agent'
+                            ? 'No conversations here'
+                            : working
+                              ? 'Review in progress'
+                              : !selectedRun
+                                ? 'No PowerReviewer run yet'
+                                : !selectedRun.completed
+                                  ? 'No report produced'
+                                  : 'No findings in this report'
+                        }
+                      >
+                        {panel === 'Agent' ? (
+                          <button
+                            className="outline"
+                            onClick={() =>
+                              working
+                                ? track(working.id)
+                                : latest?.error && !latest.external
+                                  ? latest.run
+                                    ? track(latest.id)
+                                    : retry(latest)
+                                  : start()
+                            }
+                          >
+                            {working
+                              ? 'View progress'
                               : latest?.error && !latest.external
                                 ? latest.run
-                                  ? track(latest.id)
-                                  : retry(latest)
-                                : start()
-                          }
-                        >
-                          {working
-                            ? 'View progress'
-                            : latest?.error && !latest.external
-                              ? latest.run
-                                ? 'Resume / retry…'
-                                : 'Retry with settings'
-                              : 'Run PowerReviewer'}
-                        </button>
-                      ) : (
-                        'Select text or click a line number to start a conversation.'
-                      )}
-                    </Empty>
-                  )}
+                                  ? 'Resume / retry…'
+                                  : 'Retry with settings'
+                                : 'Run PowerReviewer'}
+                          </button>
+                        ) : (
+                          'Select text or click a line number to start a conversation.'
+                        )}
+                      </Empty>
+                    )}
                 </div>
                 <div className="inspector-footer">
                   <button className="outline fill" onClick={() => talk({ topic: 'review', title })}>
@@ -1634,7 +1692,7 @@ export default function Cockpit({
           {Object.entries(votes).map(([id, label]) => (
             <label className="choice" key={id}>
               <input type="radio" name="vote" checked={vote === id} onChange={() => voting(id)} />
-              {label}
+              <Vote value={voteValue[id]} caption={label} />
             </label>
           ))}
         </Confirm>

@@ -21,6 +21,10 @@ public sealed partial class StudioDesk
         private DateTimeOffset _last;
         public DateTimeOffset? Started { get; private set; }
         public int Attempts { get; private set; }
+        private string? _iteration;
+        private int _waitSeconds;
+        public bool Incomplete { get; private set; }
+        private bool _checkedReport;
         private string? _terminal;
         private object? _finished;
 
@@ -40,6 +44,7 @@ public sealed partial class StudioDesk
                         case "started":
                             Started = e.At;
                             Attempts++;
+                            _waitSeconds = 0;
                             _tasks.Clear();
                             _recovering.Clear();
                             _roles.Clear();
@@ -64,6 +69,7 @@ public sealed partial class StudioDesk
                                 "plan" => "Planning", "integration" => "Checking interactions", "whole" => "Reviewing the whole change",
                                 _ when e.Step.StartsWith("slice-") => "Investigating",
                                 _ when e.Step.StartsWith("verify") => "Verifying findings",
+                                _ when e.Step.StartsWith("my-threads:") => "Reassessing your discussions",
                                 _ when e.Step.StartsWith("follow") => "Checking prior feedback",
                                 _ when e.Step.StartsWith("render") => "Writing feedback",
                                 _ => "Reconciling findings"
@@ -75,6 +81,7 @@ public sealed partial class StudioDesk
                             _tasks[e.Step] = "retrying";
                             break;
                         case "tool": _tools++; break;
+                        case "service_wait": int.TryParse(e.Step,out _waitSeconds); break;
                         case "experiment": _experiments++; break;
                         case "restored": _restored++; _tasks[e.Step] = "done"; break;
                         case "end": _tasks[e.Step] = "done"; break;
@@ -94,8 +101,20 @@ public sealed partial class StudioDesk
                     else _plan = LegacyPlan(run, _planned);
                 }
                 if (_plan != null && run.HasSubject && _locations == null)
-                    _locations = run.Subject.Parts.ToDictionary(p => p.Id, p =>
+                {
+                    var subject = run.Subject;
+                    _iteration = subject.Metadata.GetValueOrDefault("iteration");
+                    _locations = subject.Parts.ToDictionary(p => p.Id, p =>
                         Path.GetFileName(p.Location.Resource) + (p.Location.Start is int line ? $":{line}" : ""));
+                }
+                if (finished && !_checkedReport && run.Completed)
+                {
+                    var report = run.Report;
+                    _checkedReport = true;
+                    _iteration ??= run.HasSubject ? run.Subject.Metadata.GetValueOrDefault("iteration") : null;
+                    Incomplete = report.Conclusion == "incomplete" || report.Limitations.Length > 0 ||
+                        report.Coverage.Any(p => p.State is CoverageState.Outstanding or CoverageState.Unavailable);
+                }
                 var slices = Enumerable.Range(1, _planned).Select(i =>
                 {
                     var id = "slice-" + i;
@@ -107,7 +126,7 @@ public sealed partial class StudioDesk
                 var detail = new { phase = _phase, last = _last, planned = _planned, restored = _restored, completed = slices.Count(s => s.state == "done"),
                     active = _tasks.Where(k => k.Value is "running" or "retrying").Select(k => k.Key).ToArray(),
                     whole = _tasks.GetValueOrDefault("whole"), agents = _agents, tools = _tools, experiments = _experiments, retries = _retries,
-                    intent = _plan?.Intent, slices };
+                    iteration = _iteration, waitSeconds = _waitSeconds, intent = _plan?.Intent, slices };
                 if (finished) _finished = detail;
                 return (detail, _terminal, _last);
             }
@@ -139,6 +158,9 @@ public sealed partial class StudioDesk
         var ended = job.Ended;
         var attempt = job.Attempt;
         var hasReport = false;
+        var incomplete = job.Outcome == "incomplete";
+        int? maxAgents = job.Assignment.MaxAgents, maxTools = job.Assignment.MaxTools;
+        var estimatedLimits = false;
         var profile = job.Assignment.Profile ?? _files.Reviewer.DefaultProfile;
         var limits = _files.Reviewer.Profiles?.GetValueOrDefault(profile)?.Budget ?? new();
         var seconds = job.Assignment.Seconds ?? limits.Seconds;
@@ -151,6 +173,9 @@ public sealed partial class StudioDesk
             {
                 var run = linked?.Run ?? _api.Store.Open(id);
                 var header = linked?.Header ?? run.Header;
+                estimatedLimits = header.Execution?.MaxAgents == null && !maxAgents.HasValue;
+                maxAgents ??= header.Execution?.MaxAgents ?? 64;
+                maxTools ??= header.Execution?.MaxTools ?? 128;
                 profile = header.Request.Profile;
                 if (job.Attempt == 1) started = header.Started;
                 seconds = job.ResumeSeconds ?? header.Execution?.Seconds ?? job.Assignment.Seconds ?? PreviousReviewSeconds;
@@ -160,6 +185,7 @@ public sealed partial class StudioDesk
                 var reader = _traces.GetOrAdd(id, _ => new());
                 var trace = reader.Snapshot(run, state != "running");
                 progress = trace.Detail;
+                incomplete |= reader.Incomplete;
                 if (linked != null)
                 {
                     attempt = Math.Max(1, reader.Attempts);
@@ -188,7 +214,7 @@ public sealed partial class StudioDesk
         if (OperatingSystem.IsWindows() && job.Attempt > 1 && error == "Azure CLI (az) is not installed or not in PATH.")
             error = "The previous attempt could not locate Azure CLI. Resume review will check Azure DevOps again.";
         return new { job.Id, job.Assignment, job.Run, job.Created, ended, job.Activity, job.Warnings, job.Outcome, state, error, started,
-            attempt, profile, seconds, agentSeconds, model, effort, progress, hasReport,
+            attempt, profile, seconds, agentSeconds, model, effort, progress, hasReport, incomplete, maxAgents, maxTools, estimatedLimits,
             ready = hasReport && job.Run != null && !seen.Contains(job.Run), external = linked != null,
             documentPath = linked?.Header.Request.Target.Module == "article" ? linked.Header.Request.Target.Address : null };
     }

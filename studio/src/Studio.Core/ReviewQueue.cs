@@ -2,7 +2,7 @@ namespace PowerReviewer.Studio;
 
 public sealed record Assignment(string Address, string Title, string? Profile = null, string? Agent = null,
     string? Strategy = null, string? Model = null, string? Effort = null, string Mode = "drafts", string? SinceRun = null,
-    string[]? Specialists = null, int? Seconds = null, int? AgentSeconds = null);
+    string[]? Specialists = null, int? Seconds = null, int? AgentSeconds = null, int? MaxAgents = null, int? MaxTools = null);
 public sealed record QueueItem(string Id, Assignment Assignment, DateTimeOffset Created, string State = "queued",
     string? Run = null, string? Activity = null, string? Error = null, DateTimeOffset? Ended = null,
     DateTimeOffset? Started = null, string[]? Warnings = null, string? Outcome = null,

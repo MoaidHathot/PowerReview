@@ -92,6 +92,8 @@ export type Profile = {
   seconds: number
   agent_seconds: number
   parallelism: number
+  max_agents: number
+  max_tools: number
   automatic: string[]
   required: string[]
 }
@@ -211,9 +213,13 @@ export type Assignment = {
   specialists?: string[]
   seconds?: number
   agent_seconds?: number
+  max_agents?: number
+  max_tools?: number
   since_run?: string
 }
 export type Progress = {
+  iteration?: string
+  wait_seconds: number
   restored: number
   phase: string
   last: string
@@ -230,6 +236,10 @@ export type Progress = {
 }
 export type Job = {
   id: string
+  incomplete: boolean
+  max_agents?: number
+  max_tools?: number
+  estimated_limits?: boolean
   ready: boolean
   has_report: boolean
   external: boolean
@@ -275,6 +285,7 @@ export type Anchor = {
 }
 export type Run = {
   id: string
+  iteration?: string
   reviewer: string
   profile: string
   started: string

@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Settings** show the running version. From a local checkout with the published 0.5.0 payload, close any previous Studio window and run:
+The title bar and **Settings** show the running version. From a local checkout with the published 0.6.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.5.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.6.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -34,6 +34,10 @@ The title bar and **Settings** show the running version. From a local checkout w
 
 ## Working at a line
 
+- **Find** with **Ctrl+F** or the magnifier. Select Source, Original or Rendered, use Enter/Shift+Enter to move through matches, and Esc to close. Rendered search works across inline formatting.
+- **My comments** includes your published comments and replies and personal drafts in any state. **My threads** is for threads you started. Use the external-link icon next to a published comment or reply to open its Azure discussion.
+- **Mention someone** by typing `@` and choosing a PR participant. For other people, type two or more characters and click **Search organization** (Azure DevOps Services, with directory read access). Use the arrow keys and Enter or Tab. A selected name is stored as Azure's `@<identity-id>` and displayed by name. Unresolved identities show their identifier on hover.
+- **Minimize** a comment with the minus button or use **Minimize all**. Markers stay visible. **Float all** moves the filtered list to a draggable stack. **Return all**, **Return to panel**, and **Reset layout** dock comments. For an off-screen anchor, click **Go to** on the floating card. Press **F5** once for PRs saved by an older version to get the latest Azure-tracked positions.
 - **Read a thread**: each annotated passage has a numbered marker matching its card. Purple indicates an AI draft or finding; orange indicates a discussion, personal draft or note. Hover the passage or card to highlight its counterpart. Hover a marker for the author and line range. The legend below the file explains the colors and shortcuts.
 - **Click the number** to expand the conversation under the code or rendered Markdown. A `+` on a number indicates multiple annotations there. Switch between them using the numbers in the expanded view. Click the number again to collapse it. Click the file and line link on a card to jump to its source.
 - **Move a comment** by dragging its grip or clicking **Float comment**. Drag, resize or minimize the floating card. A connector points to the corresponding marker. Use **Return to panel** or **Reset layout** to put cards back.
@@ -51,13 +55,17 @@ Click **Manage** next to **Repositories** in the sidebar, or open **Preferences 
 
 By default, new repositories appear automatically. To see only a few, choose **Hide all**, then check the ones you want or use **Show by name**. **Show all** restores the default. The setting applies to this workspace's Inbox, its counts and repository shortcuts. You can still use **Ctrl+K** to open or queue any PR by URL or number. **My pull requests**, **Saved**, **Review history** and the review queue remain available.
 
+### Azure traffic
+
+**Preferences → Workspace** shows this instance's Azure REST request totals, PR searches, discussion reads, writes and throttle signals. Scheduled inbox refresh pauses when Studio is unfocused, in a review or running jobs. A refresh checks authored and directly assigned PRs, rotating through up to two teams and one subscription per project. Results outside the current batch remain cached. Periodic mention sweeps, older-session checks and iteration lookups use small batches. On service pressure, background reads pause for at least five minutes. The service's Retry-After instructions also apply to subsequent interactive requests. Set the refresh interval to 0 for manual updates only.
+
 ## Working with PowerReviewer
 
 Choose **Run review** or the sparkle button in a list. Use repository rules or select a profile, planning mode, specialist, model, reasoning effort and delivery mode. A collaborative review can produce local drafts or just an assessment. Report-only and independent reviews appear under **Agent**. Independent reviews skip reconciliation with other reviewers. A completed collaborative baseline can be used to re-review subsequent changes. The **Review queue** processes different subjects concurrently and serializes work on the same subject within the workspace. Cancel, retry or open a review while other work proceeds. Keep Studio open for background work. Waiting jobs are persisted. Review interrupted work before retrying it.
 
 ### Finding finished reviews
 
-With **Attention** sorting, PRs with new AI results rise to the top, most recently finished first. Select **AI ready** to filter the list. The title bar shows the count for the inbox and the Windows taskbar icon gets a check mark. Select a highlighted result to go straight to its **Agent** report. **Mark seen** clears the highlight for that run across restarts. Opening a PR, inspecting progress or marking results seen doesn't vote or publish feedback.
+With **Attention** sorting, PRs with new AI results rise to the top, most recently finished first. Select **AI ready** to filter the list. The title bar shows the count for the inbox and the Windows taskbar icon gets a check mark. **View results** opens the selected **Agent** report and marks it seen after it loads. **Mark seen** is also available manually. Progress shows when the review ran and which iteration it inspected. Older results and partial reviews are labelled separately.
 
 In **Review queue** and **Details**, choose **Open PR** to enter the review, **View results** for that particular report, or the external-link button for Azure DevOps. The **Agent** run picker also includes earlier reviews. Check the coverage and any limitations, especially for partial reviews.
 
@@ -75,6 +83,8 @@ Keep the CLI process running until it finishes. Open Studio during the run or af
 
 ### Choosing a review
 
+- **My discussions**: during a collaborative PR review, PowerReviewer compares your published feedback and the subsequent conversation to the current snapshot. Check the verdicts under **Agent**. A resolved thread can still be flagged as unresolved in code. **Assessment and drafts** stages eligible replies, reopen/resolve/close actions and likes as separate suggestions. Review their evidence and approve or discard each one. Only explicitly selected, approved actions are applied by **Submit review**. If the discussion or revision changes, reassess it. Independent reviews skip discussions.
+- **Time limits** also lets you set agent and tool call allowances separately. Defaults are 64 and 128 across all attempts. The optional **Large review** preset allows at least 160/320 for a new run. More calls can increase costs. Report limitations include the reason a stage stopped; partial coverage is flagged even if confirmed findings exist. Documented Azure delay and backoff time is credited to the overall clock up to 25% of the budget or 15 minutes, whichever is smaller.
 - **Adaptive** uses a planner to group related changes and can choose multiple roles. **Related changes** groups by shared symbols without a model planning step. **Whole subject** omits planned groups. A whole-change pass and independent verification are part of normal reviews; coverage can be incomplete if a change exceeds input limits.
 - **Specialist** can request multiple additional focused passes. Automatic planning can choose correctness, performance, compatibility and tests without running every specialist. Each investigation (a “slice”) is a focused question about one or more parts of a change. A single file can have several investigations and a single investigation can span several files.
 - **Model** searches the model catalog from your configured Copilot CLI. The default is `gpt-6.3-astra`. The picker displays context, output and reasoning capabilities when the runtime advertises them. The profile can set a default `effort`, such as `xhigh`. Selecting Auto explicitly lets Copilot decide its own reasoning. Context size is separate from execution time and the harness input budget.

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RefreshCw, Send, SquareCheckBig } from 'lucide-react'
+import { LoaderCircle, RefreshCw, Send, SquareCheckBig } from 'lucide-react'
 import { api, notify, type Comment } from './api'
 import { Modal } from './ui'
 import { Markdown } from './markdown'
@@ -21,6 +21,7 @@ type Props = {
 export function Submission({ url, preview, revision, drafts, write, load, close }: Props) {
   const [plan, update] = useState(preview),
     [busy, wait] = useState(false),
+    [publishing, setPublishing] = useState(false),
     [error, fail] = useState('')
   const [ids, select] = useState(() => preview.operations.filter((o) => !o.blocked).map((o) => o.id))
   const changed = revision !== plan.revision
@@ -46,7 +47,10 @@ export function Submission({ url, preview, revision, drafts, write, load, close 
     }
   }
   async function submit() {
-    const result = await api('submit', { url, ids, revision: plan.revision })
+    setPublishing(true)
+    const result = await api('submit', { url, ids, revision: plan.revision }).finally(() =>
+      setPublishing(false),
+    )
     await load()
     if (result.failed) {
       fail(
@@ -67,6 +71,12 @@ export function Submission({ url, preview, revision, drafts, write, load, close 
       wide
     >
       <p>Approve drafts here and select the items to publish. Your vote is separate.</p>
+      {publishing && (
+        <div className="warning">
+          <LoaderCircle className="spin" />
+          Waiting for Azure DevOps to confirm {ids.length} selected operations…
+        </div>
+      )}
       {changed && !busy && (
         <div className="warning">
           The review changed.{' '}
@@ -101,7 +111,7 @@ export function Submission({ url, preview, revision, drafts, write, load, close 
                   {c.stale ? ' · outdated' : ''}
                   {locked ? ' · blocked' : ''}
                 </small>
-                  <Markdown source={c.body} discussion />
+                <Markdown source={c.body} discussion />
               </div>
               <button
                 className="outline"

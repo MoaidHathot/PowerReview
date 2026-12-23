@@ -471,6 +471,40 @@ progress::-webkit-progress-value {
   background: color-mix(in srgb, var(--green) 7%, var(--sheet));
   color: var(--green);
 }
+.job-summary.partial,
+.limit-reason {
+  color: light-dark(#965302, #ffcb80);
+  background: color-mix(in srgb, #df9436 12%, var(--sheet));
+}
+.limit-reason {
+  border-radius: 8px;
+  padding: 9px 12px;
+  margin: 8px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.limit-reason summary {
+  cursor: pointer;
+}
+.limit-reason small {
+  display: block;
+}
+.thread-verdict {
+  font-size: 12.5px;
+}
+.thread-verdict blockquote {
+  margin: 2px 0;
+  border-left: 3px solid var(--accent);
+  padding: 4px 9px;
+  background: var(--wash);
+}
+.thread-verdict .proposal {
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+}
+.thread-verdict .proposal .byline {
+  flex-wrap: wrap;
+}
 .job-summary time {
   font: 11px var(--mono);
   color: var(--soft);

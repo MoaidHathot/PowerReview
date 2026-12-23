@@ -580,9 +580,10 @@ def external_review_contract(work,env,url,snapshot):
         screen('external-details');page.locator('dialog').get_by_text('Open PR',exact=True).click()
         page.get_by_title('Close PR view').click()
         page.set_viewport_size(dict(width=950,height=620));screen('compact-queue')
-        click('View results');page.locator('.report-attention').wait_for()
+        click('View results');page.locator('.agent-header').wait_for()
         assert page.get_by_label('Review run',exact=True).input_value()==run
-        click('Mark seen');page.locator('.ready-counter').wait_for(state='detached')
+        page.locator('.ready-counter').wait_for(state='detached')
+        assert not page.locator('.report-attention').count()
         page.get_by_title('Close PR view').click()
     d=Desk(env)
     try:
@@ -615,7 +616,49 @@ def external_review_contract(work,env,url,snapshot):
         assert len(jobs)==2 and jobs[0]['state']=='complete' and jobs[0]['ready'] and not jobs[1]['ready']
         assert jobs[0]['attempt']==2
         assert not (work/'PowerReview/studio/queue.json').exists()
+        if '--browser' in sys.argv:
+            # Exercise the decision UI with separate local actions. The real
+            # harness-to-session handoff is checked by PersonalThreadTests.
+            def stage(action,**options):
+                revision=d.request('session',url=url)['session']['revision']
+                return d.request('draft',url=url,revision=revision,thread=13,action=action,**options)['id']
+            reopen=stage('state',status='active')
+            reply=stage('reply',body='Proposed reply from follow-up')
+            path=work/'PowerReview/powerreviewer/runs'/live/'report.json'
+            synthetic=json.loads(path.read_text(encoding='utf8'))
+            decision=dict(thread_id=13,thread_version='fixture',thread_state='WontFix',original_iteration=1,
+                subject='Consider the other case.',outcome='still_applies',confidence=.94,reason='Missing guard.',
+                location=dict(resource='Checkout.cs',start=6,end=6,aspect='right'),evidence=['p1'],action='reopen',
+                reply='Proposed reply from follow-up',target_comment=None)
+            synthetic.update(thread_reviews=[decision],limitations=['verify:f4: Agent call limit reached (64).'],
+                drafts=[dict(finding='thread:13:decision',reply_to='thread:13',thread_action='reopen',body='Missing guard.'),
+                        dict(finding='thread:13:reply',reply_to='thread:13',thread_action='reply',body=decision['reply'])],
+                receipt=dict(draft_ids=[reopen,reply],assessment_id=live))
+            path.write_text(json.dumps(synthetic),encoding='utf8')
     finally:d.close()
+    if '--browser' in sys.argv:
+        d=Desk(env)
+        try:browser(d,url,None,CAPTURES,scenario=decision_ui)
+        finally:d.close()
+
+
+def decision_ui(page,click,screen):
+    page.locator('.ready-counter').wait_for()
+    page.get_by_title('View AI results').click()
+    page.get_by_text('Closed in Azure · concern remains',exact=True).wait_for()
+    page.get_by_text('Review incomplete',exact=True).first.wait_for()
+    page.locator('.limit-reason summary').click()
+    assert 'Agent call limit reached (64)' in page.locator('.limit-reason').inner_text()
+    assert 'v1' in page.get_by_label('Review run',exact=True).locator('option:checked').inner_text()
+    screen('follow-up')
+    click('Approve reopen');page.get_by_text('Unapprove reopen',exact=True).wait_for()
+    page.locator('.thread-verdict').get_by_text('Discard',exact=True).click()
+    page.locator('.thread-verdict').get_by_text('Discarded').wait_for()
+    page.locator('.review-head button',has_text='Submit review').click()
+    proposed=page.locator('.submission-list .choice').filter(has_text='Set thread #13 to Active')
+    assert proposed.locator('input').is_checked()
+    assert not page.locator('.submission-list').get_by_text('Proposed reply from follow-up').count()
+    page.get_by_title('Close dialog').click()
 
 
 def recovery_contract(root, env):

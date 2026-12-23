@@ -16,7 +16,8 @@ public sealed partial class StudioDesk
     private static Budget Limits(ReviewerProfile profile, Assignment item)
     {
         var b = profile.Budget ?? new();
-        var effective = b with { Seconds = item.Seconds ?? b.Seconds, AgentSeconds = item.AgentSeconds ?? b.AgentSeconds };
+        var effective = b with { Seconds = item.Seconds ?? b.Seconds, AgentSeconds = item.AgentSeconds ?? b.AgentSeconds,
+            MaxAgents = item.MaxAgents ?? b.MaxAgents, MaxTools = item.MaxTools ?? b.MaxTools };
         effective.Validate();
         return effective;
     }

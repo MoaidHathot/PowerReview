@@ -146,6 +146,7 @@ public sealed partial class StudioDesk
                 }
             }
             return new { h.Id, h.Reviewer, h.Started, h.Request.Independent, h.Request.Profile, h.Request.Parent,
+                iteration = run.HasSubject ? run.Subject.Metadata.GetValueOrDefault("iteration") : null,
                 completed = report != null, running = report == null && run.Running, origins, report?.Summary };
         }).ToArray();
     }

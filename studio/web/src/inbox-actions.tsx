@@ -27,10 +27,12 @@ export function Vote({
   value,
   declined,
   required,
+  caption,
 }: {
   value?: number
   declined?: boolean
   required?: boolean
+  caption?: string
 }) {
   const Icon = declined
     ? CircleMinus
@@ -43,7 +45,7 @@ export function Vote({
           : value === -10
             ? CircleX
             : CircleDashed
-  const label = declined ? 'Declined' : !value && required ? 'Required' : voteLabel(value)
+  const label = caption || (declined ? 'Declined' : !value && required ? 'Required' : voteLabel(value))
   return (
     <span
       className={

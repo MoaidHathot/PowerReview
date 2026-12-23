@@ -23,7 +23,7 @@ function previousAttempt(job: Job) {
 }
 
 export function jobTitle(job: Job) {
-  if (job.outcome === 'incomplete') return 'Review incomplete'
+  if (job.incomplete) return 'Review incomplete'
   if (job.state === 'running' && previousAttempt(job)) return job.activity || 'Restoring review'
   if (job.state === 'running') return job.progress?.phase || job.activity || 'Preparing review'
   return job.state === 'complete'
@@ -51,7 +51,7 @@ function Elapsed({ job }: { job: Job }) {
   return (
     <time>
       {clock(duration)}
-      {job.state === 'queued' ? ' waiting' : ` / ${clock(job.seconds)}`}
+      {job.state === 'queued' ? ' waiting' : ` / ${clock(job.seconds + (job.progress?.wait_seconds || 0))}`}
     </time>
   )
 }
@@ -80,23 +80,66 @@ export function JobLinks({ job, open }: { job: Job; open: OpenJob }) {
   )
 }
 
+export function when(value: string) {
+  return new Date(value).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+export function RunLimits({ job, limitations }: { job?: Job; limitations?: string[] }) {
+  const p = job?.progress
+  const agents = p && job.max_agents && p.agents >= job.max_agents
+  const tools = p && job.max_tools && p.tools >= job.max_tools
+  if (!job?.incomplete && !limitations?.length) return null
+  return (
+    <div className="limit-reason">
+      <b>Partial review</b>
+      {agents || tools ? (
+        <p>
+          {agents ? `Agent calls: ${p!.agents}/${job?.max_agents}. ` : ''}
+          {tools ? `Tool calls: ${p!.tools}/${job?.max_tools}. ` : ''}
+          {job?.estimated_limits && 'Using the default limits for this older run. '}
+          These counts span all attempts. For more capacity, start a new review and adjust the call limits.
+        </p>
+      ) : null}
+      {!!limitations?.length && (
+        <details>
+          <summary>
+            {limitations.length} {limitations.length === 1 ? 'limitation' : 'limitations'} · Show details
+          </summary>
+          {limitations.map((msg) => (
+            <small key={msg}>
+              {msg.replace('ReviewLimitException', 'Call or input limit reached (older report)')}
+            </small>
+          ))}
+        </details>
+      )}
+    </div>
+  )
+}
 export function JobSummary({ job, open }: { job: Job; open: () => void }) {
   const p = job.progress
   return (
     <button
-      className={'job-summary ' + job.state}
+      className={'job-summary ' + (job.incomplete ? 'partial' : job.state)}
       onClick={open}
-      title="View review progress"
+      title={`View review progress · Started ${new Date(job.started || job.created).toLocaleString()}${job.ended ? ` · Finished ${new Date(job.ended).toLocaleString()}` : ''}`}
       aria-label="Review progress"
     >
       {active(job) ? (
         <LoaderCircle className="spin" />
-      ) : job.state === 'complete' ? (
+      ) : job.state === 'complete' && !job.incomplete ? (
         <CheckCircle2 />
       ) : (
         <AlertCircle />
       )}
       <b>{jobTitle(job)}</b>
+      <span>
+        {p?.iteration && `v${p.iteration} · `}
+        {when(job.ended || job.started || job.created)}
+      </span>
       {job.ready && <span className="badge ready-badge">New results</span>}
       {!!p?.restored && <span className="badge violet">{p.restored} restored</span>}
       {!!p?.planned && (
@@ -170,6 +213,11 @@ export function ProgressDialog({
           <div>
             <b>{a.title}</b>
             <small>
+              {p?.iteration && `Iteration ${p.iteration} · `}Started{' '}
+              {new Date(job.started || job.created).toLocaleString()}
+              {job.ended && ` · Finished ${new Date(job.ended).toLocaleString()}`}
+            </small>
+            <small>
               {job.profile} · {job.model || a.model || 'Profile model'} · {job.effort || a.effort || 'Default'}{' '}
               reasoning
               {job.attempt > 1 && ` · Attempt ${job.attempt}`}
@@ -182,12 +230,23 @@ export function ProgressDialog({
             <Clock /> <Elapsed job={job} />
           </span>
           {job.attempt > 1 && <strong>{previousAttempt(job) ? 'Previous work' : 'Run totals'}</strong>}
-          <span>{p?.agents || 0} agent calls</span>
-          <span>{p?.tools || 0} tools</span>
+          <span>
+            {p?.agents || 0}
+            {job.max_agents != null ? `/${job.max_agents}` : ''} agent calls
+          </span>
+          <span>
+            {p?.tools || 0}
+            {job.max_tools != null ? `/${job.max_tools}` : ''} tools
+          </span>
           <span>{p?.retries || 0} retries</span>
           {!!p?.restored && <span>{p.restored} steps restored</span>}
           <span>{p?.experiments || 0} experiments</span>
         </div>
+        <small>
+          Elapsed time / allowed time for this attempt. Call counts include earlier attempts.
+          {p?.wait_seconds ? ` Azure backoff credit: ${clock(p.wait_seconds)}.` : ''}
+        </small>
+        <RunLimits job={job} />
         {job.error && (
           <div className="warning">
             <AlertCircle />

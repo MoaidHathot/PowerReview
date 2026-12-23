@@ -222,7 +222,9 @@ export function ReviewDialog({
     [model, setModel] = useState(retry?.model || ''),
     [effort, setEffort] = useState(retry?.model && retry.model !== 'auto' ? retry.effort || '' : ''),
     [seconds, budget] = useState(retry?.seconds),
-    [agentSeconds, perAgent] = useState(retry?.agent_seconds)
+    [agentSeconds, perAgent] = useState(retry?.agent_seconds),
+    [maxAgents, agentCap] = useState(retry?.max_agents),
+    [maxTools, toolCap] = useState(retry?.max_tools)
   const filesOnly = targets.every((t) => t.file)
   const [mode, setMode] = useState(retry?.mode || (filesOnly ? 'report' : 'drafts')),
     [busy, wait] = useState(false),
@@ -245,6 +247,8 @@ export function ReviewDialog({
     setEffort('')
     budget(undefined)
     perAgent(undefined)
+    agentCap(undefined)
+    toolCap(undefined)
   }
   async function start() {
     wait(true)
@@ -263,6 +267,8 @@ export function ReviewDialog({
             effort: effort || undefined,
             seconds,
             agent_seconds: agentSeconds,
+            max_agents: maxAgents,
+            max_tools: maxTools,
             since_run: again ? previous : undefined,
           },
         })
@@ -410,16 +416,54 @@ export function ReviewDialog({
               />
             </label>
           </div>
+          <div className="fields">
+            <label>
+              Agent calls · whole run
+              <input
+                type="number"
+                min="1"
+                value={maxAgents ?? chosen.max_agents}
+                onChange={(e) => agentCap(+e.target.value)}
+              />
+            </label>
+            <label>
+              Tool calls · whole run
+              <input
+                type="number"
+                min="0"
+                value={maxTools ?? chosen.max_tools}
+                onChange={(e) => toolCap(+e.target.value)}
+              />
+            </label>
+          </div>
           <small>
             Up to {chosen.parallelism} agents can work at once. Each attempt gets its own clock when it starts.
             Planning, waiting for a slot, retries and verification all count toward the review deadline.
           </small>
-          {(total !== chosen.seconds || individual !== chosen.agent_seconds) && (
+          <small>
+            Call limits include retries and restored work. Higher limits allow more verification and follow-up
+            and may cost more.
+          </small>
+          <button
+            className="text-btn"
+            onClick={() => {
+              agentCap(Math.max(maxAgents ?? chosen.max_agents, 160))
+              toolCap(Math.max(maxTools ?? chosen.max_tools, 320))
+            }}
+          >
+            Large review · at least 160 agent calls and 320 tool calls
+          </button>
+          {(total !== chosen.seconds ||
+            individual !== chosen.agent_seconds ||
+            maxAgents != null ||
+            maxTools != null) && (
             <button
               className="text-btn"
               onClick={() => {
                 budget(undefined)
                 perAgent(undefined)
+                agentCap(undefined)
+                toolCap(undefined)
               }}
             >
               Reset to profile limits · {chosen.seconds / 60} min total, {chosen.agent_seconds / 60} min per
