@@ -280,6 +280,7 @@ export type Diff = { path: string; left: Side; right: Side; iteration?: number; 
 type Side = { text: string | null; missing: boolean; binary: boolean; revision: string; path: string }
 export type Comment = {
   id: string
+  ordinal?: number
   kind: 'thread' | 'draft' | 'finding'
   body: string
   title?: string

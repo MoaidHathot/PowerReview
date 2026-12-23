@@ -1619,15 +1619,15 @@ dialog::backdrop {
 }
 .selection-menu {
   position: absolute;
-  bottom: 22px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: #252637;
+  background: #282841;
+  border: 1px solid #aa9eff;
   color: white;
   display: flex;
   align-items: center;
   gap: 3px;
-  box-shadow: var(--popup);
+  box-shadow:
+    0 3px 15px #090b2061,
+    0 0 0 3px #9f90ff25;
   padding: 5px 7px;
   border-radius: 11px;
   z-index: 15;
@@ -1637,6 +1637,15 @@ dialog::backdrop {
   color: white;
   padding: 6px 9px;
   font-size: 12px;
+}
+.selection-menu b + button {
+  color: #212130;
+  background: var(--citron);
+  font-weight: 640;
+}
+.selection-menu b + button:hover {
+  background: #efffc8;
+  color: #12131a;
 }
 .selection-menu button:hover {
   background: #ffffff1a;
@@ -1648,33 +1657,6 @@ dialog::backdrop {
 }
 .selection-menu svg {
   width: 14px;
-}
-.monaco-editor .pin {
-  cursor: pointer;
-  position: relative;
-}
-.pin:after {
-  content: '';
-  position: absolute;
-  inset: 5px;
-  background: #fb985a;
-  border-radius: 50% 50% 50% 2px;
-  box-shadow: 0 0 0 2px #fc985a20;
-}
-.pin.ai:after {
-  background: #8162ef;
-  box-shadow: 0 0 0 2px #8162ef20;
-}
-.pin.focused:after {
-  box-shadow: 0 0 0 4px #8162ef50;
-}
-.monaco-editor .focus-strip {
-  background: #8969ff37;
-  border-bottom: 2px solid #947cf5;
-}
-.monaco-editor .note-strip {
-  background: #e6be6723;
-  border-bottom: 1px dotted #e2ad42;
 }
 .inspector {
   width: clamp(322px, 27vw, 470px);
@@ -1751,7 +1733,8 @@ dialog::backdrop {
   color: var(--accent);
   text-overflow: ellipsis;
   overflow: hidden;
-  display: block;
+  display: flex;
+  gap: 5px;
   padding: 2px 0;
   text-align: left;
 }
@@ -1858,7 +1841,7 @@ dialog::backdrop {
 }
 .floating-note {
   position: fixed;
-  width: 335px;
+  width: 340px;
   max-height: 60vh;
   overflow: auto;
   border-radius: 13px;
@@ -2128,20 +2111,10 @@ dialog::backdrop {
 .page-sheet {
   position: relative;
 }
-.preview-pane .page-sheet {
+.preview-pane > .page-sheet {
   max-width: 890px;
   margin: auto;
   padding: 24px clamp(25px, 3vw, 66px) 100px;
-}
-.paper-pin {
-  position: absolute;
-  left: 8px;
-  font: 10px var(--mono);
-  background: var(--accent);
-  border: none;
-  color: var(--sheet);
-  border-radius: 50% 50% 50% 2px;
-  padding: 4px 6px;
 }
 .markdown {
   line-height: 1.7;
@@ -2149,7 +2122,7 @@ dialog::backdrop {
   overflow-wrap: anywhere;
   font-size: 15px;
 }
-.preview-pane .markdown {
+.preview-pane > .page-sheet > .markdown {
   color: var(--ink);
 }
 .markdown h1,
@@ -2269,12 +2242,16 @@ dialog::backdrop {
   min-width: 0;
 }
 ::highlight(comments) {
-  background: #e8b93045;
-  text-decoration: underline #ecab34;
+  background: #fb985a22;
+  text-decoration: underline #df7b37;
+}
+::highlight(ai-comments) {
+  background: #967cff28;
+  text-decoration: underline #947cf5;
 }
 ::highlight(current-comment) {
-  background: #9571ef55;
-  text-decoration: underline #9370ef;
+  background: #489fff55;
+  text-decoration: underline #559ced;
 }
 @media (max-width: 1450px) {
   .workspace:not(.no-left):not(.no-right) .segmented button:not(.on) span {
@@ -2308,7 +2285,7 @@ dialog::backdrop {
     gap: 2px;
     padding-inline: 5px;
   }
-  .preview-pane .page-sheet {
+  .preview-pane > .page-sheet {
     padding-inline: 26px 12px;
   }
   .inspector {

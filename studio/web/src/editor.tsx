@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as monaco from 'monaco-editor/editor/editor.api.js'
 import '../node_modules/monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css'
 import 'monaco-editor/editor/browser/coreCommands.js'
@@ -26,6 +26,18 @@ import 'monaco-editor/languages/definitions/css/register.js'
 import 'monaco-editor/languages/definitions/html/register.js'
 import { type Anchor, type Diff, type Mode, type Comment } from './api'
 import { Markdown } from './markdown'
+import {
+  CodeThread,
+  SelectionTools,
+  fullLine,
+  markerTitle,
+  tone,
+  traceClass,
+  type InlineThread,
+  type Locate,
+  type Surface,
+} from './annotations'
+import { useReadingPosition } from './reading-position'
 ;(globalThis as any).MonacoEnvironment = { getWorker: () => new Worker('./worker.js', { type: 'module' }) }
 const languages: Record<string, string> = {
   cs: 'csharp',
@@ -77,7 +89,14 @@ type Props = {
   mode: Mode
   comments: Comment[]
   onSelect: (s?: Anchor) => void
-  onMarker: (id: string) => void
+  onMarker: (id: string, surface: Surface) => void
+  onCreate?: (anchor: Anchor) => void
+  onHover: (ids: string[]) => void
+  hovered: string[]
+  thread?: InlineThread
+  jump: boolean
+  jumped: () => void
+  tools?: ReactNode
   focus?: Comment
   selection?: Anchor
   theme: string
@@ -93,6 +112,13 @@ export function Editor({
   comments,
   onSelect,
   onMarker,
+  onCreate,
+  onHover,
+  hovered,
+  thread,
+  jump,
+  jumped,
+  tools,
   focus,
   selection,
   theme,
@@ -101,11 +127,20 @@ export function Editor({
 }: Props) {
   const box = useRef<HTMLDivElement>(null),
     edit = useRef<Record<string, Pane>>({}),
-    latest = useRef({ comments, onMarker, onSelect })
-  latest.current = { comments, onMarker, onSelect }
+    latest = useRef({ comments, onMarker, onSelect, onCreate, onHover }),
+    location = useRef<Locate>(() => undefined)
+  latest.current = { comments, onMarker, onSelect, onCreate, onHover }
   const combined = mode === 'split' || mode === 'inline',
     code = mode !== 'preview'
   const [epoch, refresh] = useState(0)
+  const [paper, setPaper] = useState<HTMLElement | null>(null)
+  const source = useMemo(() => text(diff.right.text), [diff.right.text])
+  const markdown = /\.(md|markdown|mdown|mkd)$/i.test(diff.path)
+  const raw = markdown && !combined && code ? edit.current.right : undefined
+  useReadingPosition(markdown ? source : '', raw, mode === 'both' || mode === 'preview' ? paper : null)
+  const surface =
+    mode === 'preview' || (mode === 'both' && thread?.surface === 'preview') ? 'preview' : 'source'
+  const layout = combined ? mode : code ? 'single' : 'paper'
   useEffect(() => {
     if (!box.current || !code) return
     const dark = theme === 'dark'
@@ -128,7 +163,7 @@ export function Editor({
     })
     monaco.editor.setTheme('studio')
     const language = languages[diff.path.split('.').pop()!.toLowerCase()] || 'plaintext'
-    const right = monaco.editor.createModel(text(diff.right.text), language)
+    const right = monaco.editor.createModel(source, language)
     const left = monaco.editor.createModel(text(diff.left.text), language)
     const common: monaco.editor.IStandaloneEditorConstructionOptions = {
       automaticLayout: true,
@@ -179,13 +214,17 @@ export function Editor({
       dispose = () => e.dispose()
     }
     for (const [side, pane] of Object.entries(edit.current)) {
-      function selected(range: monaco.IRange) {
+      const add = (line: number) =>
+        latest.current.onCreate?.(
+          fullLine(diff.path, side, line, pane.getModel()!.getLineContent(line), 'source'),
+        )
+      function selected(range: monaco.IRange, cursor: monaco.IPosition, create = false) {
         const m = pane.getModel()!
         const a = range.startLineNumber,
           b = range.endLineNumber
         const start = bytes(m.getLineContent(a).slice(0, range.startColumn - 1)) + 1
         const end = bytes(m.getLineContent(b).slice(0, range.endColumn - 1)) + 1
-        latest.current.onSelect({
+        const anchor: Anchor = {
           file: diff.path,
           start: a,
           end: b,
@@ -194,26 +233,109 @@ export function Editor({
           col_end: end,
           text: m.getValueInRange(range),
           origin: 'source',
-        })
+        }
+        if (create && latest.current.onCreate) return latest.current.onCreate(anchor)
+        location.current = () => {
+          const bounds = pane.getDomNode()?.getBoundingClientRect(),
+            at = pane.getScrolledVisiblePosition(cursor)
+          if (!bounds || !at) return
+          return {
+            x: bounds.left + at.left,
+            top: bounds.top + at.top,
+            bottom: bounds.top + at.top + at.height,
+            above: cursor.lineNumber === a && a !== b,
+          }
+        }
+        latest.current.onSelect(anchor)
       }
       pane.onDidChangeCursorSelection((e) => {
-        if (pane.hasTextFocus() && !e.selection.isEmpty()) selected(e.selection)
+        if (!pane.hasTextFocus()) return
+        if (e.selection.isEmpty()) latest.current.onSelect()
+        else selected(e.selection, e.selection.getPosition())
+      })
+      let plusLine = 0
+      const plus = document.createElement('button')
+      plus.className = 'line-plus'
+      plus.textContent = '+'
+      plus.onmousedown = (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+      plus.onclick = () => {
+        if (plusLine) add(plusLine)
+      }
+      const widget = glyph(plus, 'add', () => plusLine)
+      function movePlus(line: number) {
+        if (plusLine === line) return
+        const previous = plusLine
+        plusLine = line
+        if (!line) {
+          pane.removeGlyphMarginWidget(widget)
+          return
+        }
+        plus.title = `Comment on line ${line} · Ctrl+Enter`
+        if (previous) pane.layoutGlyphMarginWidget(widget)
+        else pane.addGlyphMarginWidget(widget)
+      }
+      function clearHover() {
+        movePlus(0)
+        latest.current.onHover([])
+      }
+      pane.onMouseLeave(clearHover)
+      pane.onDidScrollChange((e) => {
+        if (e.scrollTopChanged || e.scrollLeftChanged) clearHover()
+      })
+      pane.onMouseMove(({ target, event }) => {
+        if (event.browserEvent.buttons & 1) return clearHover()
+        if (target.element === plus) return
+        if (
+          target.type === monaco.editor.MouseTargetType.CONTENT_VIEW_ZONE ||
+          target.type === monaco.editor.MouseTargetType.GUTTER_VIEW_ZONE
+        )
+          return clearHover()
+        const pos = target.position
+        if (!pos) return clearHover()
+        const line = pos.lineNumber
+        const nearby = latest.current.comments.filter(
+          (c) => c.side === side && c.start && c.start <= line && (c.end || c.start) >= line,
+        )
+        movePlus(latest.current.onCreate && !nearby.some((c) => c.start === line) ? line : 0)
+        const col =
+          nearby.length && target.type === monaco.editor.MouseTargetType.CONTENT_TEXT
+            ? bytes(
+                pane
+                  .getModel()!
+                  .getLineContent(line)
+                  .slice(0, pos.column - 1),
+              ) + 1
+            : 0
+        latest.current.onHover(
+          nearby
+            .filter(
+              (c) =>
+                !col ||
+                ((line !== c.start || !c.col_start || col >= c.col_start) &&
+                  (line !== (c.end || c.start) || !c.col_end || col <= c.col_end)),
+            )
+            .map((c) => c.id),
+        )
       })
       pane.onMouseDown((event) => {
         const line = event.target.position?.lineNumber
-        if (!line) return
         if (
-          event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN ||
+          line &&
+          latest.current.onCreate &&
           event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS
         ) {
-          const match = latest.current.comments.find((c) => c.side === side && c.start === line && !c.stale)
-          if (match) latest.current.onMarker(match.id)
-          else selected(new monaco.Range(line, 1, line, pane.getModel()!.getLineMaxColumn(line)))
+          event.event.preventDefault()
+          add(line)
         }
       })
       pane.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
         const r = pane.getSelection()
-        if (r) selected(r)
+        if (!r) return
+        if (r.isEmpty()) add(r.startLineNumber)
+        else selected(r, r.getPosition(), true)
       })
     }
     refresh((i) => i + 1)
@@ -223,7 +345,38 @@ export function Editor({
       right.dispose()
       left.dispose()
     }
-  }, [diff, mode, theme, wrap, hidden])
+  }, [diff, layout, theme, wrap, hidden])
+  useEffect(() => {
+    const remove: (() => void)[] = []
+    for (const [side, pane] of Object.entries(edit.current)) {
+      const groups = new Map<number, Comment[]>()
+      for (const c of comments) {
+        if (!c.start || c.side !== side || c.start > pane.getModel()!.getLineCount()) continue
+        if (!groups.has(c.start)) groups.set(c.start, [])
+        groups.get(c.start)!.push(c)
+      }
+      for (const [line, group] of groups) {
+        const first = group[0],
+          button = document.createElement('button')
+        button.className = `pin ${tone(first)} ${group.map((c) => traceClass(c.id)).join(' ')}`
+        button.textContent = `${first.ordinal}${group.length > 1 ? '+' : ''}`
+        button.title = markerTitle(group)
+        button.setAttribute('aria-label', button.title)
+        button.onmousedown = (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+        button.onclick = () => latest.current.onMarker(first.id, 'source')
+        button.onmouseenter = () => latest.current.onHover(group.map((c) => c.id))
+        const marker = glyph(button, first.id, () => line)
+        pane.addGlyphMarginWidget(marker)
+        remove.push(() => {
+          if (pane.getModel()) pane.removeGlyphMarginWidget(marker)
+        })
+      }
+    }
+    return () => remove.forEach((fn) => fn())
+  }, [comments, epoch])
   useEffect(() => {
     const groups = Object.entries(edit.current).map(([side, pane]) => {
       const m = pane.getModel()!
@@ -236,35 +389,35 @@ export function Editor({
             b = Math.min(m.getLineCount(), c.end || a),
             col = c.col_start ? utf16(m.getLineContent(a), c.col_start) + 1 : 1
           const end = c.col_end ? utf16(m.getLineContent(b), c.col_end) + 1 : m.getLineMaxColumn(b)
+          const active = hovered.length ? hovered.includes(c.id) : focus?.id === c.id
           return {
             range: new monaco.Range(a, col, b, end),
             options: {
               isWholeLine: !c.col_start,
-              glyphMarginClassName:
-                'pin trace-' +
-                c.id.replace(/[^\w-]/g, '_') +
-                ' ' +
-                (c.ai ? 'ai' : '') +
-                (focus?.id === c.id ? ' focused' : ''),
-              glyphMarginHoverMessage: { value: `${c.author} · ${c.status}` },
-              className: focus?.id === c.id ? 'focus-strip' : 'note-strip',
-              overviewRuler: { color: '#8568f8', position: monaco.editor.OverviewRulerLane.Full },
+              linesDecorationsClassName: `anchor-rail ${tone(c)}`,
+              linesDecorationsTooltip: markerTitle([c]),
+              className: `note-strip ${tone(c)}${active ? ' focus-strip' : ''}${a !== b ? ' multi' : ''}`,
+              overviewRuler: {
+                color: c.ai ? '#8568f8' : '#e78940',
+                position: monaco.editor.OverviewRulerLane.Full,
+              },
             },
           }
         }),
       )
     })
     return () => groups.forEach((d) => d.clear())
-  }, [comments, focus, epoch])
+  }, [comments, focus, hovered, epoch])
   useEffect(() => {
-    if (focus?.start && !focus.stale) {
+    if (jump && focus?.start && !focus.stale && !thread && code) {
       const e = edit.current[focus.side]
-      e?.revealLineInCenter(focus.start)
+      e?.revealLineInCenterIfOutsideViewport(focus.start)
+      if (e) jumped()
     }
-  }, [focus?.id, focus?.start, epoch])
+  }, [jump, focus?.id, epoch])
   useEffect(() => {
-    if (mode !== 'both' || !selection || selection.origin !== 'preview') return
-    const pane = edit.current.right,
+    if (!selection || (selection.origin !== 'preview' && selection.col_start)) return
+    const pane = edit.current[selection.side],
       m = pane?.getModel()
     if (!m) return
     const { start, end, col_start, col_end } = selection
@@ -273,10 +426,11 @@ export function Editor({
       start,
       utf16(m.getLineContent(start), col_start || 1) + 1,
       end,
-      utf16(m.getLineContent(end), col_end || 1) + 1,
+      col_end ? utf16(m.getLineContent(end), col_end) + 1 : m.getLineMaxColumn(end),
     )
-    const highlighted = pane.createDecorationsCollection([{ range, options: { className: 'focus-strip' } }])
-    pane.revealRangeInCenterIfOutsideViewport(range)
+    const highlighted = pane.createDecorationsCollection([
+      { range, options: { className: 'passage-strip', isWholeLine: !col_start } },
+    ])
     return () => highlighted.clear()
   }, [selection, epoch, mode])
   if (diff.right.binary || diff.left.binary) return <div className="empty">Binary file · No text preview</div>
@@ -288,14 +442,46 @@ export function Editor({
           url={url}
           version={diff.right.revision}
           file={diff.path}
-          source={text(diff.right.text)}
+          source={source}
+          onReady={setPaper}
+          onJump={jump && !code ? jumped : undefined}
           comments={comments}
           selection={selection}
-          onSelect={onSelect}
+          onSelect={(s, where) => {
+            location.current = where
+            onSelect(s)
+          }}
+          onCreate={onCreate}
+          hovered={hovered}
+          onHover={onHover}
+          thread={surface === 'preview' ? thread : undefined}
           focus={focus}
           onMarker={onMarker}
         />
       )}
+      {surface === 'source' && thread && edit.current[thread.side] && (
+        <CodeThread pane={edit.current[thread.side]} thread={thread} />
+      )}
+      {selection && tools && (
+        <SelectionTools
+          locate={location.current}
+          pane={selection.origin === 'source' ? edit.current[selection.side] : undefined}
+        >
+          {tools}
+        </SelectionTools>
+      )}
     </div>
   )
+}
+
+function glyph(button: HTMLButtonElement, id: string, line: () => number): monaco.editor.IGlyphMarginWidget {
+  return {
+    getId: () => `studio-${id}`,
+    getDomNode: () => button,
+    getPosition: () => ({
+      lane: monaco.editor.GlyphMarginLane.Center,
+      zIndex: 5,
+      range: new monaco.Range(line(), 1, line(), 1),
+    }),
+  }
 }

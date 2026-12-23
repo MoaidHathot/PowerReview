@@ -59,7 +59,8 @@ import {
 import { Avatar, Modal, Empty, Loading } from './ui'
 import { Confirm, type QueueTarget } from './dialogs'
 import { Editor } from './editor'
-import { Card, Composer, commentsFor, type CardActions, type Write } from './discussions'
+import { Card, Composer, commentsFor, type CardActions, type CardMemory, type Write } from './discussions'
+import { annotationTitle, lines, tone, type InlineThread, type Surface } from './annotations'
 import { Markdown } from './markdown'
 import { Assistant, ProofDialog, type Proof } from './assistant'
 import { Submission } from './publication'
@@ -141,6 +142,14 @@ export default function Cockpit({
     [text, search] = useState(''),
     [collapsed, toggle] = useState<string[]>([])
   const [fileFilter, filterFiles] = useState('All')
+  const [inline, expand] = useState<{ id: string; surface: Surface }>()
+  const [hovered, highlight] = useState<string[]>([])
+  const [jump, requestJump] = useState<string>()
+  const sourceHover = useRef(false)
+  const hoverTimer = useRef<number | undefined>(undefined)
+  const edits = useRef(new Map<string, CardMemory>())
+  const composing = useRef<CardMemory>({})
+  useEffect(() => () => clearTimeout(hoverTimer.current), [])
   const [marking, setMarking] = useState('')
   const [chat, ask] = useState<Chat>(),
     [proof, showProof] = useState<Proof>(),
@@ -249,6 +258,8 @@ export default function Cockpit({
     setChanges(undefined)
     position({})
     focus('')
+    expand(undefined)
+    highlight([])
     select(undefined)
     compose(false)
     if (!compare) return
@@ -301,6 +312,8 @@ export default function Cockpit({
   function choose(path: string) {
     fileSet(path)
     focus('')
+    expand(undefined)
+    highlight([])
     select(undefined)
     compose(false)
     position({})
@@ -358,15 +371,22 @@ export default function Cockpit({
   const toDisplay = panel === 'Agent' ? findings : comments
   const inFile = useMemo(
     () =>
-      toDisplay.filter((c) => {
-        if (c.file !== file || c.stale) return false
-        if (c.kind === 'thread') return !compare || !!positions
-        if (historic) return false
-        return c.side !== 'left' || (c.raw.base_iteration || undefined) === from
-      }),
+      toDisplay
+        .filter((c) => {
+          if (c.file !== file || c.stale || !c.start) return false
+          if (c.kind === 'thread') return !compare || !!positions
+          if (historic) return false
+          return c.side !== 'left' || (c.raw.base_iteration || undefined) === from
+        })
+        .sort(
+          (a, b) => (a.start || 0) - (b.start || 0) || a.side.localeCompare(b.side) || a.id.localeCompare(b.id),
+        )
+        .map((c, i) => ({ ...c, ordinal: i + 1 })),
     [toDisplay, file, historic, from, positions, compare],
   )
-  const focused = toDisplay.find((c) => c.id === chosen)
+  const byId = useMemo(() => new Map(inFile.map((c) => [c.id, c])), [inFile])
+  const focused = byId.get(chosen)
+  const expanded = inline && byId.get(inline.id)
   const visible = toDisplay.filter(
     (c) =>
       (!fileOnly || c.file === file) &&
@@ -381,12 +401,19 @@ export default function Cockpit({
         (filter === 'Unresolved' && ['active', 'pending'].includes(c.status) && c.kind === 'thread') ||
         (filter === 'Approved' && c.status === 'pending' && c.kind === 'draft')),
   )
+  // Keep current-file cards in the same order as their numbered line anchors.
+  visible.sort((a, b) => (byId.get(a.id)?.ordinal ?? Infinity) - (byId.get(b.id)?.ordinal ?? Infinity))
   function selectPanel(name: string) {
+    if (name !== panel) {
+      expand(undefined)
+      position({})
+      highlight([])
+      focus('')
+    }
     tab(name)
     inspect(true)
     filterBy('All')
     ask(undefined)
-    position({})
     if (name !== 'Discuss') compose(false)
   }
   function talk(c: Chat) {
@@ -400,11 +427,13 @@ export default function Cockpit({
     })
   }
   function navigate(c: Comment) {
+    expand(undefined)
     if (c.file && !files.some((f) => f.path === c.file))
       notify('This path is not part of the selected comparison.')
     else if (c.file && c.file !== file) choose(c.file)
-    if (c.side === 'left' && !['split', 'inline'].includes(mode)) display('split')
+    if (c.side === 'left' && mode !== 'split' && !diff?.right.missing) display('split')
     focus(c.id)
+    requestJump(c.id)
     inspect(true)
     requestAnimationFrame(() =>
       document.querySelector(`[data-comment="${CSS.escape(c.id)}"]`)?.scrollIntoView({ block: 'nearest' }),
@@ -415,12 +444,42 @@ export default function Cockpit({
     const i = visible.findIndex((c) => c.id === chosen)
     navigate(visible[i < 0 ? 0 : (i + direction + visible.length) % visible.length])
   }
-  function marker(id: string) {
+  function hover(ids: string[], scroll = true) {
+    // Monaco dispatches its leave event after React may already have entered
+    // the other pane. Only the surface that set a highlight can clear it.
+    if (!ids.length && scroll !== sourceHover.current) return
+    sourceHover.current = scroll
+    clearTimeout(hoverTimer.current)
+    highlight((old) => (old.length === ids.length && old.every((id, i) => ids[i] === id) ? old : ids))
+    if (!scroll || !ids.length) return
+    hoverTimer.current = window.setTimeout(() => {
+      const list = document.querySelector('.inspector .comments')
+      if (!list || list.querySelector('textarea:focus')) return
+      const card = list.querySelector<HTMLElement>('.linked')
+      if (!card) return
+      const row = card.getBoundingClientRect(),
+        bounds = list.getBoundingClientRect()
+      if (row.top < bounds.top || row.top >= bounds.bottom - 38) list.scrollTop += row.top - bounds.top - 8
+    }, 120)
+  }
+  function marker(id: string, surface: Surface = mode === 'preview' ? 'preview' : 'source') {
+    if (creating) return
+    const c = inFile.find((c) => c.id === id)
+    if (!c?.start) return
+    if (inline?.id === id) {
+      expand(undefined)
+      highlight([])
+      return
+    }
+    if (c.side === 'left' && mode !== 'split' && !diff?.right.missing) display('split')
+    if (panel === 'Details') tab('Discuss')
+    if (floats[id]) detach(c, -1, -1)
     ask(undefined)
+    select(undefined)
     filterBy('All')
-    inspect(true)
-    const c = toDisplay.find((c) => c.id === id)
-    if (c) navigate(c)
+    focus(id)
+    expand({ id, surface })
+    hover([id])
   }
   async function refresh() {
     wait(true)
@@ -446,7 +505,7 @@ export default function Cockpit({
       install(result.view)
       if (['create', 'reply', 'state', 'reaction', 'reanchor', 'restore'].includes(action)) {
         selectPanel('Discuss')
-        filterBy('Drafts')
+        if (action !== 'create') filterBy('Drafts')
         only(false)
         focus(result.id)
         if (action === 'state' || action === 'reaction')
@@ -482,10 +541,11 @@ export default function Cockpit({
     if (c.run) showProof({ run: c.run, finding: id })
   }
   function detach(c: Comment, x: number, y: number) {
+    if (inline?.id === c.id) expand(undefined)
     position((old) => {
       const v = { ...old }
-      if (x === -1 && y === -1) delete v[c.id]
-      else
+      delete v[c.id]
+      if (x !== -1 || y !== -1)
         v[c.id] = [
           Math.min(window.innerWidth - 348, Math.max(6, x)),
           Math.min(window.innerHeight - 145, Math.max(98, y)),
@@ -499,6 +559,10 @@ export default function Cockpit({
   }
   const [grading, grade] = useState<Comment>()
   const actions: CardActions = {
+    memory: edits.current,
+    inline: (c) => marker(c.id),
+    hovered,
+    hover: (id) => hover(id ? [id] : [], false),
     write,
     view,
     focus: navigate,
@@ -560,7 +624,7 @@ export default function Cockpit({
         type="checkbox"
         aria-label={current ? 'Current file reviewed' : `Reviewed ${path}`}
         checked={reviewed.has(path)}
-        disabled={compare || marking === path}
+        disabled={compare || !!marking}
         onChange={() => mark(path)}
       />
       {current && <span>Reviewed</span>}
@@ -577,10 +641,66 @@ export default function Cockpit({
   const canPublish = !local && !warning && pr.status === 'active' && !historic
   const md = of(file)
   function create(current?: Anchor) {
+    if (creating) return
+    composing.current = {}
+    expand(undefined)
+    focus('')
     select(current)
     compose(true)
-    selectPanel('Discuss')
+    if (!current?.start) selectPanel('Discuss')
     only(false)
+  }
+  const composer = creating && (
+    <Composer
+      memory={composing.current}
+      anchor={selection || { file }}
+      commit={s.iteration.source_commit}
+      base={from}
+      write={write}
+      close={() => {
+        compose(false)
+        select(undefined)
+      }}
+      local={doc}
+    />
+  )
+  let thread: InlineThread | undefined
+  if (creating && selection) {
+    thread = {
+      id: 'compose',
+      line: selection.end,
+      side: selection.side,
+      surface: selection.origin || 'source',
+      body: composer,
+    }
+  } else if (expanded?.start && inline) {
+    const same = inFile.filter((c) => c.start === expanded.start && c.side === expanded.side)
+    thread = {
+      id: expanded.id,
+      side: expanded.side,
+      line: expanded.end || expanded.start,
+      surface: inline.surface,
+      body: (
+        <>
+          {same.length > 1 && (
+            <div className="thread-switch">
+              On this line{' '}
+              {same.map((c) => (
+                <button
+                  key={c.id}
+                  className={c.id === expanded.id ? 'on' : ''}
+                  title={annotationTitle(c)}
+                  onClick={() => marker(c.id, inline.surface)}
+                >
+                  {c.ordinal}
+                </button>
+              ))}
+            </div>
+          )}
+          <Card key={expanded.id} comment={expanded} actions={actions} selected inline />
+        </>
+      ),
+    }
   }
   const grouped = new Map<string, any[]>()
   for (const f of files.filter((x) => x.path.toLowerCase().includes(text.toLowerCase()))) {
@@ -899,7 +1019,12 @@ export default function Cockpit({
                       className={mode === k ? 'on' : ''}
                       aria-label={label}
                       title={label}
-                      onClick={() => display(k)}
+                      onClick={() => {
+                        if (!creating) select(undefined)
+                        if (expanded?.side === 'left' && k !== 'split' && !diff?.right.missing)
+                          expand(undefined)
+                        display(k)
+                      }}
                     >
                       <Icon />
                       <span>{label}</span>
@@ -970,49 +1095,73 @@ export default function Cockpit({
                 mode={mode}
                 comments={inFile}
                 selection={selection}
-                onSelect={select}
+                onSelect={(s) => {
+                  if (!creating) select(s)
+                }}
                 onMarker={marker}
-                focus={focused && inFile.includes(focused) ? focused : undefined}
+                onCreate={historic || creating ? undefined : create}
+                onHover={hover}
+                hovered={hovered}
+                thread={thread}
+                focus={focused}
+                jump={!!jump && jump === focused?.id}
+                jumped={() => requestJump(undefined)}
                 theme={setup.settings.theme}
                 wrap={wrap}
                 hidden={hidden}
+                tools={
+                  selection &&
+                  !creating && (
+                    <>
+                      <b>{lines(selection)}</b>
+                      {!historic && (
+                        <button title="Comment on selection · Ctrl+Enter" onClick={() => create(selection)}>
+                          <MessageSquare />
+                          {doc ? 'Note' : 'Comment'}
+                        </button>
+                      )}
+                      <button
+                        onClick={() =>
+                          talk({
+                            topic: `source:${file}:${from || 0}:${to || s.iteration.id}:${selection.side}:${selection.start}:${selection.col_start}:${selection.end}:${selection.col_end}`,
+                            title: 'Selected passage',
+                            anchor: selection,
+                          })
+                        }
+                      >
+                        <Sparkles />
+                        Ask
+                      </button>
+                      <button title="Clear selection" onClick={() => select(undefined)}>
+                        <X />
+                      </button>
+                    </>
+                  )
+                }
               />
             ) : (
               <Loading text="Preparing comparison…" />
-            )}
-            {selection && !creating && (
-              <div className="selection-menu">
-                <b>
-                  L{selection.start}
-                  {selection.end !== selection.start ? `–${selection.end}` : ''}
-                </b>
-                {!historic && (
-                  <button onClick={() => create(selection)}>
-                    <MessageSquare />
-                    {doc ? 'Note' : 'Comment'}
-                  </button>
-                )}
-                <button
-                  onClick={() =>
-                    talk({
-                      topic: `source:${file}:${from || 0}:${to || s.iteration.id}:${selection.side}:${selection.start}:${selection.col_start}:${selection.end}:${selection.col_end}`,
-                      title: 'Selected passage',
-                      anchor: selection,
-                    })
-                  }
-                >
-                  <Sparkles />
-                  Ask
-                </button>
-                <button title="Clear selection" onClick={() => select(undefined)}>
-                  <X />
-                </button>
-              </div>
             )}
           </div>
           <div className="statusline">
             <span className="crop">{file}</span>
             <span className="grow" />
+            <details className="annotation-key">
+              <summary title="Annotation colors and shortcuts">
+                <i className="key-dot ai" /> AI <i className="key-dot discussion" /> Discussion <Info />
+              </summary>
+              <div>
+                <strong>Line annotations</strong>
+                <span>
+                  <i className="key-dot ai" /> Purple · AI drafts and findings
+                </span>
+                <span>
+                  <i className="key-dot discussion" /> Orange · discussions, your drafts and notes
+                </span>
+                <p>Click a number to read inline. Drag a card by its grip to float it.</p>
+                <p>Click + or a line number to comment. Ctrl+Enter uses your selection or the whole line.</p>
+              </div>
+            </details>
             <span>{short(diff?.right.revision || '')}</span>
             <span>
               {inFile.length} {inFile.length === 1 ? 'comment' : 'comments'}
@@ -1267,19 +1416,7 @@ export default function Cockpit({
                     </button>
                   </div>
                 )}
-                {creating && (
-                  <Composer
-                    anchor={selection || { file }}
-                    commit={s.iteration.source_commit}
-                    base={from}
-                    write={write}
-                    close={() => {
-                      compose(false)
-                      select(undefined)
-                    }}
-                    local={doc}
-                  />
-                )}
+                {creating && !selection && composer}
                 {!!Object.keys(floats).length && (
                   <button className="text-btn" onClick={() => position({})}>
                     <RotateCcw />
@@ -1287,16 +1424,23 @@ export default function Cockpit({
                   </button>
                 )}
                 <div className="scroll comments">
-                  {visible.map((c) =>
-                    floats[c.id] ? (
-                      <button className="pin-trail" key={c.id} onClick={() => detach(c, -1, -1)}>
+                  {visible.map((item) => {
+                    const c = byId.get(item.id) ?? item
+                    return floats[c.id] || expanded?.id === c.id ? (
+                      <button
+                        className={'pin-trail' + (hovered.includes(c.id) ? ' linked' : '')}
+                        key={c.id}
+                        data-tone={tone(c)}
+                        onClick={() => (floats[c.id] ? detach(c, -1, -1) : expand(undefined))}
+                      >
                         <Grip />
-                        {c.author} · L{c.start || '—'} · Return
+                        {c.ordinal && `${c.ordinal} · `}
+                        {c.author} · {lines(c)} · {floats[c.id] ? 'Floating' : 'Inline'} · Return
                       </button>
                     ) : (
                       <Card key={c.id} comment={c} actions={actions} selected={c.id === chosen} />
-                    ),
-                  )}
+                    )
+                  })}
                   {panel === 'Agent' &&
                     board?.report?.follow_ups?.map((f: any) => (
                       <div className="comment" key={f.previous}>
@@ -1361,11 +1505,19 @@ export default function Cockpit({
         )}
       </div>
       {Object.entries(floats).map(([id, [x, y]]) => {
-        const c = toDisplay.find((c) => c.id === id)
+        const c = byId.get(id) ?? toDisplay.find((c) => c.id === id)
         return (
           c && (
-            <div key={id} className="floating-note" style={{ left: x, top: y }}>
-              <Trail id={id} x={x} y={y} />
+            <div
+              key={id}
+              className="floating-note"
+              style={{
+                left: `min(${x}px, 100vw - 350px)`,
+                top: `min(${y}px, 100vh - 135px)`,
+                maxHeight: `min(62vh, 100vh - ${Math.min(y, window.innerHeight - 135) + 8}px)`,
+              }}
+            >
+              <Trail id={id} x={x} y={y} color={tone(c)} />
               <Card comment={c} actions={actions} selected={chosen === id} detached />
             </div>
           )
@@ -1471,19 +1623,24 @@ function ResizeBar({ side, resize }: { side: 'left' | 'right'; resize: (w: numbe
   )
 }
 
-function Trail({ id, x, y }: { id: string; x: number; y: number }) {
+function Trail({ id, x, y, color }: { id: string; x: number; y: number; color: string }) {
   const line = useRef<SVGPathElement>(null)
   useEffect(() => {
     let frame = 0
     const trace = () => {
-      const marker = document.querySelector(
-        `[data-marker="${CSS.escape(id)}"],.trace-${id.replace(/[^\w-]/g, '_')}`,
-      )
-      const at = marker?.getBoundingClientRect()
-      if (at && at.top > 90) {
-        const a = at.left + 8,
-          b = at.top + 8
-        line.current?.setAttribute('d', `M${a},${b} C${a + 65},${b} ${x - 50},${y + 22} ${x + 14},${y + 22}`)
+      const bounds = document.querySelector('.canvas')?.getBoundingClientRect()
+      const at = Array.from(document.querySelectorAll(`.trace-${id.replace(/[^\w-]/g, '_')}`))
+        .map((el) => el.getBoundingClientRect())
+        .find((rect) => bounds && rect.width && rect.top >= bounds.top && rect.top < bounds.bottom)
+      const card = line.current?.closest('.floating-note')?.getBoundingClientRect()
+      if (at && card) {
+        const a = at.left + at.width / 2,
+          b = at.top + at.height / 2,
+          edge = a < card.left + card.width / 2 ? card.left : card.right
+        line.current?.setAttribute(
+          'd',
+          `M${a},${b} C${(a + edge) / 2},${b} ${(a + edge) / 2},${card.top + 24} ${edge},${card.top + 24}`,
+        )
       } else line.current?.removeAttribute('d')
       frame = requestAnimationFrame(trace)
     }
@@ -1502,7 +1659,7 @@ function Trail({ id, x, y }: { id: string; x: number; y: number }) {
         zIndex: -1,
       }}
     >
-      <path ref={line} stroke="var(--accent)" strokeDasharray="5 4" strokeWidth="1.6" fill="none" />
+      <path ref={line} stroke={`var(--pin-${color})`} strokeDasharray="5 4" strokeWidth="1.6" fill="none" />
     </svg>
   )
 }

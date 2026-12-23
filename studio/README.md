@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Settings** show the running version. From a local checkout with the published 0.4.0 payload, close any previous Studio window and run:
+The title bar and **Settings** show the running version. From a local checkout with the published 0.5.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.4.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.5.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -31,6 +31,15 @@ The title bar and **Settings** show the running version. From a local checkout w
 5. **Discuss** brings together published threads and the selected PowerReview workspace's drafts, regardless of workflow. Filter by **To me**, **Other replies**, **My resolved**, **Won’t fix**, or file. The arrows jump between comments. Drag a card by its grip to keep it over the code. Its marker and return control stay behind. **Reset layout** is visual only. **Details** includes the PR description, linked work items, reviewers, checks, workflow assessments, discarded drafts and timeline.
 6. **Approve** on a draft marks it ready locally. **Edited** shows the original and subsequent wording. **Unapprove** returns an approved item to editing. A reply, like/unlike, or thread status change is also a draft. For an outdated draft select the current passage to re-anchor and review it again. **Submit review** lets you approve drafts and select the exact items to publish. **Vote** is independent, with approve, approve with suggestions, wait for author, reject and reset. Review the selected PR before confirming either operation.
 7. The back arrow exits the review and keeps saved drafts. The bookmark saves a session for later. The trash button in **Review history** removes a local session after confirmation, including Studio notes and conversations, and follows PowerReview's cleanup rules. Original files, published threads and separate PowerReviewer investigation records are retained. Local reviews have no publication or voting controls.
+
+## Working at a line
+
+- **Read a thread**: each annotated passage has a numbered marker matching its card. Purple indicates an AI draft or finding; orange indicates a discussion, personal draft or note. Hover the passage or card to highlight its counterpart. Hover a marker for the author and line range. The legend below the file explains the colors and shortcuts.
+- **Click the number** to expand the conversation under the code or rendered Markdown. A `+` on a number indicates multiple annotations there. Switch between them using the numbers in the expanded view. Click the number again to collapse it. Click the file and line link on a card to jump to its source.
+- **Move a comment** by dragging its grip or clicking **Float comment**. Drag, resize or minimize the floating card. A connector points to the corresponding marker. Use **Return to panel** or **Reset layout** to put cards back.
+- **Write at the source**: click the gutter **+** or the line number for a whole-line draft. Selecting text puts **Comment** and **Ask** by the selection. In the source editor, **Ctrl+Enter** opens a draft on the selection or current line. In the composer it saves the draft. **Esc** cancels. **Note** creates a private document annotation.
+- **Markdown**: in **Raw + rendered**, scroll either pane to drive the other. The mapping follows source locations through headings, tables and wrapped lines. **Rendered** and **Raw** can also be read independently.
+- **Your review**: check **Reviewed** in the viewer or use the checkbox beside a file. The file filter offers **Unreviewed** and **Changed since review**. When a reviewed file changes, open the comparison link in the banner to compare it to the version you checked. Return to the latest comparison before marking it again. Personal checkpoints and agent coverage are separate.
 
 ## Dismissing a PR
 
@@ -117,6 +126,7 @@ dotnet build studio/PowerReviewer.Studio.slnx -c Release -warnaserror
 dotnet run --project studio/src/PowerReviewer.Studio -c Release --no-build
 python -m pip install playwright==1.58.0
 python tests/studio_contract.py --browser
+python tests/studio_annotations.py
 pwsh -File studio/Publish.ps1 -SmokeTest
 ```
 

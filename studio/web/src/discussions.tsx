@@ -7,6 +7,10 @@ import {
   History,
   Link,
   MapPin,
+  Minus,
+  Plus,
+  PanelRightOpen,
+  PictureInPicture2,
   Pencil,
   Reply,
   Sparkles,
@@ -15,6 +19,7 @@ import {
 import { ago, nameOf, pretty, type Anchor, type Comment, type Chat, type View } from './api'
 import { Avatar } from './ui'
 import { Markdown } from './markdown'
+import { annotationTitle, lines, tone } from './annotations'
 
 export function commentsFor(view: View, positions?: any[]): Comment[] {
   const s = view.session,
@@ -94,6 +99,7 @@ export function commentsFor(view: View, positions?: any[]): Comment[] {
 }
 const closedThread = (s: string) => ['closed', 'fixed', 'wont_fix', 'by_design'].includes(s)
 export type Write = (action: string, args: Record<string, unknown>) => Promise<boolean>
+export type CardMemory = { mode?: string; text?: string }
 export function Composer({
   anchor,
   write,
@@ -105,6 +111,7 @@ export function Composer({
   commit,
   base,
   local = false,
+  memory,
 }: {
   anchor?: Partial<Anchor>
   write: Write
@@ -116,8 +123,9 @@ export function Composer({
   commit?: string
   base?: number
   local?: boolean
+  memory?: CardMemory
 }) {
-  const [body, set] = useState(value),
+  const [body, set] = useState(memory?.text ?? value),
     [busy, setBusy] = useState(false),
     [preview, see] = useState(false),
     [general, setGeneral] = useState(false)
@@ -144,7 +152,7 @@ export function Composer({
           : thread
             ? `Reply · #${thread}`
             : anchor?.start
-              ? `Lines ${anchor.start}–${anchor.end}`
+              ? `${anchor.side === 'left' ? 'Original · ' : ''}${lines(anchor)}`
               : local
                 ? 'Private note'
                 : 'New draft'}
@@ -167,7 +175,10 @@ export function Composer({
           rows={4}
           placeholder="Leave a note…   Markdown supported"
           value={body}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e) => {
+            if (memory) memory.text = e.target.value
+            set(e.target.value)
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save()
             if (e.key === 'Escape') close()
@@ -185,6 +196,10 @@ export function Composer({
 }
 
 export type CardActions = {
+  memory: Map<string, CardMemory>
+  inline: (c: Comment) => void
+  hovered: string[]
+  hover: (id?: string) => void
   write: Write
   view: View
   focus: (c: Comment) => void
@@ -201,14 +216,25 @@ export function Card({
   actions: a,
   selected,
   detached = false,
+  inline = false,
 }: {
   comment: Comment
   actions: CardActions
   selected: boolean
   detached?: boolean
+  inline?: boolean
 }) {
-  const [mode, set] = useState(''),
-    [expanded, expand] = useState(false)
+  const memory = a.memory.get(c.id) ?? {}
+  a.memory.set(c.id, memory)
+  const [mode, setMode] = useState(memory.mode || ''),
+    [minimized, minimize] = useState(false),
+    [expanded, expand] = useState<boolean>()
+  const showReplies = expanded ?? (inline || selected || !!c.unread)
+  function set(next: string) {
+    if (next !== memory.mode) memory.text = undefined
+    memory.mode = next
+    setMode(next)
+  }
   const d = c.raw,
     draft = c.kind === 'draft',
     thread = c.kind === 'thread',
@@ -230,15 +256,20 @@ export function Card({
     e.stopPropagation()
     const x = e.clientX,
       y = e.clientY
+    const rect = e.currentTarget.closest('.floating-note')?.getBoundingClientRect()
+    const dx = rect ? x - rect.left : 24,
+      dy = rect ? y - rect.top : 24
     const move = (m: PointerEvent) => {
-      if (Math.abs(m.clientX - x) + Math.abs(m.clientY - y) > 4) a.detach(c, m.clientX - 35, m.clientY - 18)
+      if (Math.abs(m.clientX - x) + Math.abs(m.clientY - y) > 4) a.detach(c, m.clientX - dx, m.clientY - dy)
     }
     const end = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
   }
   function reaction(item: any) {
     const liked = identity && item.likes?.some((l: any) => l.id === identity)
@@ -258,19 +289,42 @@ export function Card({
   return (
     <article
       className={
-        'comment ' + (selected ? 'chosen ' : '') + (ready ? 'approved ' : '') + (c.ai ? 'machine ' : '')
+        'comment ' +
+        (selected && !a.hovered.length ? 'chosen ' : '') +
+        (ready ? 'approved ' : '') +
+        (c.ai ? 'machine ' : '') +
+        (a.hovered.includes(c.id) ? 'linked ' : '')
       }
       data-comment={c.id}
+      data-tone={tone(c)}
+      onMouseEnter={() => a.hover(c.id)}
+      onMouseLeave={() => a.hover()}
     >
       <div className="comment-head">
         <button title="Drag to arrange" className="drag-card" onPointerDown={begin}>
           <GripHorizontal />
         </button>
-        <button className="anchor crop" onClick={() => a.focus(c)}>
-          {c.file
-            ? `${nameOf(c.file)}${c.start ? `:${c.start}${c.end && c.end !== c.start ? '-' + c.end : ''}` : ''}`
-            : 'General'}
-          {c.side === 'left' ? ' · original' : ''}
+        {c.ordinal && (
+          <button
+            className="annotation-index"
+            title={`${inline ? 'Collapse inline' : 'Show inline'} · ${annotationTitle(c)}`}
+            onClick={() => a.inline(c)}
+          >
+            {c.ordinal}
+          </button>
+        )}
+        <button
+          className="anchor"
+          title={c.file ? `Go to ${c.file} ${lines(c)}` : 'General comment'}
+          onClick={() => a.focus(c)}
+        >
+          <span className="crop">{c.file ? nameOf(c.file) : 'General'}</span>
+          {c.start && (
+            <b>
+              {c.side === 'left' ? 'Old · ' : ''}
+              {lines(c)}
+            </b>
+          )}
         </button>
         <span className="grow" />
         {c.unread && <i className="led" />}
@@ -278,197 +332,234 @@ export function Card({
           {c.stale ? 'Outdated' : ready ? 'Approved' : local && draft ? 'Note' : pretty(c.status)}
         </span>
         {detached && (
+          <button
+            className="icon"
+            title={minimized ? 'Expand comment' : 'Minimize comment'}
+            onClick={() => minimize(!minimized)}
+          >
+            {minimized ? <Plus /> : <Minus />}
+          </button>
+        )}
+        {detached ? (
           <button className="icon" title="Return to panel" onClick={() => a.detach(c, -1, -1)}>
             <MapPin />
           </button>
+        ) : (
+          <button
+            className="icon"
+            title="Float comment"
+            onClick={(e) => {
+              const rect = e.currentTarget.closest('article')!.getBoundingClientRect()
+              a.detach(c, inline ? rect.left + 20 : rect.left - 352, rect.top)
+            }}
+          >
+            <PictureInPicture2 />
+          </button>
         )}
-      </div>
-      <div className="byline">
-        <Avatar size={24} name={c.author} ai={c.ai} />
-        <b className="crop">{c.author}</b>
-        {c.ai && <span className="ai-label">AI</span>}
-        {c.private && <span className="badge">Private</span>}
-        <span className="grow" />
-        <time>{ago(c.when)}</time>
-        {history?.original_body && (
-          <button className="small" onClick={() => set(mode === 'history' ? '' : 'history')}>
-            <History />
-            Edited
+        {inline && (
+          <button className="icon" title="Collapse inline comment" onClick={() => a.inline(c)}>
+            <PanelRightOpen />
           </button>
         )}
       </div>
-      {finding && (
-        <small>
-          {pretty(d.concern.severity)} · {pretty(d.concern.category)} · {Math.round(d.confidence * 100)}% model
-          confidence
-        </small>
-      )}
-      {!!c.roles?.length && <small>Investigated by {c.roles.join(' · ')}</small>}
-      {c.title && <strong className="card-title">{c.title}</strong>}
-      {c.body && <Markdown source={c.body} discussion />}
-      {mode === 'history' && (
-        <div className="revisions">
-          <b>Original</b>
-          <Markdown source={history.original_body} discussion />
-          {history.edits?.map((rev: any, i: number) => (
-            <div key={i}>
-              <b>
-                {pretty(rev.actor)} · {ago(rev.at)}
-              </b>
-              <Markdown source={rev.body} discussion />
-            </div>
-          ))}
-        </div>
-      )}
-      {draft && c.stale && d.operation_type === 'comment' && (
-        <div className="warning">
-          {a.reanchor ? (
-            <button onClick={() => a.reanchor?.(c)}>Anchor to selected text · reset approval</button>
-          ) : (
-            'Select the current passage to re-anchor this draft.'
-          )}
-        </div>
-      )}
-      {thread && messages.length > 1 && (
-        <button className="text-btn" onClick={() => expand(!expanded)}>
-          {expanded
-            ? 'Hide replies'
-            : `Show ${messages.length - 1} ${messages.length === 2 ? 'reply' : 'replies'}`}
-        </button>
-      )}
-      {thread &&
-        (expanded || selected || c.unread) &&
-        messages.slice(1).map((m: any) => (
-          <section className="reply" key={m.id}>
-            <div className="byline">
-              <Avatar size={22} name={m.author.name} />
-              <b>{m.author.name}</b>
-              <span className="grow" />
-              <time>{ago(m.created_at)}</time>
-              {reaction(m)}
-            </div>
-            <Markdown source={m.body} discussion />
-            <button className="small" onClick={() => set('reply:' + m.id)}>
-              <Reply />
-              Reply here
-            </button>
-            <button
-              className="small purple"
-              onClick={() =>
-                a.ask({
-                  topic: `${c.id}:${m.id}`,
-                  title: `Reply by ${m.author.name}`,
-                  comment: { ...c, body: m.body, run: undefined, finding: undefined, roles: undefined },
-                  parent: m.id,
-                })
-              }
-            >
-              <Sparkles />
-              Ask about reply
-            </button>
-            {mode === 'reply:' + m.id && (
-              <Composer write={a.write} thread={d.id} parent={m.id} close={() => set('')} />
+      {!minimized && (
+        <>
+          <div className="byline">
+            <Avatar size={24} name={c.author} ai={c.ai} />
+            <b className="crop">{c.author}</b>
+            {c.ai && <span className="ai-label">AI</span>}
+            {c.private && <span className="badge">Private</span>}
+            <span className="grow" />
+            <time>{ago(c.when)}</time>
+            {history?.original_body && (
+              <button className="small" onClick={() => set(mode === 'history' ? '' : 'history')}>
+                <History />
+                Edited
+              </button>
             )}
-          </section>
-        ))}
-      <div className="comment-actions">
-        {draft && !local && (
-          <button
-            className={'small ' + (!ready ? 'green' : '')}
-            disabled={(c.stale && !ready) || d.submission_in_progress}
-            onClick={() => a.write(ready ? 'unapprove' : 'approve', { id: c.id })}
-          >
-            <Check />
-            {ready ? 'Unapprove' : 'Approve'}
-          </button>
-        )}
-        {draft && !ready && d.body && (
-          <button className="small" title="Edit wording" onClick={() => set('edit')}>
-            <Pencil />
-          </button>
-        )}
-        {draft && !ready && (
-          <button
-            className="small danger"
-            title="Discard draft"
-            onClick={() => a.write('delete', { id: c.id })}
-          >
-            <ArchiveX />
-          </button>
-        )}
-        {thread && messages[0] && reaction(messages[0])}
-        {thread && (
-          <button className="small" onClick={() => set('reply')}>
-            <Reply />
-            Reply
-          </button>
-        )}
-        {thread && (
-          <label className="small status-pick" title="Propose a status change">
-            <CircleCheck />
-            <select
-              aria-label="Thread status"
-              value={d.status}
-              onChange={(e) => a.write('state', { thread: d.id, status: e.target.value })}
-            >
-              {['active', 'pending', 'fixed', 'wont_fix', 'by_design', 'closed'].map((t) => (
-                <option key={t} value={t}>
-                  {pretty(t)}
-                </option>
+          </div>
+          {finding && (
+            <small>
+              {pretty(d.concern.severity)} · {pretty(d.concern.category)} · {Math.round(d.confidence * 100)}%
+              model confidence
+            </small>
+          )}
+          {!!c.roles?.length && <small>Investigated by {c.roles.join(' · ')}</small>}
+          {c.title && <strong className="card-title">{c.title}</strong>}
+          {c.body && <Markdown source={c.body} discussion />}
+          {mode === 'history' && (
+            <div className="revisions">
+              <b>Original</b>
+              <Markdown source={history.original_body} discussion />
+              {history.edits?.map((rev: any, i: number) => (
+                <div key={i}>
+                  <b>
+                    {pretty(rev.actor)} · {ago(rev.at)}
+                  </b>
+                  <Markdown source={rev.body} discussion />
+                </div>
               ))}
-            </select>
-          </label>
-        )}
-        {finding && (
-          <button className="small" onClick={() => a.rate(c)}>
-            Rate
-          </button>
-        )}
-        {finding && c.draftId && (
-          <button className="small" onClick={() => a.openDraft(c.draftId!)}>
-            View draft
-          </button>
-        )}
-        {finding && !c.draftId && !c.stale && (!c.private || local) && (
-          <button className="small" onClick={() => set('copy')}>
-            <Pencil />
-            {local ? 'Keep note' : 'Draft'}
-          </button>
-        )}
-        {(c.run || finding) && (
-          <button className="small purple" title="Inspect supporting evidence" onClick={() => a.proof(c)}>
-            <Link />
-            Evidence
-          </button>
-        )}
-        <span className="grow" />
-        <button className="small purple" onClick={talk}>
-          <Sparkles />
-          Ask
-        </button>
-      </div>
-      {thread && c.unread && (
-        <button
-          className="text-btn"
-          onClick={() => a.markRead(d.id, Math.max(...messages.map((i: any) => i.id)))}
-        >
-          Mark replies read
-        </button>
+            </div>
+          )}
+          {draft && c.stale && d.operation_type === 'comment' && (
+            <div className="warning">
+              {a.reanchor ? (
+                <button onClick={() => a.reanchor?.(c)}>Anchor to selected text · reset approval</button>
+              ) : (
+                'Select the current passage to re-anchor this draft.'
+              )}
+            </div>
+          )}
+          {thread && messages.length > 1 && (
+            <button className="text-btn" onClick={() => expand(!showReplies)}>
+              {showReplies
+                ? 'Hide replies'
+                : `Show ${messages.length - 1} ${messages.length === 2 ? 'reply' : 'replies'}`}
+            </button>
+          )}
+          {thread &&
+            showReplies &&
+            messages.slice(1).map((m: any) => (
+              <section className="reply" key={m.id}>
+                <div className="byline">
+                  <Avatar size={22} name={m.author.name} />
+                  <b>{m.author.name}</b>
+                  <span className="grow" />
+                  <time>{ago(m.created_at)}</time>
+                  {reaction(m)}
+                </div>
+                <Markdown source={m.body} discussion />
+                <button className="small" onClick={() => set('reply:' + m.id)}>
+                  <Reply />
+                  Reply here
+                </button>
+                <button
+                  className="small purple"
+                  onClick={() =>
+                    a.ask({
+                      topic: `${c.id}:${m.id}`,
+                      title: `Reply by ${m.author.name}`,
+                      comment: { ...c, body: m.body, run: undefined, finding: undefined, roles: undefined },
+                      parent: m.id,
+                    })
+                  }
+                >
+                  <Sparkles />
+                  Ask about reply
+                </button>
+                {mode === 'reply:' + m.id && (
+                  <Composer memory={memory} write={a.write} thread={d.id} parent={m.id} close={() => set('')} />
+                )}
+              </section>
+            ))}
+          <div className="comment-actions">
+            {draft && !local && (
+              <button
+                className={'small ' + (!ready ? 'green' : '')}
+                disabled={(c.stale && !ready) || d.submission_in_progress}
+                onClick={() => a.write(ready ? 'unapprove' : 'approve', { id: c.id })}
+              >
+                <Check />
+                {ready ? 'Unapprove' : 'Approve'}
+              </button>
+            )}
+            {draft && !ready && d.body && (
+              <button className="small" title="Edit wording" onClick={() => set('edit')}>
+                <Pencil />
+              </button>
+            )}
+            {draft && !ready && (
+              <button
+                className="small danger"
+                title="Discard draft"
+                onClick={() => a.write('delete', { id: c.id })}
+              >
+                <ArchiveX />
+              </button>
+            )}
+            {thread && messages[0] && reaction(messages[0])}
+            {thread && (
+              <button className="small" onClick={() => set('reply')}>
+                <Reply />
+                Reply
+              </button>
+            )}
+            {thread && (
+              <label className="small status-pick" title="Propose a status change">
+                <CircleCheck />
+                <select
+                  aria-label="Thread status"
+                  value={d.status}
+                  onChange={(e) => a.write('state', { thread: d.id, status: e.target.value })}
+                >
+                  {['active', 'pending', 'fixed', 'wont_fix', 'by_design', 'closed'].map((t) => (
+                    <option key={t} value={t}>
+                      {pretty(t)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {finding && (
+              <button className="small" onClick={() => a.rate(c)}>
+                Rate
+              </button>
+            )}
+            {finding && c.draftId && (
+              <button className="small" onClick={() => a.openDraft(c.draftId!)}>
+                View draft
+              </button>
+            )}
+            {finding && !c.draftId && !c.stale && (!c.private || local) && (
+              <button className="small" onClick={() => set('copy')}>
+                <Pencil />
+                {local ? 'Keep note' : 'Draft'}
+              </button>
+            )}
+            {(c.run || finding) && (
+              <button className="small purple" title="Inspect supporting evidence" onClick={() => a.proof(c)}>
+                <Link />
+                Evidence
+              </button>
+            )}
+            <span className="grow" />
+            <button className="small purple" onClick={talk}>
+              <Sparkles />
+              Ask
+            </button>
+          </div>
+          {thread && c.unread && (
+            <button
+              className="text-btn"
+              onClick={() => a.markRead(d.id, Math.max(...messages.map((i: any) => i.id)))}
+            >
+              Mark replies read
+            </button>
+          )}
+          {mode === 'edit' && (
+            <Composer
+              memory={memory}
+              write={a.write}
+              value={c.body}
+              id={c.id}
+              close={() => set('')}
+              local={local}
+            />
+          )}
+          {mode === 'copy' && (
+            <Composer
+              memory={memory}
+              write={a.write}
+              anchor={{ file: c.file, start: c.start, end: c.end, side: c.side }}
+              commit={a.view.session.iteration.source_commit}
+              value={c.body}
+              local={local}
+              close={() => set('')}
+            />
+          )}
+          {mode === 'reply' && <Composer memory={memory} write={a.write} thread={d.id} close={() => set('')} />}
+        </>
       )}
-      {mode === 'edit' && (
-        <Composer write={a.write} value={c.body} id={c.id} close={() => set('')} local={local} />
-      )}
-      {mode === 'copy' && (
-        <Composer
-          write={a.write}
-          anchor={{ file: c.file, start: c.start, end: c.end, side: c.side }}
-          commit={a.view.session.iteration.source_commit}
-          value={c.body}
-          local={local}
-          close={() => set('')}
-        />
-      )}
-      {mode === 'reply' && <Composer write={a.write} thread={d.id} close={() => set('')} />}
     </article>
   )
 }

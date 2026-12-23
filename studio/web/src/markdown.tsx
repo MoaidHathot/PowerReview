@@ -1,24 +1,40 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState, useRef, useLayoutEffect, useMemo } from 'react'
+import { createPortal } from 'react-dom'
+import { lineStarts } from './reading-position'
 import DOMPurify from 'dompurify'
 import { api, external, useLoad, type Anchor, type Comment } from './api'
+import {
+  fullLine,
+  markerTitle,
+  tone,
+  traceClass,
+  type InlineThread,
+  type Locate,
+  type Surface,
+} from './annotations'
 
 const byteLength = (s: string) => new TextEncoder().encode(s).length
-function point(source: string, at: number) {
-  const before = source.slice(0, at),
-    last = before.lastIndexOf('\n')
-  return { line: before.split('\n').length, col: byteLength(before.slice(last + 1)) + 1 }
+function point(source: string, starts: number[], at: number) {
+  let lo = 0,
+    hi = starts.length
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >>> 1
+    if (starts[mid] <= at) lo = mid
+    else hi = mid
+  }
+  return { line: lo + 1, col: byteLength(source.slice(starts[lo], at)) + 1 }
 }
-function offset(source: string, line: number, col?: number) {
-  const lines = source.split('\n')
-  let n = lines.slice(0, line - 1).reduce((i, s) => i + s.length + 1, 0)
+function offset(source: string, starts: number[], line: number, col?: number) {
+  let n = starts[line - 1] ?? source.length
+  const end = starts[line] == null ? source.length : starts[line] - 1
   if (col) {
     let b = 1
-    for (const ch of lines[line - 1] || '') {
+    for (const ch of source.slice(n, end)) {
       if (b >= col) break
       b += byteLength(ch)
       n += ch.length
     }
-  } else n += (lines[line - 1] || '').length
+  } else n = end
   return n
 }
 function startOf(el: HTMLElement, source: string) {
@@ -51,8 +67,14 @@ type Props = {
   comments?: Comment[]
   selection?: Anchor
   focus?: Comment
-  onSelect?: (s: Anchor) => void
-  onMarker?: (id: string) => void
+  onSelect?: (s: Anchor, where: Locate) => void
+  onMarker?: (id: string, surface: Surface) => void
+  onCreate?: (s: Anchor) => void
+  onReady?: (el: HTMLElement | null) => void
+  onJump?: () => void
+  onHover?: (ids: string[]) => void
+  hovered?: string[]
+  thread?: InlineThread
 }
 export function Markdown({
   source,
@@ -64,10 +86,19 @@ export function Markdown({
   focus,
   onSelect,
   onMarker,
+  onReady,
+  onJump,
+  onHover,
+  hovered,
+  onCreate,
+  thread,
   selection,
 }: Props) {
   const root = useRef<HTMLDivElement>(null),
-    [ticks, save] = useState<{ id: string; top: number; count: number }[]>([])
+    [ticks, save] = useState<{ items: Comment[]; top: number }[]>([])
+  const [mount, setMount] = useState<HTMLDivElement>()
+  const starts = useMemo(() => lineStarts(source), [source])
+  const [plus, setPlus] = useState<{ line: number; top: number }>()
   const { value: html, error } = useLoad(async () => {
     const fragment = DOMPurify.sanitize(await api<string>('markdown', { text: source, discussion }), {
       ...(discussion
@@ -175,26 +206,75 @@ export function Markdown({
     box.append(fragment)
     return box.innerHTML
   }, [source, url, version, file, discussion])
+  // Replacing the rendered tree on every cursor/hover change invalidates the
+  // browser selection, highlight ranges, scroll anchors and open inline replies.
+  const markup = useMemo(() => ({ __html: html || '' }), [html])
+  useLayoutEffect(() => {
+    if (!onReady || !html) return
+    onReady(root.current?.closest<HTMLElement>('.preview-pane') ?? null)
+    return () => onReady(null)
+  }, [onReady, html])
+  useLayoutEffect(() => {
+    const box = root.current
+    if (!box || !html || !thread) return
+    const last = offset(source, starts, thread.line)
+    let block: HTMLElement | null = null
+    for (const candidate of box.querySelectorAll<HTMLElement>('[data-pr-start]')) {
+      if (Number(candidate.dataset.prStart) > last) continue
+      const parent = candidate.closest<HTMLElement>('table, pre, li, p, h1, h2, h3, h4, h5, h6, blockquote')
+      if (parent) block = parent
+    }
+    const host = document.createElement('div')
+    host.className = 'inline-thread paper-thread'
+    host.dataset.afterLine = String(thread.line)
+    if (!block) box.append(host)
+    else if (block.tagName === 'LI') block.append(host)
+    else block.after(host)
+    setMount(host)
+    const frame = requestAnimationFrame(() => {
+      const scroller = box.closest<HTMLElement>('.preview-pane')!
+      const rect = host.getBoundingClientRect(),
+        viewport = scroller.getBoundingClientRect()
+      if (rect.bottom > viewport.bottom || rect.top < viewport.top)
+        scroller.scrollTop += rect.top - viewport.top - 54
+      host.querySelector('textarea')?.focus({ preventScroll: true })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      host.remove()
+      setMount(undefined)
+    }
+  }, [html, source, thread?.id, thread?.line])
   function select() {
     const s = document.getSelection(),
       box = root.current
     if (!box || !onSelect || !s || s.isCollapsed || !s.rangeCount) return
-    const r = s.getRangeAt(0)
+    const r = s.getRangeAt(0).cloneRange()
     const from = anchorAt(box, source, r.startContainer, r.startOffset, false),
       to = anchorAt(box, source, r.endContainer, r.endOffset, true)
     if (from == null || to == null || from >= to) return
-    const a = point(source, from),
-      b = point(source, to)
-    onSelect({
-      file,
-      start: a.line,
-      end: b.line,
-      col_start: a.col,
-      col_end: b.col,
-      side: 'right',
-      text: source.slice(from, to),
-      origin: 'preview',
-    })
+    const a = point(source, starts, from),
+      b = point(source, starts, to)
+    const above = s.focusNode === r.startContainer && s.focusOffset === r.startOffset
+    onSelect(
+      {
+        file,
+        start: a.line,
+        end: b.line,
+        col_start: a.col,
+        col_end: b.col,
+        side: 'right',
+        text: source.slice(from, to),
+        origin: 'preview',
+      },
+      () => {
+        const rects = r.getClientRects()
+        const rect = rects[above ? 0 : rects.length - 1]
+        return rect
+          ? { x: above ? rect.left : rect.right, top: rect.top, bottom: rect.bottom, above }
+          : undefined
+      },
+    )
   }
   useEffect(() => {
     const box = root.current
@@ -206,14 +286,15 @@ export function Markdown({
     ).map((el) => ({ el, start: startOf(el, source), end: Number(el.dataset.prEnd) }))
     const update = () => {
       const regular: Range[] = [],
+        ai: Range[] = [],
         hot: Range[] = [],
-        pins = new Map<number, { id: string; top: number; count: number }>()
+        pins = new Map<number, { items: Comment[]; top: number }>()
       const marks: ((Anchor & { id?: string }) | Comment)[] =
         selection?.origin === 'source' ? [...comments, selection] : comments
       for (const c of marks) {
         if (!c.start || ('stale' in c && c.stale) || c.side !== 'right') continue
-        const from = offset(source, c.start, c.col_start || 1),
-          to = offset(source, c.end || c.start, c.col_end)
+        const from = offset(source, starts, c.start, c.col_start || 1),
+          to = offset(source, starts, c.end || c.start, c.col_end)
         let first = true
         for (const { el, start, end } of leaves) {
           if (end <= from || start >= to) continue
@@ -226,20 +307,19 @@ export function Markdown({
             r.setStart(content.firstChild, Math.min(len, Math.max(0, from - start)))
             r.setEnd(content.firstChild, Math.min(len, Math.max(0, to - start)))
           }
-          ;(!c.id || focus?.id === c.id ? hot : regular).push(r)
-          if (first && c.id) {
+          ;(!c.id || (hovered?.length ? hovered.includes(c.id) : focus?.id === c.id)
+            ? hot
+            : 'ai' in c && c.ai
+              ? ai
+              : regular
+          ).push(r)
+          if (first && 'kind' in c) {
             const top = Math.round(
               r.getBoundingClientRect().top - box.parentElement!.getBoundingClientRect().top,
             )
-            const existing = pins.get(top)
-            pins.set(top, {
-              id: focus?.id === c.id ? c.id : existing?.id || c.id,
-              top,
-              count: (existing?.count || 0) + 1,
-            })
-            first = false
-          } else if (first && !c.id) {
-            el.scrollIntoView({ block: 'nearest' })
+            const existing = [...pins.values()].find((p) => Math.abs(p.top - top) < 18)
+            if (existing) existing.items.push(c)
+            else pins.set(top, { items: [c], top })
             first = false
           }
         }
@@ -248,6 +328,7 @@ export function Markdown({
         H = (window as any).Highlight
       if (css.highlights && H) {
         css.highlights.set('comments', new H(...regular))
+        css.highlights.set('ai-comments', new H(...ai))
         css.highlights.set('current-comment', new H(...hot))
       }
       save([...pins.values()])
@@ -258,23 +339,63 @@ export function Markdown({
     return () => {
       observer.disconnect()
       ;(CSS as any).highlights?.delete('comments')
+      ;(CSS as any).highlights?.delete('ai-comments')
       ;(CSS as any).highlights?.delete('current-comment')
     }
-  }, [html, source, comments, focus, selection])
+  }, [html, source, comments, focus, selection, hovered, mount])
   useEffect(() => {
-    if (focus && html) {
-      const el = root.current?.parentElement?.querySelector<HTMLElement>(
-        `[data-marker="${CSS.escape(focus.id)}"]`,
-      )
-      el?.scrollIntoView({ block: 'nearest' })
+    if (!focus || thread || !html || !onJump) return
+    const el = root.current?.parentElement?.querySelector<HTMLElement>(`.paper-pin.${traceClass(focus.id)}`)
+    if (!el) return
+    el.scrollIntoView({ block: 'nearest' })
+    onJump()
+  }, [focus?.id, html, ticks, onJump])
+  function hover(e: React.MouseEvent) {
+    if (!onHover || e.buttons || !root.current) return
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-pr-start]')
+    const caret = document.caretRangeFromPoint(e.clientX, e.clientY)
+    const index =
+      caret && el && el.contains(caret.startContainer)
+        ? anchorAt(root.current, source, caret.startContainer, caret.startOffset, false)
+        : null
+    if (!el || index == null) {
+      setPlus(undefined)
+      onHover([])
+      return
     }
-  }, [focus?.id, html, ticks])
+    const { line, col } = point(source, starts, index)
+    const matches =
+      comments?.filter(
+        (c) =>
+          c.side === 'right' &&
+          c.start &&
+          line >= c.start &&
+          line <= (c.end || c.start) &&
+          (c.start !== line || !c.col_start || col >= c.col_start) &&
+          ((c.end || c.start) !== line || !c.col_end || col <= c.col_end),
+      ) || []
+    onHover(matches.map((c) => c.id))
+    if (!onCreate) return
+    const top = Math.round(
+      (caret?.getBoundingClientRect().top || el.getBoundingClientRect().top) -
+        root.current.parentElement!.getBoundingClientRect().top,
+    )
+    if (ticks.some((t) => Math.abs(t.top - top) < 20)) setPlus(undefined)
+    else setPlus((old) => (old?.line === line && old.top === top ? old : { line, top }))
+  }
   return (
-    <div className={onSelect ? 'preview-pane' : 'md-compact'}>
+    <div
+      className={onSelect ? 'preview-pane' : 'md-compact'}
+      onMouseLeave={() => {
+        setPlus(undefined)
+        onHover?.([])
+      }}
+    >
       <div className="page-sheet">
         <div
           ref={root}
           className="markdown"
+          onMouseMove={onHover ? hover : undefined}
           onMouseUp={select}
           onKeyUp={select}
           onClick={(e) => {
@@ -292,31 +413,64 @@ export function Markdown({
             if (!el) return
             const from = Number(el.dataset.prStart),
               to = Number(el.dataset.prEnd),
-              a = point(source, from),
-              b = point(source, to)
-            onSelect({
-              file,
-              start: a.line,
-              end: b.line,
-              col_start: a.col,
-              col_end: b.col,
-              side: 'right',
-              text: source.slice(from, to),
-              origin: 'preview',
-            })
+              a = point(source, starts, from),
+              b = point(source, starts, to)
+            const x = e.clientX,
+              y = e.clientY,
+              rect = el.getBoundingClientRect()
+            onSelect(
+              {
+                file,
+                start: a.line,
+                end: b.line,
+                col_start: a.col,
+                col_end: b.col,
+                side: 'right',
+                text: source.slice(from, to),
+                origin: 'preview',
+              },
+              () => {
+                const now = el.getBoundingClientRect()
+                const at = y + now.top - rect.top
+                return { x: x || now.left, top: at - 10, bottom: at + 10 }
+              },
+            )
           }}
-          dangerouslySetInnerHTML={{ __html: html || '' }}
+          dangerouslySetInnerHTML={markup}
         />
+        {thread && mount && createPortal(thread.body, mount)}
+        {plus && onCreate && (
+          <button
+            className="paper-add"
+            title={`Comment on line ${plus.line}`}
+            style={{ top: plus.top }}
+            onClick={() =>
+              onCreate(
+                fullLine(
+                  file,
+                  'right',
+                  plus.line,
+                  source.slice(starts[plus.line - 1], offset(source, starts, plus.line)),
+                  'preview',
+                ),
+              )
+            }
+          >
+            +
+          </button>
+        )}
         {ticks.map((t) => (
           <button
             key={t.top}
-            title="Show annotations"
+            title={markerTitle(t.items)}
             style={{ top: t.top }}
-            data-marker={t.id}
-            className="paper-pin"
-            onClick={() => onMarker?.(t.id)}
+            data-marker={t.items[0].id}
+            className={`paper-pin ${tone(t.items[0])} ${t.items.map((c) => traceClass(c.id)).join(' ')}`}
+            onMouseEnter={() => onHover?.(t.items.map((c) => c.id))}
+            onClick={() => onMarker?.(t.items[0].id, 'preview')}
           >
-            {t.count}
+            {t.items[0].ordinal}
+            {t.items.length > 1 && '+'}
           </button>
         ))}
         {error && <p className="warning">{error}</p>}

@@ -44,7 +44,7 @@
 .submission-list .md-compact {
   padding-top: 4px;
 }
-.preview-pane .page-sheet {
+.preview-pane > .page-sheet {
   padding-left: clamp(33px, 3vw, 66px);
 }
 .proof-card figure figcaption {
@@ -73,9 +73,204 @@
   margin: 0 0 6px;
   color: var(--red);
 }
-.monaco-editor .pin::after {
-  min-height: 10px;
-  min-width: 10px;
+:root {
+  --pin-ai: #7650df;
+  --pin-discussion: #c85b12;
+}
+:root[data-theme='dark'] {
+  --pin-ai: #ad99ff;
+  --pin-discussion: #fba363;
+}
+.ai,
+[data-tone='ai'] {
+  --pin: var(--pin-ai);
+}
+.discussion,
+[data-tone='discussion'] {
+  --pin: var(--pin-discussion);
+}
+.monaco-editor .pin,
+.monaco-editor .line-plus,
+.paper-add,
+.paper-pin,
+.annotation-index {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  flex: none;
+  border-radius: 7px 7px 7px 2px;
+  border: 1px solid var(--sheet);
+  background: var(--pin);
+  color: var(--sheet);
+  font:
+    700 10px/1 Geist,
+    sans-serif;
+  cursor: pointer;
+}
+.monaco-editor .line-plus,
+.paper-add {
+  font-size: 17px;
+  background: #6348e6;
+  color: white;
+}
+.paper-pin,
+.paper-add {
+  position: absolute;
+  left: 6px;
+  z-index: 3;
+}
+.pin:hover,
+.annotation-index:hover,
+.paper-pin:hover,
+.line-plus:hover,
+.paper-add:hover {
+  filter: brightness(1.1);
+  outline: 2px solid var(--pin, var(--accent));
+}
+.monaco-editor .anchor-rail {
+  border-left: 2px solid var(--pin);
+  opacity: 0.74;
+}
+.monaco-editor .note-strip {
+  background: color-mix(in srgb, var(--pin) 7%, transparent);
+  border-bottom: 1px dotted color-mix(in srgb, var(--pin) 65%, transparent);
+}
+.monaco-editor .focus-strip,
+.monaco-editor .passage-strip {
+  background: color-mix(in srgb, var(--pin, #539aff) 21%, transparent);
+  border-bottom: 2px solid var(--pin, #539aff);
+}
+.monaco-editor .note-strip.multi {
+  border-bottom: 0;
+}
+.comment.linked,
+.comment.chosen[data-tone],
+.pin-trail.linked {
+  border-color: var(--pin);
+  box-shadow:
+    inset 3px 0 var(--pin),
+    0 0 0 2px color-mix(in srgb, var(--pin) 16%, transparent);
+}
+.comment-head .icon {
+  padding: 2px;
+  color: var(--muted);
+}
+.comment-head .icon svg {
+  width: 15px;
+  height: 15px;
+}
+.comment-head .anchor b {
+  white-space: nowrap;
+  flex: none;
+}
+.comment-head .anchor {
+  flex: 1;
+  justify-content: flex-start;
+}
+.comment-head .grow {
+  flex: 0;
+}
+.inline-thread {
+  padding: 7px 3px;
+  cursor: auto;
+  overflow-wrap: anywhere;
+  font:
+    14px/1.45 Geist,
+    'Segoe UI',
+    sans-serif;
+}
+.inline-thread > .composer,
+.inline-thread > .comment {
+  margin: 0;
+  overflow: auto;
+  max-height: min(410px, 41vh);
+}
+.inline-thread .comment-head,
+.floating-note .comment-head {
+  background: var(--sheet);
+  position: sticky;
+  z-index: 1;
+  top: -12px;
+  padding-block: 6px;
+  margin-top: -6px;
+}
+.inline-thread .comment-actions {
+  position: sticky;
+  bottom: -12px;
+  background: var(--sheet);
+  padding-bottom: 7px;
+}
+.code-thread {
+  position: absolute;
+  z-index: 9;
+  top: -1000px;
+}
+.thread-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--soft);
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.thread-switch button {
+  font-size: 11px;
+  padding: 3px 7px;
+}
+.thread-switch button.on {
+  background: var(--tint);
+  color: var(--accent);
+}
+.floating-note {
+  resize: horizontal;
+  min-width: 300px;
+  max-width: min(610px, 90vw);
+  background: var(--sheet);
+}
+.floating-note:focus-within,
+.floating-note:hover {
+  z-index: 22;
+}
+.annotation-key {
+  font: 11px Geist;
+  position: relative;
+}
+.annotation-key summary,
+.annotation-key div > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.annotation-key summary svg {
+  width: 13px;
+  height: 13px;
+}
+.key-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: var(--pin);
+  border-radius: 50% 50% 50% 2px;
+}
+.annotation-key div {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  width: 300px;
+  right: -50px;
+  white-space: normal;
+  z-index: 22;
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--sheet);
+  color: var(--soft);
+  border: 1px solid var(--line);
+  box-shadow: var(--popup);
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
 }
 .markdown input[type='checkbox'] {
   vertical-align: middle;
