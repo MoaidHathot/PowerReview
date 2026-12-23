@@ -447,11 +447,11 @@ export function ReviewDialog({
           <button
             className="text-btn"
             onClick={() => {
-              agentCap(Math.max(maxAgents ?? chosen.max_agents, 160))
-              toolCap(Math.max(maxTools ?? chosen.max_tools, 320))
+              agentCap(Math.max(maxAgents ?? chosen.max_agents, 512))
+              toolCap(Math.max(maxTools ?? chosen.max_tools, 1024))
             }}
           >
-            Large review · at least 160 agent calls and 320 tool calls
+            Large review · at least 512 agent calls and 1024 tool calls
           </button>
           {(total !== chosen.seconds ||
             individual !== chosen.agent_seconds ||

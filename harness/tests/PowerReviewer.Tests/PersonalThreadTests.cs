@@ -97,7 +97,7 @@ public sealed class PersonalThreadTests : IReviewPublisher, IReviewModule, IAgen
         var snapshot = await _publisher.Reviews.PrepareReviewSnapshotAsync(Url);
         _subject = new(snapshot.Comparison, snapshot.Id,"Order","",[new("p1",_where,"return quantity != 0;")],[],
             new(){["workspace"]="default",["resource"]=id,["source"]=snapshot.Iteration.SourceCommit!,["iteration"]="2"});
-        var harness = new ReviewHarness(new(Path.Combine(_root,"runs")),new("test",new(),new(),"config"),[this],new VerifiedReview(),
+        var harness = new ReviewHarness(new(Path.Combine(_root,"runs")),new("test",new(MaxAgents:64, MaxTools:128),new(),"config"),[this],new VerifiedReview(),
             new Dictionary<string,IAgentRuntime>{{"copilot",this}},publisher:this);
         var report = await harness.Start(new(new("pr",Url),Delivery:DeliveryMode.Drafts)).Completion;
         Assert.Contains(harness.Open(report.RunId).Events(), e=>e.Kind=="service_wait");

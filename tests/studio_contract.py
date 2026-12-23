@@ -669,7 +669,7 @@ def recovery_contract(root, env):
                  processes={'test':[sys.executable,str(Path(__file__).resolve()),'--agent']})
     config=cfg/'powerreviewer.json'
     def configure(value):config.write_text(json.dumps(dict(profiles={'default':value})))
-    configure(profile)
+    configure({**profile,'budget':dict(max_agents=64,max_tools=128)})
     env=dict(env,XDG_DATA_HOME=str(work),XDG_CONFIG_HOME=str(work),STUDIO_RECOVERY_TEST=str(work))
     doc=work/'Resume.md';original='# First\nRead the source\n\n# Second\nCheck results.\n'
     doc.write_text(original)
@@ -705,6 +705,7 @@ def recovery_contract(root, env):
         second=wait_job(d,key)
         assert second['state']=='complete' and second['attempt']==2 and second['run']==first['run'],second
         assert second['progress']['restored']==2 and second['seconds']==7200 and second['agent_seconds']==2400,second
+        assert (second['max_agents'],second['max_tools'])==(64,128)
         assert len(d.request('runs',url=address))==1
         calls=(work/'calls.txt').read_text().splitlines()
         assert calls.count('plan')==calls.count('slice-1')==1 and calls.count('whole')==2,calls
@@ -760,6 +761,8 @@ def main():
         d=Desk(env)
         try:
             init=d.request('init');assert init['settings']['concurrency']==1
+            defaults=next(p for p in init['profiles'] if p['name']=='default')
+            assert (defaults['max_agents'],defaults['max_tools'],defaults['parallelism'])==(256,512,3)
             assert 'calendar: Set STUDIO_FAKE_TENANT first.' in d.request('connection_checks')
             assert len(init['sources'])==2
             connected=d.request('connect',id='zakira-replay')

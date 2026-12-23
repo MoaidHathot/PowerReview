@@ -31,11 +31,17 @@ public sealed class ReviewerHost : IAsyncDisposable
         if (Matches(candidate)) return candidate;
         var defaults = new Budget();
         var budget = candidate.Budget ?? defaults;
-        if (header.Execution is { } saved)
-        {
-            var pinned = candidate with { Budget = budget with { Seconds = saved.Seconds, AgentSeconds = saved.AgentSeconds } };
-            if (Matches(pinned)) return pinned;
-        }
+        var saved = header.Execution;
+        var original = budget with { Seconds = saved?.Seconds ?? budget.Seconds, AgentSeconds = saved?.AgentSeconds ?? budget.AgentSeconds };
+        var pinned = candidate with { Budget = original };
+        if (Matches(pinned)) return pinned;
+        // A higher default must neither invalidate an old run nor increase its
+        // allowance. Only accept a reconstruction matching the original hash.
+        var prior = candidate with { Budget = original with {
+            MaxAgents = Math.Min(original.MaxAgents, saved?.MaxAgents ?? 64),
+            MaxTools = Math.Min(original.MaxTools, saved?.MaxTools ?? 128)
+        } };
+        if (Matches(prior)) return prior;
         // An omitted budget is equivalent only when every non-clock limit is
         // still the default. In particular, never relax tool or agent caps.
         if ((budget with { Seconds = defaults.Seconds, AgentSeconds = defaults.AgentSeconds }) != defaults) return null;
@@ -90,7 +96,7 @@ public sealed class ReviewerHost : IAsyncDisposable
         }
         var fingerprint = ConfigurationId(profile, interactiveAgent);
         var options = new HarnessOptions(profile.Reviewer ?? $"PowerReviewer/{request.Profile}", profile.Budget ?? new(),
-            profile.Agents ?? [], fingerprint, profile.Retries);
+            profile.Agents ?? [], fingerprint, profile.Retries, ImplicitBudget: profile.Budget == null);
         Harness = new(store, options, [new WithReferences(module, profile.References ?? [])], new VerifiedReview(profile.Strategy, legacyPlanning: legacyPlanning),
             runtimes, providers, Pr, hooks);
     }

@@ -68,6 +68,14 @@ public sealed class ReviewHarness : IReviewHarness
         using var writer = run.Acquire();
         var header = run.Header;
         var request = header.Request;
+        // An omitted profile budget has the same fingerprint across upgrades.
+        // Pin cumulative allowances even when newer defaults have increased.
+        var original = header.Execution;
+        var b = options.Budget;
+        options = options with { Budget = b with {
+            MaxAgents = Math.Min(b.MaxAgents, original?.MaxAgents ?? (options.ImplicitBudget ? 64 : b.MaxAgents)),
+            MaxTools = Math.Min(b.MaxTools, original?.MaxTools ?? (options.ImplicitBudget ? 128 : b.MaxTools))
+        } };
         if (header.ConfigurationId != _options.ConfigurationId || header.Reviewer != _options.Reviewer)
             throw new InvalidOperationException("Reviewer configuration changed. Start a new run or replay the original.");
         if (run.Has("report")) return run.Report;
