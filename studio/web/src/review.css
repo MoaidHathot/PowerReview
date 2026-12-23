@@ -543,3 +543,49 @@
   color: #210f01 !important;
   background-color: #ff983b !important;
 }
+.live-bar,
+.live-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.live-bar {
+  padding: 4px 16px;
+  min-height: 28px;
+  background: var(--sheet);
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+  flex-wrap: wrap;
+}
+.live-bar button {
+  padding: 3px 6px;
+  font-size: 11.5px;
+  color: var(--accent);
+}
+.live-bar button svg {
+  width: 13px;
+  height: 13px;
+}
+.live-bar .crop {
+  flex: 1;
+}
+.live-state {
+  color: var(--muted);
+  gap: 6px;
+  white-space: nowrap;
+}
+.live-state i {
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.live-state.live {
+  color: var(--green);
+}
+.live-state.throttled {
+  color: var(--red);
+}
+.live-state.refreshing {
+  color: var(--accent);
+}

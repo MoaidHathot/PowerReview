@@ -67,6 +67,7 @@ import { Assistant, ProofDialog, type Proof } from './assistant'
 import { Submission } from './publication'
 import { JobSummary, RunLimits, when } from './progress'
 import { ThreadDecisions } from './thread-decisions'
+import { LiveBar, useLiveReview } from './live-review'
 import { Mentions, useDirectory } from './mentions'
 import { Vote } from './inbox-actions'
 
@@ -217,6 +218,7 @@ export default function Cockpit({
     }
   }, [runId, board, initial.reportId, panel, right, chat, jobs])
   const install = (v: View) => setView((prev) => (prev.session.revision > v.session.revision ? prev : v))
+  const liveReview = useLiveReview(url, view, setup.settings, busy, install)
   const load = async () => {
     try {
       const v = await api('session', { url, revision: doc ? undefined : s.revision })
@@ -532,11 +534,14 @@ export default function Cockpit({
   async function refresh() {
     wait(true)
     try {
-      install(await api('refresh', { url }))
-      setWarning(undefined)
+      const updated = await api<View>('refresh', { url })
+      install(updated)
+      liveReview.updated(updated)
+      setWarning(updated.warning)
       bump((x) => x + 1)
-      notify('Review updated')
+      notify(updated.warning || 'Review updated', !!updated.warning)
     } catch (e) {
+      liveReview.failed(String(e))
       report(e)
     } finally {
       wait(false)
@@ -843,8 +848,14 @@ export default function Cockpit({
         >
           <Bookmark fill={view.saved ? 'currentColor' : 'none'} />
         </button>
-        <button title="Refresh review" className="icon" disabled={busy} onClick={refresh}>
+        <button
+          title="Refresh review · F5"
+          className={local ? 'icon' : 'outline'}
+          disabled={busy}
+          onClick={refresh}
+        >
           <RefreshCw className={busy ? 'spin' : ''} />
+          {!local && 'Refresh PR'}
         </button>
         <button
           className="outline accent"
@@ -902,6 +913,21 @@ export default function Cockpit({
         {local && <span className="badge">Local only</span>}
       </div>
       {warning && <div className="warning">{warning}</div>}
+      {!local && (
+        <LiveBar
+          live={liveReview}
+          refresh={refresh}
+          details={() => selectPanel('Details')}
+          go={(id) => {
+            const target = comments.find((c) => c.id === `thread:${id}`)
+            if (target) {
+              selectPanel('Discuss')
+              only(false)
+              navigate(target)
+            } else notify('Return to the latest comparison to view this discussion.')
+          }}
+        />
+      )}
       {progressJob && <JobSummary job={progressJob} open={() => track(progressJob.id)} />}
       <div className={'workspace ' + (!left ? 'no-left ' : '') + (!right ? 'no-right' : '')}>
         {left && (

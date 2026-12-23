@@ -394,6 +394,42 @@ public class ReviewServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ActiveReviewPollsOnlyThreadsAndPreservesQuietRevisionsAndConcurrentEdits()
+    {
+        var saved = CreateAndSaveSession();
+        saved.LocalIdentity = new() { Id = "me" };
+        saved.Threads.Items[0].Comments[0].Author.Id = "me";
+        saved.Threads.Items[0].Comments[0].ThreadId = 101;
+        _store.Save(saved);
+        var provider = new FakeProvider { Threads = saved.Threads.Items, PullRequest = new() { Id = 42, Reviewers = [new() { Id="me",Vote=10 }] } };
+        var service = CreateService(provider);
+        await service.CheckActivityAsync(TestPrUrl,true,false);
+        long revision = _store.Load(saved.Id)!.Revision;
+        var quiet = await service.CheckActivityAsync(TestPrUrl,true,false);
+        Assert.False(quiet.Changed);
+        Assert.Equal(revision,_store.Load(saved.Id)!.Revision);
+        provider.Threads[0].Comments.Add(new() { Id=2,ThreadId=101,Author=new(){Id="other"},Body="Done." });
+        provider.Threads[0].Status = ThreadStatus.Fixed;
+        var update = await service.CheckActivityAsync(TestPrUrl,true,false);
+        Assert.Equal([101],update.Comments);
+        Assert.Equal([101],update.Resolved);
+        Assert.Single(_store.Load(saved.Id)!.Threads.Unread!.ReplyToHuman);
+        Assert.Equal(3,provider.GetThreadsCalls);
+        Assert.Equal(0,provider.GetPullRequestCalls);
+        Assert.Equal(0,provider.GetChangedFilesCalls);
+        var votes = await service.CheckActivityAsync(TestPrUrl,false,true);
+        Assert.True(votes.ReviewersChanged);
+        Assert.Equal(3,provider.GetThreadsCalls);
+        Assert.Equal(VoteValue.Approve,_store.Load(saved.Id)!.Vote);
+        provider.BeforeThreads = ()=>_sessionService.CreateDraft(saved.Id,new(){Body="Concurrent edit"});
+        provider.Threads.Clear();
+        Assert.True((await service.CheckActivityAsync(TestPrUrl,true,false)).Superseded);
+        var result = _store.Load(saved.Id)!;
+        Assert.Single(result.DraftOperations);
+        Assert.Equal(3,result.Threads.Items.Count);
+    }
+
+    [Fact]
     public async Task ApprovedDiscussionDecisionChecksTheExchangeBeforeAnyRemoteWrite()
     {
         var session = CreateAndSaveSession();

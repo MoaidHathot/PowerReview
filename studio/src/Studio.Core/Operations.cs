@@ -56,6 +56,7 @@ public sealed partial class StudioDesk
                     return new { unchanged = true };
                 return View(Url(), false);
             case "refresh": return await OpenViewAsync(Url(), true, ct);
+            case "activity": return await ActivityAsync(Url(),ct);
             case "save":
                 var address = Flag(p, "value") ? await EnsureAsync(Url(), false, ct) : Url();
                 return _files.Change<Dictionary<string, Visit>>("visits", [], visits =>

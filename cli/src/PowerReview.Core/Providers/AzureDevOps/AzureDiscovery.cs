@@ -102,6 +102,9 @@ public sealed partial class AzDoProvider
     internal Task<AzDoApiModels.PullRequestResponse> DetailsAsync(int id, CancellationToken ct) =>
         GetAsync<AzDoApiModels.PullRequestResponse>($"/pullrequests/{id}", ct: ct);
 
+    // Poll reviewer votes and status without expanding work items or fetching files.
+    internal async Task<PullRequest> SummaryAsync(int id, CancellationToken ct) => MapPullRequest(await DetailsAsync(id, ct));
+
     internal async Task<string> ReadBlobAsync(string? id, int limit, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(id) || id.All(c => c == '0')) return "";

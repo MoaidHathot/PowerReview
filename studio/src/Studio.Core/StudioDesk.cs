@@ -24,6 +24,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private readonly ReviewerApi _api;
     private readonly ReviewQueue _queue;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _opening = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string,(DateTimeOffset Threads,DateTimeOffset Metadata)> _activity = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _turns = [];
     private readonly Lock _documents = new();
     private readonly SemaphoreSlim _refresh = new(1);
@@ -316,6 +317,36 @@ public sealed partial class StudioDesk : IAsyncDisposable
             warning, comparison = ReviewService.ComparisonId(s), saved = _files.Visits.GetValueOrDefault(url)?.Saved == true };
     }
 
+    private async Task<object> ActivityAsync(string url, CancellationToken ct)
+    {
+        var gate = _opening.GetOrAdd(url, _ => new(1));
+        if (!await gate.WaitAsync(0,ct)) return new { skipped = true };
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var last = _activity.GetValueOrDefault(url);
+            DateTimeOffset Next() => new[] {
+                Settings.DiscussionSeconds is > 0 and var d ? last.Threads.AddSeconds(d) : DateTimeOffset.MaxValue,
+                Settings.MetadataSeconds is > 0 and var m ? last.Metadata.AddSeconds(m) : DateTimeOffset.MaxValue
+            }.Min();
+            var threads = Settings.DiscussionSeconds is > 0 && (now - last.Threads).TotalSeconds >= Settings.DiscussionSeconds;
+            var metadata = Settings.MetadataSeconds is > 0 && (now - last.Metadata).TotalSeconds >= Settings.MetadataSeconds;
+            if (!threads && !metadata) return new { skipped = true, nextCheck = Next() };
+            if (AzureTraffic.Snapshot().PausedUntil is { } pause) return new { pausedUntil = pause };
+            using var background = AzureTraffic.DiscoveryScope();
+            _activity[url] = last = (threads ? now : last.Threads, metadata ? now : last.Metadata);
+            try
+            {
+                var activity = await Reviews.CheckActivityAsync(url,threads,metadata,ct);
+                return new { activity, threads, metadata, nextCheck = Next(), view = activity.Changed ? View(url,false) : null,
+                    pausedUntil = AzureTraffic.Snapshot().PausedUntil };
+            }
+            catch (HttpRequestException) when (AzureTraffic.Snapshot().PausedUntil != null)
+            { return new { pausedUntil = AzureTraffic.Snapshot().PausedUntil }; }
+        }
+        finally { gate.Release(); }
+    }
+
     private async Task<object> OpenViewAsync(string url, bool refresh, CancellationToken ct)
     {
         if (IsDocument(url))
@@ -324,8 +355,20 @@ public sealed partial class StudioDesk : IAsyncDisposable
             return View(url, true);
         }
         var existing = Reviews.GetSession(url)?.Session;
-        var auto = existing is { LocalReview: null } && Settings.RefreshMinutes > 0;
-        try { return View(await EnsureAsync(url, refresh || auto, ct), true); }
+        var auto = existing is { LocalReview: null } && (Settings.DiscussionSeconds > 0 || Settings.MetadataSeconds > 0);
+        try
+        {
+            var address = await EnsureAsync(url, refresh || auto, ct);
+            string? warning = null;
+            if (UrlParser.DetectProvider(address) == ProviderType.AzDo && (refresh || auto || existing == null))
+            {
+                var current = Session(address);
+                if (current.Threads.SyncedAt == null || existing != null && current.Threads.SyncedAt == existing.Threads.SyncedAt)
+                    warning = "Showing cached discussions. Refresh PR to retry the Azure update.";
+                else _activity[address] = (DateTimeOffset.UtcNow,DateTimeOffset.UtcNow);
+            }
+            return View(address,true,warning);
+        }
         catch (Exception ex) when (auto && !refresh && !ct.IsCancellationRequested && ex is not OutOfMemoryException)
         {
             return View(existing!.PullRequest.Url, false, "Showing saved version. Refresh failed: " + ex.Message);

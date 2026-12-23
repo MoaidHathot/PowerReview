@@ -5,9 +5,10 @@ namespace PowerReviewer.Studio;
 
 public sealed record Defaults(string? Workspace = null, string[]? Projects = null, int Concurrency = 2,
     int RefreshMinutes = 5, string? ReviewerConfig = null, string? OpenCodeConfig = null, string[]? Connections = null,
-    Dictionary<string, string>? Repositories = null, string? Theme = null, InboxRepositories? InboxRepositories = null);
+    Dictionary<string, string>? Repositories = null, string? Theme = null, InboxRepositories? InboxRepositories = null,
+    int? DiscussionSeconds = null, int? MetadataSeconds = null);
 public sealed record Preferences(string[] Projects, int Concurrency, int RefreshMinutes, string[] Connections, string Theme,
-    InboxRepositories? InboxRepositories = null);
+    InboxRepositories? InboxRepositories = null, int? DiscussionSeconds = null, int? MetadataSeconds = null);
 
 // Studio's inbox is a view over shared PowerReview discovery and saved sessions.
 // Keys include the project and organization (or the full Azure Server collection).
@@ -87,7 +88,18 @@ public sealed class StudioFiles
             Math.Clamp(Defaults.RefreshMinutes, 0, 1440), Defaults.Connections ?? Reviewer.OpenCodeServers ?? PowerReview.Harness.Sources.OpenCodeSources.Known,
             Defaults.Theme ?? "light"));
         // Preferences written by earlier releases inherit the new setting from studio.json.
-        Settings = saved with { InboxRepositories = saved.InboxRepositories ?? Defaults.InboxRepositories ?? new() };
+        Settings = Effective(saved);
+    }
+
+    private Preferences Effective(Preferences value)
+    {
+        // Preserve explicitly offline workspaces from versions without live polling.
+        var discussion = value.DiscussionSeconds ?? Defaults.DiscussionSeconds ?? (value.RefreshMinutes == 0 ? 0 : 60);
+        var metadata = value.MetadataSeconds ?? Defaults.MetadataSeconds ?? (value.RefreshMinutes == 0 ? 0 : 180);
+        if (discussion != 0 && discussion is < 30 or > 86400 || metadata != 0 && metadata is < 60 or > 86400)
+            throw new ArgumentException("Use 0 to disable live checks, or 30–86400 seconds for discussions and 60–86400 for metadata.");
+        return value with { InboxRepositories = value.InboxRepositories ?? Defaults.InboxRepositories ?? new(),
+            DiscussionSeconds = discussion, MetadataSeconds = metadata };
     }
 
     public Preferences Set(Preferences settings, Defaults? defaults = null)
@@ -98,10 +110,12 @@ public sealed class StudioFiles
             throw new ArgumentException("Enter projects as organization/project or https://server/collection/project.");
         lock (_gate)
         {
-            settings = settings with { InboxRepositories = settings.InboxRepositories ?? Settings.InboxRepositories };
+            settings = Effective(settings with { InboxRepositories = settings.InboxRepositories ?? Settings.InboxRepositories,
+                DiscussionSeconds = settings.DiscussionSeconds ?? Settings.DiscussionSeconds,
+                MetadataSeconds = settings.MetadataSeconds ?? Settings.MetadataSeconds });
             if (defaults != null) SaveConfig(defaults with { Projects = settings.Projects, Concurrency = settings.Concurrency,
                 RefreshMinutes = settings.RefreshMinutes, Connections = settings.Connections, Theme = settings.Theme,
-                InboxRepositories = settings.InboxRepositories });
+                InboxRepositories = settings.InboxRepositories, DiscussionSeconds = settings.DiscussionSeconds, MetadataSeconds = settings.MetadataSeconds });
             Write("preferences", settings);
             return Settings = settings;
         }

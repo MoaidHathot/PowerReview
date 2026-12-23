@@ -748,6 +748,32 @@ export function SettingsDialog({
                 />
               </label>
             </div>
+            <div className="fields">
+              <label>
+                Open PR discussions · seconds
+                <input
+                  type="number"
+                  min="0"
+                  max="86400"
+                  value={config.discussion_seconds}
+                  onChange={(e) => edit({ discussion_seconds: +e.target.value })}
+                />
+              </label>
+              <label>
+                Votes & iterations · seconds
+                <input
+                  type="number"
+                  min="0"
+                  max="86400"
+                  value={config.metadata_seconds}
+                  onChange={(e) => edit({ metadata_seconds: +e.target.value })}
+                />
+              </label>
+            </div>
+            <small>
+              Only the active PR is watched. Minimum 30s for discussions and 60s for votes and iterations. Use 0
+              to disable either check.
+            </small>
             <label>
               Azure DevOps projects · one organization/project per line
               <textarea

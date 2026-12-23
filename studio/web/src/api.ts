@@ -72,6 +72,8 @@ export type Settings = {
   inbox_repositories: InboxRepositories
   concurrency: number
   refresh_minutes: number
+  discussion_seconds: number
+  metadata_seconds: number
   theme: string
   connections: string[]
 }
