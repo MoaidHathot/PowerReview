@@ -3,10 +3,10 @@ import {
   ArchiveX,
   Check,
   CircleCheck,
+  ExternalLink,
   GripHorizontal,
   History,
   Link,
-  MapPin,
   Minus,
   Plus,
   PanelRightOpen,
@@ -16,12 +16,13 @@ import {
   Sparkles,
   ThumbsUp,
 } from 'lucide-react'
-import { ago, nameOf, pretty, type Anchor, type Comment, type Chat, type View } from './api'
+import { ago, external, nameOf, pretty, type Anchor, type Comment, type Chat, type View } from './api'
+import { MentionInput } from './mentions'
 import { Avatar } from './ui'
 import { Markdown } from './markdown'
 import { annotationTitle, lines, tone } from './annotations'
 
-export function commentsFor(view: View, positions?: any[]): Comment[] {
+export function commentsFor(view: View, positions?: any[], destination?: number): Comment[] {
   const s = view.session,
     me = s.local_identity?.id,
     unread = s.threads.unread || s.threads.last_deltas || {}
@@ -37,6 +38,7 @@ export function commentsFor(view: View, positions?: any[]): Comment[] {
     .map((t: any) => {
       const first = t.comments.find((c: any) => !c.is_deleted)
       const left = t.line_start == null && t.left_line_start != null
+      const mapped = t.tracking?.tracked_iteration || t.tracking?.original_iteration
       return {
         id: `thread:${t.id}`,
         kind: 'thread',
@@ -52,9 +54,10 @@ export function commentsFor(view: View, positions?: any[]): Comment[] {
         when: t.updated_at || first?.created_at,
         status: t.status,
         unread: any.has(t.id),
+        stale: !!mapped && mapped !== (destination || s.iteration.id),
         toMe: toMe.has(t.id),
         draftId: own.get(t.id),
-        mine: (!!me && first?.author.id === me) || own.has(t.id),
+        mine: (!!me && first?.author.id?.toLowerCase() === me.toLowerCase()) || own.has(t.id),
       }
     })
     .sort(
@@ -170,18 +173,13 @@ export function Composer({
       {preview ? (
         <Markdown source={body} discussion />
       ) : (
-        <textarea
-          autoFocus
-          rows={4}
-          placeholder="Leave a note…   Markdown supported"
+        <MentionInput
           value={body}
-          onChange={(e) => {
-            if (memory) memory.text = e.target.value
-            set(e.target.value)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save()
-            if (e.key === 'Escape') close()
+          save={save}
+          close={close}
+          change={(text) => {
+            if (memory) memory.text = text
+            set(text)
           }}
         />
       )}
@@ -196,6 +194,9 @@ export function Composer({
 }
 
 export type CardActions = {
+  collapsed: Set<string>
+  minimize: (id: string, value: boolean) => void
+  mineOnly: boolean
   memory: Map<string, CardMemory>
   inline: (c: Comment) => void
   hovered: string[]
@@ -226,8 +227,8 @@ export function Card({
 }) {
   const memory = a.memory.get(c.id) ?? {}
   a.memory.set(c.id, memory)
+  const minimized = a.collapsed.has(c.id)
   const [mode, setMode] = useState(memory.mode || ''),
-    [minimized, minimize] = useState(false),
     [expanded, expand] = useState<boolean>()
   const showReplies = expanded ?? (inline || selected || !!c.unread)
   function set(next: string) {
@@ -242,7 +243,21 @@ export function Card({
     ready = draft && c.status === 'pending',
     local = a.view.document
   const identity = a.view.session.local_identity?.id
-  const messages = thread ? d.comments.filter((item: any) => !item.is_deleted) : []
+  const messages = thread
+    ? d.comments.filter(
+        (item: any) =>
+          !item.is_deleted &&
+          (!a.mineOnly || (identity && item.author.id?.toLowerCase() === identity.toLowerCase())),
+      )
+    : []
+  const root = thread && a.mineOnly ? messages[0] : undefined
+  const threadId = thread ? d.id : d.thread_id
+  const showInAzure = (commentId?: number) => {
+    const url = new URL(a.view.session.pull_request.url)
+    url.searchParams.set('discussionId', String(threadId))
+    if (commentId) url.searchParams.set('commentId', String(commentId))
+    external(url.href)
+  }
   const history = draft ? d : c.draftId ? a.view.session.draft_operations[c.draftId] : undefined
   const talk = () =>
     a.ask({
@@ -293,7 +308,8 @@ export function Card({
         (selected && !a.hovered.length ? 'chosen ' : '') +
         (ready ? 'approved ' : '') +
         (c.ai ? 'machine ' : '') +
-        (a.hovered.includes(c.id) ? 'linked ' : '')
+        (a.hovered.includes(c.id) ? 'linked ' : '') +
+        (minimized ? ' minimized' : '')
       }
       data-comment={c.id}
       data-tone={tone(c)}
@@ -331,18 +347,18 @@ export function Card({
         <span className={'badge ' + (ready ? 'teal' : c.stale ? 'coral' : c.ai ? 'violet' : '')}>
           {c.stale ? 'Outdated' : ready ? 'Approved' : local && draft ? 'Note' : pretty(c.status)}
         </span>
-        {detached && (
+        {!inline && (
           <button
             className="icon"
             title={minimized ? 'Expand comment' : 'Minimize comment'}
-            onClick={() => minimize(!minimized)}
+            onClick={() => a.minimize(c.id, !minimized)}
           >
             {minimized ? <Plus /> : <Minus />}
           </button>
         )}
         {detached ? (
           <button className="icon" title="Return to panel" onClick={() => a.detach(c, -1, -1)}>
-            <MapPin />
+            <PanelRightOpen />
           </button>
         ) : (
           <button
@@ -362,15 +378,31 @@ export function Card({
           </button>
         )}
       </div>
+      {minimized && (
+        <button className="compact-thread crop" onClick={() => a.minimize(c.id, false)}>
+          {root?.author.name || c.author} · {root?.body || c.title || c.body}
+        </button>
+      )}
       {!minimized && (
         <>
           <div className="byline">
-            <Avatar size={24} name={c.author} ai={c.ai} />
-            <b className="crop">{c.author}</b>
+            <Avatar size={24} name={root?.author.name || c.author} ai={c.ai} />
+            <b className="crop">{root?.author.name || c.author}</b>
             {c.ai && <span className="ai-label">AI</span>}
             {c.private && <span className="badge">Private</span>}
             <span className="grow" />
-            <time>{ago(c.when)}</time>
+            <time title={new Date(root?.created_at || c.when || '').toLocaleString()}>
+              {ago(root?.created_at || c.when)}
+            </time>
+            {threadId && !local && (
+              <button
+                className="small"
+                title="Show in Azure DevOps"
+                onClick={() => showInAzure(messages[0]?.id)}
+              >
+                <ExternalLink />
+              </button>
+            )}
             {history?.original_body && (
               <button className="small" onClick={() => set(mode === 'history' ? '' : 'history')}>
                 <History />
@@ -386,7 +418,21 @@ export function Card({
           )}
           {!!c.roles?.length && <small>Investigated by {c.roles.join(' · ')}</small>}
           {c.title && <strong className="card-title">{c.title}</strong>}
-          {c.body && <Markdown source={c.body} discussion />}
+          {thread && c.stale && (
+            <small className="red">
+              Original v{d.tracking?.original_iteration} position · refresh to track the latest lines
+            </small>
+          )}
+          {thread && d.tracking?.original_iteration && !c.stale && (
+            <small>
+              v{d.tracking.original_iteration}
+              {d.tracking.tracked_iteration && d.tracking.tracked_iteration !== d.tracking.original_iteration
+                ? ` → v${d.tracking.tracked_iteration}`
+                : ''}{' '}
+              · {new Date(d.published_at || c.when).toLocaleString()}
+            </small>
+          )}
+          {c.body && <Markdown source={root?.body || c.body} discussion />}
           {mode === 'history' && (
             <div className="revisions">
               <b>Original</b>
@@ -425,7 +471,14 @@ export function Card({
                   <Avatar size={22} name={m.author.name} />
                   <b>{m.author.name}</b>
                   <span className="grow" />
-                  <time>{ago(m.created_at)}</time>
+                  <time title={new Date(m.created_at).toLocaleString()}>{ago(m.created_at)}</time>
+                  <button
+                    className="small"
+                    title="Show reply in Azure DevOps"
+                    onClick={() => showInAzure(m.id)}
+                  >
+                    <ExternalLink />
+                  </button>
                   {reaction(m)}
                 </div>
                 <Markdown source={m.body} discussion />

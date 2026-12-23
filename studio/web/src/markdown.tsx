@@ -1,4 +1,5 @@
-import { useEffect, useState, useRef, useLayoutEffect, useMemo } from 'react'
+import { useEffect, useState, useRef, useLayoutEffect, useMemo, useContext } from 'react'
+import { Mentions, renderMentions } from './mentions'
 import { createPortal } from 'react-dom'
 import { lineStarts } from './reading-position'
 import DOMPurify from 'dompurify'
@@ -68,7 +69,7 @@ type Props = {
   selection?: Anchor
   focus?: Comment
   onSelect?: (s: Anchor, where: Locate) => void
-  onMarker?: (id: string, surface: Surface) => void
+  onMarker?: (id: string, surface: Surface, group?: string[]) => void
   onCreate?: (s: Anchor) => void
   onReady?: (el: HTMLElement | null) => void
   onJump?: () => void
@@ -97,10 +98,13 @@ export function Markdown({
   const root = useRef<HTMLDivElement>(null),
     [ticks, save] = useState<{ items: Comment[]; top: number }[]>([])
   const [mount, setMount] = useState<HTMLDivElement>()
+  const directory = useContext(Mentions)
+  const people = discussion && source.includes('@') ? directory?.people : undefined
   const starts = useMemo(() => lineStarts(source), [source])
   const [plus, setPlus] = useState<{ line: number; top: number }>()
   const { value: html, error } = useLoad(async () => {
-    const fragment = DOMPurify.sanitize(await api<string>('markdown', { text: source, discussion }), {
+    const text = discussion ? source.replace(/@<([\da-f-]{36})>/gi, '@&lt;$1&gt;') : source
+    const fragment = DOMPurify.sanitize(await api<string>('markdown', { text, discussion }), {
       ...(discussion
         ? {
             ALLOWED_TAGS: [
@@ -172,6 +176,7 @@ export function Markdown({
       RETURN_DOM_FRAGMENT: true,
     })
     if (!fragment) return ''
+    if (discussion) renderMentions(fragment, people)
     for (const checkbox of fragment.querySelectorAll('input')) {
       checkbox.type = 'checkbox'
       checkbox.disabled = true
@@ -205,7 +210,7 @@ export function Markdown({
     const box = document.createElement('div')
     box.append(fragment)
     return box.innerHTML
-  }, [source, url, version, file, discussion])
+  }, [source, url, version, file, discussion, people])
   // Replacing the rendered tree on every cursor/hover change invalidates the
   // browser selection, highlight ranges, scroll anchors and open inline replies.
   const markup = useMemo(() => ({ __html: html || '' }), [html])
@@ -291,6 +296,11 @@ export function Markdown({
         pins = new Map<number, { items: Comment[]; top: number }>()
       const marks: ((Anchor & { id?: string }) | Comment)[] =
         selection?.origin === 'source' ? [...comments, selection] : comments
+      const pin = (top: number, c: Comment) => {
+        const existing = [...pins.values()].find((p) => Math.abs(p.top - top) < 18)
+        if (existing) existing.items.push(c)
+        else pins.set(top, { items: [c], top })
+      }
       for (const c of marks) {
         if (!c.start || ('stale' in c && c.stale) || c.side !== 'right') continue
         const from = offset(source, starts, c.start, c.col_start || 1),
@@ -317,11 +327,16 @@ export function Markdown({
             const top = Math.round(
               r.getBoundingClientRect().top - box.parentElement!.getBoundingClientRect().top,
             )
-            const existing = [...pins.values()].find((p) => Math.abs(p.top - top) < 18)
-            if (existing) existing.items.push(c)
-            else pins.set(top, { items: [c], top })
+            pin(top, c)
             first = false
           }
+        }
+        // Empty lines, table separators, Markdown delimiters and other hidden
+        // source spans have no rendered glyph. Pin the gap, not unrelated text.
+        if (first && 'kind' in c) {
+          const next = leaves.find((leaf) => leaf.start >= from)
+          const y = next?.el.getBoundingClientRect().top ?? box.getBoundingClientRect().bottom
+          pin(Math.max(0, Math.round(y - box.parentElement!.getBoundingClientRect().top - 12)), c)
         }
       }
       const css = CSS as any,
@@ -467,7 +482,13 @@ export function Markdown({
             data-marker={t.items[0].id}
             className={`paper-pin ${tone(t.items[0])} ${t.items.map((c) => traceClass(c.id)).join(' ')}`}
             onMouseEnter={() => onHover?.(t.items.map((c) => c.id))}
-            onClick={() => onMarker?.(t.items[0].id, 'preview')}
+            onClick={() =>
+              onMarker?.(
+                t.items[0].id,
+                'preview',
+                t.items.map((c) => c.id),
+              )
+            }
           >
             {t.items[0].ordinal}
             {t.items.length > 1 && '+'}

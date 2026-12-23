@@ -362,6 +362,8 @@ public sealed partial class AzDoProvider : IProvider
             IsDeleted = raw.IsDeleted,
             PublishedAt = raw.PublishedDate,
             UpdatedAt = raw.LastUpdatedDate,
+            Identities = raw.Identities?.Where(p => !string.IsNullOrWhiteSpace(p.Value?.Id))
+                .ToDictionary(p => p.Key, p => new PersonIdentity { Id = p.Value.Id, Name = p.Value.DisplayName ?? "", UniqueName = p.Value.UniqueName }),
         };
 
         // Thread context (file location)

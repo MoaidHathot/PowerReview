@@ -32,6 +32,7 @@ import {
   WrapText,
   Braces,
   SquareSplitHorizontal,
+  Search,
   Info,
   ChevronsUpDown,
 } from 'lucide-react'
@@ -65,6 +66,8 @@ import { Markdown } from './markdown'
 import { Assistant, ProofDialog, type Proof } from './assistant'
 import { Submission } from './publication'
 import { JobSummary } from './progress'
+import { Mentions, useDirectory } from './mentions'
+import { Vote } from './inbox-actions'
 
 type Props = {
   url: string
@@ -142,8 +145,11 @@ export default function Cockpit({
     [text, search] = useState(''),
     [collapsed, toggle] = useState<string[]>([])
   const [fileFilter, filterFiles] = useState('All')
-  const [inline, expand] = useState<{ id: string; surface: Surface }>()
+  const [inline, expand] = useState<{ id: string; surface: Surface; group?: string[] }>()
   const [hovered, highlight] = useState<string[]>([])
+  const [minimized, minimize] = useState<Set<string>>(new Set())
+  const [stack, stackCards] = useState<string[]>([])
+  const directory = useDirectory(view)
   const [jump, requestJump] = useState<string>()
   const sourceHover = useRef(false)
   const hoverTimer = useRef<number | undefined>(undefined)
@@ -310,6 +316,7 @@ export default function Cockpit({
     }
   }, [url, file, from, to, available, s?.iteration.source_commit, s?.iteration.target_commit])
   function choose(path: string) {
+    stackCards([])
     fileSet(path)
     focus('')
     expand(undefined)
@@ -321,7 +328,7 @@ export default function Cockpit({
     wrapping(of(path) || doc)
   }
   const comments = useMemo<Comment[]>(() => {
-    const all = commentsFor(view, compare ? positions : undefined)
+    const all = commentsFor(view, compare ? positions : undefined, to)
     const links = new Map<string, Pick<Comment, 'finding' | 'roles' | 'profile' | 'run'>>()
     for (const r of runs)
       for (const [finding, origin] of Object.entries(r.origins)) {
@@ -337,7 +344,7 @@ export default function Cockpit({
         item.run = op.origin.execution_id
     }
     return all
-  }, [view, runs, positions, compare])
+  }, [view, runs, positions, compare, to])
   const findings = useMemo<Comment[]>(
     () =>
       board?.report?.run_id === runId
@@ -396,6 +403,16 @@ export default function Cockpit({
         (filter === 'Other replies' && c.unread && !c.toMe) ||
         (filter === 'Resolved' && closed.includes(c.status)) ||
         (filter === 'My threads' && c.kind === 'thread' && c.mine) ||
+        (filter === 'My comments' &&
+          (c.kind === 'draft'
+            ? !c.ai && ['comment', 'reply'].includes(c.raw.operation_type)
+            : c.kind === 'thread' &&
+              c.raw.comments.some(
+                (m: any) =>
+                  !m.is_deleted &&
+                  s.local_identity?.id &&
+                  m.author.id?.toLowerCase() === s.local_identity.id.toLowerCase(),
+              ))) ||
         (filter === 'My resolved' && c.mine && closed.includes(c.status)) ||
         (filter === 'Won’t fix' && c.status === 'wont_fix') ||
         (filter === 'Unresolved' && ['active', 'pending'].includes(c.status) && c.kind === 'thread') ||
@@ -405,6 +422,7 @@ export default function Cockpit({
   visible.sort((a, b) => (byId.get(a.id)?.ordinal ?? Infinity) - (byId.get(b.id)?.ordinal ?? Infinity))
   function selectPanel(name: string) {
     if (name !== panel) {
+      stackCards([])
       expand(undefined)
       position({})
       highlight([])
@@ -462,7 +480,7 @@ export default function Cockpit({
       if (row.top < bounds.top || row.top >= bounds.bottom - 38) list.scrollTop += row.top - bounds.top - 8
     }, 120)
   }
-  function marker(id: string, surface: Surface = mode === 'preview' ? 'preview' : 'source') {
+  function marker(id: string, surface: Surface = mode === 'preview' ? 'preview' : 'source', group?: string[]) {
     if (creating) return
     const c = inFile.find((c) => c.id === id)
     if (!c?.start) return
@@ -473,12 +491,17 @@ export default function Cockpit({
     }
     if (c.side === 'left' && mode !== 'split' && !diff?.right.missing) display('split')
     if (panel === 'Details') tab('Discuss')
-    if (floats[id]) detach(c, -1, -1)
+    if (floats[id] || stack.includes(id)) detach(c, -1, -1)
+    minimize((old) => {
+      const updated = new Set(old)
+      updated.delete(id)
+      return updated
+    })
     ask(undefined)
     select(undefined)
     filterBy('All')
     focus(id)
-    expand({ id, surface })
+    expand({ id, surface, group })
     hover([id])
   }
   async function refresh() {
@@ -541,6 +564,7 @@ export default function Cockpit({
     if (c.run) showProof({ run: c.run, finding: id })
   }
   function detach(c: Comment, x: number, y: number) {
+    stackCards((old) => old.filter((id) => id !== c.id))
     if (inline?.id === c.id) expand(undefined)
     position((old) => {
       const v = { ...old }
@@ -559,6 +583,15 @@ export default function Cockpit({
   }
   const [grading, grade] = useState<Comment>()
   const actions: CardActions = {
+    collapsed: minimized,
+    minimize: (id, value) =>
+      minimize((old) => {
+        const updated = new Set(old)
+        if (value) updated.add(id)
+        else updated.delete(id)
+        return updated
+      }),
+    mineOnly: filter === 'My comments',
     memory: edits.current,
     inline: (c) => marker(c.id),
     hovered,
@@ -674,7 +707,9 @@ export default function Cockpit({
       body: composer,
     }
   } else if (expanded?.start && inline) {
-    const same = inFile.filter((c) => c.start === expanded.start && c.side === expanded.side)
+    const same = inFile.filter(
+      (c) => inline.group?.includes(c.id) || (c.start === expanded.start && c.side === expanded.side),
+    )
     thread = {
       id: expanded.id,
       side: expanded.side,
@@ -690,7 +725,7 @@ export default function Cockpit({
                   key={c.id}
                   className={c.id === expanded.id ? 'on' : ''}
                   title={annotationTitle(c)}
-                  onClick={() => marker(c.id, inline.surface)}
+                  onClick={() => marker(c.id, inline.surface, inline.group)}
                 >
                   {c.ordinal}
                 </button>
@@ -733,7 +768,7 @@ export default function Cockpit({
       </button>
     </div>
   )
-  return (
+  const cockpit = (
     <main className="cockpit">
       <div className="review-head">
         <button className="icon outline" onClick={close} title="Close PR view · keep drafts">
@@ -1048,6 +1083,13 @@ export default function Cockpit({
             >
               <WrapText />
             </button>
+            <button
+              title="Find in file · Ctrl+F"
+              className="icon"
+              onClick={() => window.dispatchEvent(new Event('studio-find'))}
+            >
+              <Search />
+            </button>
             <button title="Toggle inspector" className="icon" onClick={() => inspect(!right)}>
               <PanelRight />
             </button>
@@ -1215,19 +1257,7 @@ export default function Cockpit({
                       <div className="person" key={i}>
                         <Avatar size={22} name={r.name} />
                         <span className="grow crop">{r.name}</span>
-                        <small>
-                          {r.vote === 10
-                            ? 'Approved'
-                            : r.vote === 5
-                              ? 'Suggestions'
-                              : r.vote === -5
-                                ? 'Waiting'
-                                : r.vote === -10
-                                  ? 'Rejected'
-                                  : r.is_required
-                                    ? 'Required'
-                                    : 'Pending'}
-                        </small>
+                        <Vote value={r.vote} required={r.is_required} declined={r.has_declined} />
                       </div>
                     ))}
                   </>
@@ -1385,6 +1415,7 @@ export default function Cockpit({
                         'To me',
                         'Other replies',
                         'My threads',
+                        'My comments',
                         'My resolved',
                         'Unresolved',
                         'Resolved',
@@ -1417,25 +1448,48 @@ export default function Cockpit({
                   </div>
                 )}
                 {creating && !selection && composer}
-                {!!Object.keys(floats).length && (
-                  <button className="text-btn" onClick={() => position({})}>
-                    <RotateCcw />
-                    Reset layout
-                  </button>
+                {!!visible.length && (
+                  <div className="layout-buttons">
+                    <button onClick={() => minimize(new Set(visible.map((c) => c.id)))}>Minimize all</button>
+                    <button onClick={() => minimize(new Set())}>Expand all</button>
+                    <button
+                      title="Float all filtered comments in a movable stack"
+                      onClick={() => {
+                        position({})
+                        expand(undefined)
+                        stackCards(visible.map((c) => c.id))
+                      }}
+                    >
+                      Float all
+                    </button>
+                    {!!(Object.keys(floats).length || stack.length) && (
+                      <button
+                        className="text-btn"
+                        onClick={() => {
+                          position({})
+                          stackCards([])
+                        }}
+                      >
+                        <RotateCcw />
+                        Reset layout
+                      </button>
+                    )}
+                  </div>
                 )}
                 <div className="scroll comments">
                   {visible.map((item) => {
                     const c = byId.get(item.id) ?? item
-                    return floats[c.id] || expanded?.id === c.id ? (
+                    const away = floats[c.id] || stack.includes(c.id)
+                    return away || expanded?.id === c.id ? (
                       <button
                         className={'pin-trail' + (hovered.includes(c.id) ? ' linked' : '')}
                         key={c.id}
                         data-tone={tone(c)}
-                        onClick={() => (floats[c.id] ? detach(c, -1, -1) : expand(undefined))}
+                        onClick={() => (away ? detach(c, -1, -1) : expand(undefined))}
                       >
                         <Grip />
                         {c.ordinal && `${c.ordinal} · `}
-                        {c.author} · {lines(c)} · {floats[c.id] ? 'Floating' : 'Inline'} · Return
+                        {c.author} · {lines(c)} · {away ? 'Floating' : 'Inline'} · Return
                       </button>
                     ) : (
                       <Card key={c.id} comment={c} actions={actions} selected={c.id === chosen} />
@@ -1504,6 +1558,14 @@ export default function Cockpit({
           </aside>
         )}
       </div>
+      {!!stack.length && (
+        <FloatingStack close={() => stackCards([])}>
+          {stack.map((id) => {
+            const c = byId.get(id) ?? toDisplay.find((c) => c.id === id)
+            return c && <Card key={id} comment={c} actions={actions} selected={chosen === id} detached />
+          })}
+        </FloatingStack>
+      )}
       {Object.entries(floats).map(([id, [x, y]]) => {
         const c = byId.get(id) ?? toDisplay.find((c) => c.id === id)
         return (
@@ -1518,6 +1580,11 @@ export default function Cockpit({
               }}
             >
               <Trail id={id} x={x} y={y} color={tone(c)} />
+              {c.start && (
+                <button className="jump-back" onClick={() => navigate(c)}>
+                  Off screen · Go to {lines(c)}
+                </button>
+              )}
               <Card comment={c} actions={actions} selected={chosen === id} detached />
             </div>
           )
@@ -1585,6 +1652,7 @@ export default function Cockpit({
       )}
     </main>
   )
+  return <Mentions.Provider value={directory}>{cockpit}</Mentions.Provider>
 }
 
 function ArrowRightIcon() {
@@ -1623,16 +1691,50 @@ function ResizeBar({ side, resize }: { side: 'left' | 'right'; resize: (w: numbe
   )
 }
 
+function FloatingStack({ close, children }: { close: () => void; children: React.ReactNode }) {
+  const [pos, move] = useState({ left: Math.max(6, window.innerWidth * 0.5 - 185), top: 145 })
+  const offset = useRef({ x: 0, y: 0 })
+  return (
+    <section className="float-stack" style={pos}>
+      <div
+        className="stack-head"
+        onPointerDown={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return
+          e.currentTarget.setPointerCapture(e.pointerId)
+          offset.current = { x: e.clientX - pos.left, y: e.clientY - pos.top }
+        }}
+        onPointerMove={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId))
+            move({
+              left: Math.min(window.innerWidth - 360, Math.max(0, e.clientX - offset.current.x)),
+              top: Math.min(window.innerHeight - 120, Math.max(46, e.clientY - offset.current.y)),
+            })
+        }}
+      >
+        <Grip /> Floating comments <span className="grow" />
+        <button onClick={close}>
+          <PanelRight />
+          Return all
+        </button>
+      </div>
+      <div className="scroll">{children}</div>
+    </section>
+  )
+}
+
 function Trail({ id, x, y, color }: { id: string; x: number; y: number; color: string }) {
   const line = useRef<SVGPathElement>(null)
   useEffect(() => {
     let frame = 0
     const trace = () => {
       const bounds = document.querySelector('.canvas')?.getBoundingClientRect()
+      const container = line.current?.closest<HTMLElement>('.floating-note')
+      const card = container?.getBoundingClientRect()
       const at = Array.from(document.querySelectorAll(`.trace-${id.replace(/[^\w-]/g, '_')}`))
         .map((el) => el.getBoundingClientRect())
-        .find((rect) => bounds && rect.width && rect.top >= bounds.top && rect.top < bounds.bottom)
-      const card = line.current?.closest('.floating-note')?.getBoundingClientRect()
+        .filter((rect) => bounds && rect.width && rect.top >= bounds.top && rect.top < bounds.bottom)
+        .sort((a, b) => Math.abs(x - a.left) - Math.abs(x - b.left))[0]
+      if (container) container.classList.toggle('offscreen', !at)
       if (at && card) {
         const a = at.left + at.width / 2,
           b = at.top + at.height / 2,

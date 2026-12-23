@@ -38,6 +38,7 @@ import {
   type Surface,
 } from './annotations'
 import { useReadingPosition } from './reading-position'
+import { FileFind } from './file-find'
 ;(globalThis as any).MonacoEnvironment = { getWorker: () => new Worker('./worker.js', { type: 'module' }) }
 const languages: Record<string, string> = {
   cs: 'csharp',
@@ -134,6 +135,32 @@ export function Editor({
     code = mode !== 'preview'
   const [epoch, refresh] = useState(0)
   const [paper, setPaper] = useState<HTMLElement | null>(null)
+  const [search, find] = useState('')
+  const lastPane = useRef('right')
+  useEffect(() => {
+    const show = () => {
+      const box = document.querySelector<HTMLInputElement>('.file-find input')
+      if (box) {
+        box.focus()
+        box.select()
+        return
+      }
+      find(mode === 'preview' ? 'rendered' : lastPane.current)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'f' || document.querySelector('dialog[open]'))
+        return
+      e.preventDefault()
+      e.stopPropagation()
+      show()
+    }
+    window.addEventListener('studio-find', show)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      window.removeEventListener('studio-find', show)
+      window.removeEventListener('keydown', key, true)
+    }
+  }, [mode])
   const source = useMemo(() => text(diff.right.text), [diff.right.text])
   const markdown = /\.(md|markdown|mdown|mkd)$/i.test(diff.path)
   const raw = markdown && !combined && code ? edit.current.right : undefined
@@ -435,7 +462,26 @@ export function Editor({
   }, [selection, epoch, mode])
   if (diff.right.binary || diff.left.binary) return <div className="empty">Binary file · No text preview</div>
   return (
-    <div className={'canvas ' + mode}>
+    <div
+      className={'canvas ' + mode}
+      onPointerDownCapture={(e) => {
+        const node = e.target as Element
+        if (!node.closest('.file-find'))
+          lastPane.current = node.closest('.preview-pane')
+            ? 'rendered'
+            : node.closest('.original')
+              ? 'left'
+              : 'right'
+      }}
+    >
+      {search && (
+        <FileFind
+          panes={code ? edit.current : {}}
+          paper={mode === 'preview' || mode === 'both' ? paper : null}
+          scope={search}
+          close={() => find('')}
+        />
+      )}
       {code && <div ref={box} className="source-pane" />}
       {(mode === 'preview' || mode === 'both') && (
         <Markdown

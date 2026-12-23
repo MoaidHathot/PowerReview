@@ -24,6 +24,20 @@ def exercise(page, click, screen):
     page.locator('.subject').filter(has_text='#4242').click()
     code = page.locator('.modified')
     code.locator('.pin.ai').wait_for()
+    page.keyboard.press('Control+f');page.get_by_label('Find in file').fill('item083')
+    page.locator('.modified .file-hit.current').first.wait_for()
+    page.get_by_label('Find in file').fill('item001');settled();page.keyboard.press('Escape')
+    click('Minimize all');assert page.locator('.comments .comment.minimized').count()==4
+    assert code.locator('.pin').count()==2
+    click('Expand all');click('Float all');assert page.locator('.float-stack .comment').count()==4
+    click('Return all');page.locator('.float-stack').wait_for(state='detached')
+    page.get_by_label('Filter comments').select_option('My comments')
+    assert page.locator('.comments .comment').count()==2
+    assert not page.get_by_text('The order may be empty.',exact=True).count()
+    page.get_by_label('Filter comments').select_option('All')
+    page.get_by_title('Show in Azure DevOps',exact=True).first.click()
+    page.locator('.comments .ado-mention').first.wait_for()
+    assert page.locator('.comments .ado-mention').first.inner_text()=='@Alex Chen'
     assert code.locator('.pin').count() == 2, 'A multiline range must have only one marker'
     assert 'AI draft' in code.locator('.pin.ai').get_attribute('title')
     assert 'L6–9' in code.locator('.pin.discussion').get_attribute('title')
@@ -41,7 +55,7 @@ def exercise(page, click, screen):
     assert inline.bounding_box()['y'] + inline.bounding_box()['height'] <= line(10).bounding_box()['y'] + 2
     screen('inline-thread')
     inline.locator('.thread-switch button').last.click()
-    inline.get_by_text('Consider the other case.', exact=True).wait_for()
+    inline.get_by_text('Consider the other case.', exact=False).wait_for()
     inline.locator('.thread-switch button').first.click()
     inline.get_by_role('button', name='Reply', exact=True).click()
     inline.locator('textarea').fill('Keep this while moving')
@@ -56,10 +70,12 @@ def exercise(page, click, screen):
     click('Cancel')
     line(4).hover(position=dict(x=80, y=10))
     code.locator('.line-plus').click()
-    inline.locator('textarea').fill('Whole line via plus')
+    inline.locator('textarea').fill('Whole line via plus @Alex')
+    inline.get_by_role('option',name='Alex Chen',exact=False).click()
+    assert '@[Alex Chen]' in inline.locator('textarea').input_value()
     screen('line-comment')
     page.keyboard.press('Control+Enter')
-    page.get_by_text('Whole line via plus', exact=True).wait_for()
+    page.locator('.inspector .comment').filter(has_text='Whole line via plus').wait_for()
     page.locator('.original .line-numbers').filter(has_text='5').first.click()
     inline.get_by_text('Original · L5').wait_for()
     inline.locator('textarea').fill('Left line via number')
@@ -109,6 +125,11 @@ def exercise(page, click, screen):
     screen('inline-paper')
     page.get_by_title('Collapse inline comment').click()
     click('Rendered');page.locator('.source-pane').wait_for(state='detached')
+    page.keyboard.press('Control+f');page.get_by_label('Find in file').fill('Review the details')
+    page.locator('.file-find small').filter(has_text='1/40').wait_for()
+    page.get_by_title('Next match').click()
+    assert page.evaluate('Array.from(CSS.highlights.get("file-current"))[0].toString()')=='Review the details'
+    screen('find-rendered');page.get_by_title('Close search').click()
     scroll_to(24);start=top();assert start>1000
     section(25).locator('span').first.click();settled()
     assert abs(top()-start)<3, (top(),start)
@@ -143,6 +164,9 @@ def main():
             session=cfg/'sessions/azdo_example_team_commerce_4242.json'
             s=json.loads(session.read_text())
             s['threads']['items'][0]['line_end']=9
+            alex='11111111-1122-3344-5566-778899001122'
+            s['pull_request']['author']['id']=alex
+            s['threads']['items'][1]['comments'][0]['body']='Consider the other case. @<'+alex+'>'
             session.write_text(json.dumps(s))
             op=d.request('draft',url=url,action='create',revision=s['revision'],file=src.name,start=13,end=16,side='right',body='Consider loading these items together.')
             s=json.loads(session.read_text())
@@ -152,8 +176,8 @@ def main():
         d=Desk(env)
         try:
             browser(d,url,doc,CAPTURES,scenario=exercise)
-            notes={o['body']:o for o in d.request('session',url=url)['session']['draft_operations'].values()}
-            for body,side,line in [('Whole line via plus','right',4),('Left line via number','left',5)]:
+            notes={o['body'].strip():o for o in d.request('session',url=url)['session']['draft_operations'].values()}
+            for body,side,line in [('Whole line via plus @<'+alex+'>','right',4),('Left line via number','left',5)]:
                 row=notes[body]
                 assert row['side']==side and row['line_start']==row['line_end']==line and not row.get('col_start')
             assert notes['Only the selected text']['col_start']>1

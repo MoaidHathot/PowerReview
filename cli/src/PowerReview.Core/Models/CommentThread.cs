@@ -43,6 +43,10 @@ public sealed class Comment
 /// </summary>
 public sealed class CommentThread
 {
+    [JsonPropertyName("identities")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, PersonIdentity>? Identities { get; set; }
+
     [JsonPropertyName("tracking")]
     public ThreadTracking? Tracking { get; set; }
 

@@ -1,3 +1,109 @@
+.decision {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 580;
+}
+.decision svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  stroke-width: 2.3;
+}
+.decision.waiting {
+  color: light-dark(#986400, #f4bf62);
+}
+.ado-mention {
+  border-radius: 4px;
+  padding: 1px 3px;
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 580;
+}
+.mention-list {
+  overflow: auto;
+  max-height: 150px;
+  min-height: 58px;
+  border-block: 1px solid var(--line);
+  padding: 4px 0;
+}
+.mention-list button {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 6px;
+  text-align: left;
+  font-size: 12px;
+}
+.mention-list [aria-selected='true'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.mention-list small {
+  font-size: 10px;
+}
+.layout-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 0 10px 8px;
+}
+.layout-buttons button {
+  padding: 4px 7px;
+  font-size: 11.5px;
+}
+.comment.minimized {
+  gap: 3px;
+  padding-block: 6px;
+}
+.comment.minimized .compact-thread {
+  display: block;
+  text-align: left;
+  font-size: 11px;
+  padding: 2px 4px;
+  color: var(--muted);
+}
+.float-stack {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  z-index: 20;
+  width: 360px;
+  max-height: min(71vh, calc(100vh - 150px));
+  background: var(--bg);
+  box-shadow: var(--popup);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 9px;
+}
+.stack-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 6px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  font-weight: 600;
+  font-size: 13px;
+}
+.stack-head svg {
+  width: 15px;
+}
+.stack-head button {
+  color: var(--accent);
+  font-size: 12px;
+}
+.jump-back {
+  display: none;
+}
+.floating-note.offscreen .jump-back {
+  display: flex;
+  width: 100%;
+  color: var(--accent);
+  font-size: 11px;
+  background: var(--tint);
+}
 .inspector,
 .explorer {
   position: relative;
@@ -398,4 +504,42 @@
   .tabs button {
     padding-inline: 7px;
   }
+}
+.file-find {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  max-width: calc(100% - 16px);
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  box-shadow: var(--popup);
+  border-radius: 10px;
+}
+.file-find input:not([type]),
+.file-find select {
+  padding: 5px 7px;
+  font-size: 12px;
+}
+.file-find button {
+  padding: 4px;
+  flex: none;
+}
+.file-find button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.file-hit,
+::highlight(file-hits) {
+  color: #312516 !important;
+  background-color: #ffe681 !important;
+}
+.file-hit.current,
+::highlight(file-current) {
+  color: #210f01 !important;
+  background-color: #ff983b !important;
 }

@@ -49,6 +49,32 @@ public sealed partial class AzDoProvider
         (await PageAsync<AzDoApiModels.RepositoryRef>($"{_collection}/_apis/teams?$mine=true&api-version={Preview("3")}", ct))
             .Select(t => t.Id).OfType<string>().ToArray();
 
+    public async Task<PersonIdentity[]> SearchPeopleAsync(string term, CancellationToken ct)
+    {
+        if (term.Trim().Length is < 2 or > 80) throw new ArgumentException("Enter 2–80 characters of a name or email.");
+        if (!_collection.Equals($"https://dev.azure.com/{Escape(_org)}", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Directory search is available on Azure DevOps Services. Choose a PR participant here.");
+        var url = $"https://vssps.dev.azure.com/{Escape(_org)}/_apis/identities?searchFilter=General&filterValue={Escape(term.Trim())}&queryMembership=None&api-version=7.1";
+        using var response = await _http.GetAsync(url, ct);
+        response.EnsureSuccessStatusCode();
+        var data = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+        var people = new List<PersonIdentity>();
+        foreach (var person in data.GetProperty("value").EnumerateArray())
+        {
+            if (!person.TryGetProperty("id", out var id) || !Guid.TryParse(id.GetString(), out _) ||
+                person.TryGetProperty("isActive", out var active) && active.ValueKind == JsonValueKind.False ||
+                person.TryGetProperty("isContainer", out var group) && group.ValueKind == JsonValueKind.True) continue;
+            string? Read(string key) => person.TryGetProperty(key, out var value) ? value.GetString() : null;
+            var name = Read("customDisplayName") ?? Read("providerDisplayName");
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            var account = person.TryGetProperty("properties", out var fields) && fields.TryGetProperty("Account", out var prop) &&
+                prop.TryGetProperty("$value", out var text) ? text.GetString() : null;
+            people.Add(new() { Id = id.GetString(), Name = name, UniqueName = account });
+            if (people.Count == 15) break;
+        }
+        return people.ToArray();
+    }
+
     internal Task<List<AzDoApiModels.PullRequestResponse>> ActiveAsync(string project, CancellationToken ct,
         string? creatorId = null, string? reviewerId = null, string? repository = null)
     {

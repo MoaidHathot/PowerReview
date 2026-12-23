@@ -40,6 +40,12 @@ public sealed partial class StudioDesk
             case "dismiss": return SetDismissed(Value<string[]>(p, "urls"), true);
             case "restore_inbox": return SetDismissed(Value<string[]>(p, "urls"), false);
             case "resolve": return await ResolveAsync(p.Required("reference"), p.Optional("organization"), ct);
+            case "people":
+                var target = Session(Url()).Provider;
+                if (target.Type != ProviderType.AzDo) throw new ArgumentException("Open an Azure PR to search for people.");
+                var connections = new AzureConnections(Platform, new PowerReview.Core.Auth.AuthResolver(Platform.Auth));
+                var auth = await connections.AuthenticateAsync(target.Organization, ct);
+                return await connections.Connect(target.Organization, target.Project, target.Repository, auth).SearchPeopleAsync(p.Required("query"), ct);
             case "document": return await RegisterDocumentAsync(p.Required("path"), ct);
             case "local":
                 var mode = p.Required("mode");

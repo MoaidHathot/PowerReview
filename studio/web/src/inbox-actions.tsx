@@ -1,5 +1,15 @@
 import { useState } from 'react'
-import { AlertCircle, LoaderCircle, Trash2 } from 'lucide-react'
+import {
+  AlertCircle,
+  LoaderCircle,
+  Trash2,
+  CircleCheck,
+  CircleX,
+  Clock3,
+  MessageCircleCheck,
+  CircleDashed,
+  CircleMinus,
+} from 'lucide-react'
 import { api, notify, ago, type Row } from './api'
 import { Modal, Avatar } from './ui'
 
@@ -13,7 +23,40 @@ export const voteLabel = (v?: number) =>
         : v === -10
           ? 'Rejected'
           : 'No vote'
-const tone = (vote?: number) => (vote && vote > 0 ? 'green' : vote && vote < 0 ? 'red' : '')
+export function Vote({
+  value,
+  declined,
+  required,
+}: {
+  value?: number
+  declined?: boolean
+  required?: boolean
+}) {
+  const Icon = declined
+    ? CircleMinus
+    : value === 10
+      ? CircleCheck
+      : value === 5
+        ? MessageCircleCheck
+        : value === -5
+          ? Clock3
+          : value === -10
+            ? CircleX
+            : CircleDashed
+  const label = declined ? 'Declined' : !value && required ? 'Required' : voteLabel(value)
+  return (
+    <span
+      className={
+        'decision ' +
+        (declined ? '' : value === -5 ? 'waiting' : value === -10 ? 'red' : value && value > 0 ? 'green' : '')
+      }
+      title={label}
+    >
+      <Icon />
+      {label}
+    </span>
+  )
+}
 const date = (v?: string) => (v ? new Date(v).toLocaleString() : '')
 export function VoteSummary({ row: r }: { row: Row }) {
   const [open, set] = useState(false)
@@ -35,7 +78,9 @@ export function VoteSummary({ row: r }: { row: Row }) {
         title={'You: ' + voteLabel(r.vote) + '\n' + detail}
         onClick={() => set(true)}
       >
-        <b className={'crop ' + tone(r.vote)}>{voteLabel(r.vote)}</b>
+        <b className="crop">
+          <Vote value={r.vote} />
+        </b>
         <small className="crop">{detail}</small>
       </button>
       {open && (
@@ -53,7 +98,7 @@ export function VoteSummary({ row: r }: { row: Row }) {
           <div className="person">
             <Avatar name="You" />
             <b className="grow">You</b>
-            <span className={tone(r.vote)}>{voteLabel(r.vote)}</span>
+            <Vote value={r.vote} />
           </div>
           {(r.reviewers || [])
             .filter((v) => v.id !== r.myId)
@@ -64,7 +109,7 @@ export function VoteSummary({ row: r }: { row: Row }) {
                   {v.display_name || v.name}
                   {v.is_required ? ' · required' : ''}
                 </b>
-                <span className={tone(v.vote)}>{v.has_declined ? 'Declined' : voteLabel(v.vote)}</span>
+                <Vote value={v.vote} declined={v.has_declined} />
               </div>
             ))}
           {!mostRecent && (
