@@ -86,15 +86,60 @@
 .review-head .review-title small .crop {
   flex: 1;
 }
-.explorer .mark:hover {
-  font-size: 0;
+.personal-progress {
+  margin: 0 13px;
 }
-.explorer .mark:hover:after {
-  font: 12px Geist;
-  content: '✓';
+.personal-progress small {
+  display: flex;
+  justify-content: space-between;
+  color: var(--soft);
 }
-.explorer .mark.done:hover:after {
-  content: '';
+.personal-progress .progress {
+  margin: 5px 0 8px;
+}
+.personal-progress select {
+  width: 100%;
+  font-size: 11.5px;
+  padding: 5px 7px;
+}
+.file-review input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--green);
+}
+.file-review.done {
+  color: var(--green);
+}
+.viewer-bar .file-review {
+  padding: 6px 8px;
+  border-radius: 7px;
+  gap: 6px;
+  background: var(--wash);
+}
+.file-name .crop,
+.file-name small {
+  display: block;
+}
+.file-name small {
+  font-size: 10px;
+  font-weight: 620;
+  color: var(--red);
+}
+.history-strip.rereview {
+  background: color-mix(in srgb, var(--red) 8%, var(--sheet));
+  color: var(--red);
+}
+.viewer {
+  container-type: inline-size;
+}
+@container (max-width: 555px) {
+  .viewer-bar .file-review span,
+  .viewer-bar .segmented span {
+    display: none;
+  }
+  .viewer-bar .file-review {
+    padding: 6px;
+  }
 }
 .sort:focus-within,
 .space:focus-within {

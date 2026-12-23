@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowDown,
-  Check,
   ChevronDown,
   ChevronRight,
   FileCode2,
@@ -141,6 +140,8 @@ export default function Cockpit({
     [floats, position] = useState<Record<string, [number, number]>>({}),
     [text, search] = useState(''),
     [collapsed, toggle] = useState<string[]>([])
+  const [fileFilter, filterFiles] = useState('All')
+  const [marking, setMarking] = useState('')
   const [chat, ask] = useState<Chat>(),
     [proof, showProof] = useState<Proof>(),
     [busy, wait] = useState(false),
@@ -528,9 +529,43 @@ export default function Cockpit({
       </Empty>
     )
   if (!s || !view) return <Loading text="Reading workspace…" />
-  const reviewed: string[] = s.review.reviewed_files || [],
+  const reviewed = new Set<string>(s.review.reviewed_files),
+    changed = new Set<string>(s.review.changed_since_review),
     title = pr.title,
     repository = s.provider.repository
+  const done = s.files.filter((f: any) => reviewed.has(f.path)).length
+  const previousReview = changed.has(file) && s.review.checkpoints?.[file]?.iteration
+  const mark = async (path: string) => {
+    if (compare || marking || !path || doc) return
+    setMarking(path)
+    try {
+      await api('reviewed', { url, file: path, value: !reviewed.has(path), comparison: view.comparison })
+    } catch (error) {
+      report(error)
+    } finally {
+      await load()
+      setMarking('')
+    }
+  }
+  const checkbox = (path: string, current = false) => (
+    <label
+      className={'check file-review' + (reviewed.has(path) ? ' done' : '')}
+      title={
+        compare
+          ? 'Return to the latest comparison to update your progress'
+          : `${reviewed.has(path) ? 'Mark unreviewed' : 'Mark reviewed'} · Your progress only`
+      }
+    >
+      <input
+        type="checkbox"
+        aria-label={current ? 'Current file reviewed' : `Reviewed ${path}`}
+        checked={reviewed.has(path)}
+        disabled={compare || marking === path}
+        onChange={() => mark(path)}
+      />
+      {current && <span>Reviewed</span>}
+    </label>
+  )
   const start = () => {
     pickRun('')
     run(
@@ -549,6 +584,12 @@ export default function Cockpit({
   }
   const grouped = new Map<string, any[]>()
   for (const f of files.filter((x) => x.path.toLowerCase().includes(text.toLowerCase()))) {
+    if (
+      !compare &&
+      ((fileFilter === 'Unreviewed' && reviewed.has(f.path)) ||
+        (fileFilter === 'Changed' && !changed.has(f.path)))
+    )
+      continue
     const dir = fileDir(f.path)
     if (!grouped.has(dir)) grouped.set(dir, [])
     grouped.get(dir)!.push(f)
@@ -725,12 +766,30 @@ export default function Cockpit({
                     </select>
                   </label>
                 </div>
-                <div className="progress">
-                  <i style={{ width: `${(reviewed.length / Math.max(1, s.files.length)) * 100}%` }} />
+                <div
+                  className="personal-progress"
+                  title="Your review of the latest iteration · independent of AI coverage"
+                >
+                  <small>
+                    Your review{' '}
+                    <b>
+                      {done} / {s.files.length}
+                    </b>
+                  </small>
+                  <div className="progress">
+                    <i style={{ width: `${(done / Math.max(1, s.files.length)) * 100}%` }} />
+                  </div>
+                  <select
+                    aria-label="Review progress filter"
+                    disabled={compare}
+                    value={compare ? 'All' : fileFilter}
+                    onChange={(e) => filterFiles(e.target.value)}
+                  >
+                    <option value="All">All files</option>
+                    <option value="Unreviewed">Unreviewed · {s.files.length - done}</option>
+                    <option value="Changed">Changed since review · {changed.size}</option>
+                  </select>
                 </div>
-                <small className="caption">
-                  {reviewed.length} of {s.files.length} files reviewed
-                </small>
               </>
             )}
             <input
@@ -761,27 +820,29 @@ export default function Cockpit({
                       const count = toDisplay.filter((c) => c.file === f.path).length
                       return (
                         <div key={f.path} className={'file ' + (file === f.path ? 'chosen' : '')}>
+                          {!doc && checkbox(f.path)}
                           <button className="file-name" title={f.path} onClick={() => choose(f.path)}>
                             {of(f.path) ? <FileText /> : <FileCode2 />}
-                            <span className="crop">{nameOf(f.path)}</span>
+                            <span className="grow">
+                              <span className="crop">{nameOf(f.path)}</span>
+                              {!compare && changed.has(f.path) && (
+                                <small>
+                                  {s.review.checkpoints?.[f.path]?.iteration
+                                    ? `Changed since v${s.review.checkpoints[f.path].iteration}`
+                                    : 'Updated since review'}
+                                </small>
+                              )}
+                            </span>
                           </button>
-                          {s.review.changed_since_review?.includes(f.path) && (
-                            <i className="led" title="Changed since your last review" />
+                          {!!count && (
+                            <small className="purple" title={`${count} annotations`}>
+                              {count}
+                            </small>
                           )}
-                          {!!count && <small className="purple">{count}</small>}
                           {!doc && (
-                            <button
-                              className={'mark ' + (reviewed.includes(f.path) ? 'done' : f.change_type)}
-                              title={reviewed.includes(f.path) ? 'Mark unreviewed' : 'Mark reviewed'}
-                              disabled={compare}
-                              onClick={() =>
-                                api('reviewed', { url, file: f.path, value: !reviewed.includes(f.path) })
-                                  .then(load)
-                                  .catch(report)
-                              }
-                            >
-                              {reviewed.includes(f.path) ? <Check /> : f.change_type[0].toUpperCase()}
-                            </button>
+                            <span className={'mark ' + f.change_type} title={pretty(f.change_type)}>
+                              {f.change_type[0].toUpperCase()}
+                            </span>
                           )}
                         </div>
                       )
@@ -792,6 +853,17 @@ export default function Cockpit({
                 <small className="caption">
                   {compare && !historicalFiles ? 'Loading comparison…' : 'No changed files'}
                 </small>
+              )}
+              {!!files.length && !grouped.size && (
+                <button
+                  className="text-btn"
+                  onClick={() => {
+                    search('')
+                    filterFiles('All')
+                  }}
+                >
+                  No matching files · Clear filters
+                </button>
               )}
             </div>
             <button className="summary-btn" onClick={() => selectPanel('Details')}>
@@ -811,6 +883,7 @@ export default function Cockpit({
             <b className="crop grow" title={file}>
               {file ? nameOf(file) : 'Changes'}
             </b>
+            {!doc && available && checkbox(file, true)}
             <div className="segmented">
               {(Object.keys(modes) as Mode[])
                 .filter((k) =>
@@ -854,6 +927,19 @@ export default function Cockpit({
               <PanelRight />
             </button>
           </div>
+          {!compare && changed.has(file) && (
+            <div className="history-strip rereview">
+              <History />
+              {previousReview
+                ? `Changed since you reviewed v${previousReview}`
+                : 'Updated since your last review'}
+              {previousReview && previousReview < s.iteration.id && (
+                <button className="text-btn" onClick={() => base(previousReview)}>
+                  Compare v{previousReview} → v{s.iteration.id}
+                </button>
+              )}
+            </div>
+          )}
           {compare && (
             <div className="history-strip">
               <History /> {from ? `v${from}` : 'Base'} → v{to || s.iteration.id} · Historical comparison{' '}

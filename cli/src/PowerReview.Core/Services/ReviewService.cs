@@ -1146,10 +1146,14 @@ public sealed partial class ReviewService
     /// <summary>
     /// Record the current revision as the human review checkpoint for this file.
     /// </summary>
-    public ReviewState MarkFileReviewed(string prUrl, string filePath)
+    public ReviewState MarkFileReviewed(string prUrl, string filePath) => MarkFileReviewed(prUrl, filePath, null);
+
+    public ReviewState MarkFileReviewed(string prUrl, string filePath, string? expectedComparison)
     {
         using var _ = _store.AcquireLock(SessionIdFor(prUrl));
         var session = ResolveSession(prUrl);
+        if (expectedComparison != null && expectedComparison != ComparisonId(session))
+            throw new ReviewServiceException("The comparison changed. Review the latest version before marking this file.");
 
         var file = RequireFile(session, filePath);
         filePath = file.Path;
@@ -1171,10 +1175,14 @@ public sealed partial class ReviewService
     /// <summary>
     /// Unmark a file as reviewed.
     /// </summary>
-    public ReviewState UnmarkFileReviewed(string prUrl, string filePath)
+    public ReviewState UnmarkFileReviewed(string prUrl, string filePath) => UnmarkFileReviewed(prUrl, filePath, null);
+
+    public ReviewState UnmarkFileReviewed(string prUrl, string filePath, string? expectedComparison)
     {
         using var _ = _store.AcquireLock(SessionIdFor(prUrl));
         var session = ResolveSession(prUrl);
+        if (expectedComparison != null && expectedComparison != ComparisonId(session))
+            throw new ReviewServiceException("The comparison changed. Refresh before changing your progress.");
 
         var normalized = FindChangedFile(session, filePath)?.Path ?? filePath.Replace('\\', '/');
         session.Review.ReviewedFiles.RemoveAll(f => f.Replace('\\', '/') == normalized);

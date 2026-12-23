@@ -316,6 +316,8 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             page.locator('.subject').filter(has_text='Orders').first.click()
             page.locator('.monaco-diff-editor').first.wait_for()
             page.get_by_text('Check the return value.',exact=True).wait_for()
+            page.get_by_label('Current file reviewed').click()
+            page.locator('.file-review.done input[aria-label="Reviewed Checkout.cs"]').wait_for()
             screen('diff')
             handle=page.get_by_title('Drag to arrange').first.bounding_box()
             page.mouse.move(handle['x']+4,handle['y']+4);page.mouse.down();page.mouse.move(660,420,steps=8);page.mouse.up()
@@ -370,6 +372,20 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
         except Exception:
             print('Errors:',errors); print(ascii(page.locator('body').inner_text()[-1100:]));screen('failure');raise
         finally: engine.close()
+
+
+def progress_ui(page,click,screen):
+    click('Local files');page.locator('.subject').filter(has_text='Orders').first.click()
+    page.get_by_text('Changed since v1',exact=True).wait_for()
+    assert not page.get_by_label('Current file reviewed').is_checked()
+    page.get_by_label('Review progress filter').select_option('Changed')
+    screen('changed-file')
+    click('Compare v1 → v2')
+    assert page.get_by_label('Current file reviewed').is_disabled()
+    click('Return to latest')
+    page.get_by_label('Reviewed Checkout.cs').click()
+    page.locator('.rereview').wait_for(state='detached')
+    assert page.get_by_label('Current file reviewed').is_checked()
 
 
 def wait_job(desk, key, timeout=30):
@@ -787,7 +803,7 @@ def main():
             live=d.request('queue')
             assert len([j for j in live if j['state']=='running'])==2,live
             waiting=d.request('enqueue',assignment=dict(address=url,title='Same review',mode='report',strategy='whole_only'))
-            assert d.request('queue')[0]['state']=='queued'
+            assert next(j for j in d.request('queue') if j['id']==waiting['id'])['state']=='queued'
             d.request('cancel',id=waiting['id'])
             deadline=time.time()+35
             while time.time()<deadline:
@@ -799,8 +815,21 @@ def main():
             else:raise AssertionError(states)
             src.write_text(src.read_text().replace('Count() > 0','Count() != 0'))
             git('add','.')
+            before=d.request('session',url=url)
+            if '--browser' not in sys.argv:d.request('reviewed',url=url,file='Checkout.cs',value=True,comparison=before['comparison'])
+            assert 'Checkout.cs' in d.request('session',url=url)['session']['review']['reviewed_files']
             current=d.request('refresh',url=url)['session']
             assert current['iteration']['id']==2
+            assert current['review']['reviewed_files']==[] and current['review']['changed_since_review']==['Checkout.cs']
+            assert current['review']['checkpoints']['Checkout.cs']['iteration']==1
+            try:d.request('reviewed',url=url,file='Checkout.cs',value=True,comparison=before['comparison']);assert False
+            except ValueError as exc:assert 'comparison changed' in str(exc)
+            if '--browser' in sys.argv:browser(d,url,document,CAPTURES,scenario=progress_ui)
+            else:d.request('reviewed',url=url,file='Checkout.cs',value=True)
+            progress=d.request('session',url=url)['session']['review']
+            assert progress['checkpoints']['Checkout.cs']['iteration']==2 and not progress['changed_since_review']
+            assert progress['agent_checkpoints']==current['review']['agent_checkpoints']
+            current=d.request('session',url=url)['session']
             chat=d.request('chat',url=url,topic='history',question='Earlier comparison',to=1,source=s['iteration']['source_commit'])[-1]
             assert chat['text']=='Earlier iteration',chat['text']
             assert d.request('session',url=url)['session']['iteration']['id']==2

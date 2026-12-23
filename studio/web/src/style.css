@@ -1501,20 +1501,16 @@ dialog::backdrop {
 }
 .file .mark {
   font: 600 11px var(--mono);
-  width: 23px;
-  height: 23px;
+  text-align: center;
+  width: 14px;
   color: #8060de;
   padding: 2px;
 }
-.file .mark.done,
 .file .mark.add {
   color: var(--green);
 }
 .file .mark.delete {
   color: var(--red);
-}
-.file .mark:hover {
-  background: var(--sheet);
 }
 .summary-btn {
   background: var(--sheet);

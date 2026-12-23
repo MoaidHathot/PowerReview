@@ -64,7 +64,9 @@ public sealed partial class StudioDesk
             case "checks": return await Reviews.GetChecksAsync(Url(), true, ct);
             case "replies": return Reviews.GetNewReplies(Url(), p.Optional("scope") ?? "all");
             case "ack": return _drafts.AcknowledgeReplies(Session(Url()).Id, [(p.GetProperty("thread").GetInt32(), p.GetProperty("through").GetInt32())]);
-            case "reviewed": return Flag(p, "value") ? Reviews.MarkFileReviewed(Url(), p.Required("file")) : Reviews.UnmarkFileReviewed(Url(), p.Required("file"));
+            case "reviewed": return Flag(p, "value")
+                ? Reviews.MarkFileReviewed(Url(), p.Required("file"), p.Optional("comparison"))
+                : Reviews.UnmarkFileReviewed(Url(), p.Required("file"), p.Optional("comparison"));
             case "draft": return MutateDraft(Url(), p);
             case "preview": RequirePublicationTarget(Url()); return Reviews.PreviewSubmit(Url());
             case "submit":
