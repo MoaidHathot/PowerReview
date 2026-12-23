@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Diagnostics;
 
 namespace PowerReview.Core.Providers.AzureDevOps;
 
@@ -37,15 +38,16 @@ internal static class AzureHttp
             for (int attempt = 0; ; attempt++)
             {
                 await gate.BeforeAsync(request, ct);
+                var started = Stopwatch.GetTimestamp();
                 var response = await base.SendAsync(request, ct);
-                gate.Observe(response);
+                gate.Observe(response, Stopwatch.GetElapsedTime(started));
                 if (attempt >= 2 || request.Method != HttpMethod.Get || AzureTraffic.IsDiscovery || (int)response.StatusCode is not (429 or 502 or 503 or 504))
                     return response;
                 var retry = response.Headers.RetryAfter;
                 var delay = retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow ?? TimeSpan.FromMilliseconds(300 << attempt);
                 if (delay > TimeSpan.FromSeconds(60)) return response;
                 response.Dispose();
-                if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
+                if (delay > TimeSpan.Zero) await AzureTraffic.WaitAsync(delay, ct);
             }
         }
     }
@@ -57,6 +59,20 @@ public sealed class AzureTraffic
 {
     private static readonly ConcurrentDictionary<string, AzureTraffic> Gates = new(StringComparer.OrdinalIgnoreCase);
     private static readonly AsyncLocal<bool> Discovery = new();
+    private static readonly AsyncLocal<Action<TimeSpan>?> Delay = new();
+    private sealed class Subscription(Action<TimeSpan>? previous) : IDisposable { public void Dispose() => Delay.Value = previous; }
+    public static IDisposable ObserveWaits(Action<TimeSpan> credit)
+    {
+        var previous = Delay.Value;
+        Delay.Value = credit;
+        return new Subscription(previous);
+    }
+    internal static async Task WaitAsync(TimeSpan wait, CancellationToken ct)
+    {
+        var started = Stopwatch.GetTimestamp();
+        await Task.Delay(wait, ct);
+        Delay.Value?.Invoke(Stopwatch.GetElapsedTime(started));
+    }
     private readonly Lock _gate = new();
     private DateTimeOffset _retryAt, _pauseUntil;
     private long _calls, _searches, _threads, _writes, _pressured;
@@ -92,11 +108,11 @@ public sealed class AzureTraffic
                     return;
                 }
             }
-            await Task.Delay(delay, ct);
+            await WaitAsync(delay, ct);
         }
     }
 
-    internal void Observe(HttpResponseMessage response)
+    internal void Observe(HttpResponseMessage response, TimeSpan elapsed = default)
     {
         double Header(string name) => response.Headers.TryGetValues(name, out var values) &&
             double.TryParse(values.FirstOrDefault(), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? n : 0;
@@ -105,7 +121,9 @@ public sealed class AzureTraffic
         var wait = retry?.Delta ?? retry?.Date - now ?? TimeSpan.Zero;
         var low = response.Headers.Contains("X-RateLimit-Remaining") && Header("X-RateLimit-Limit") > 0 &&
             Header("X-RateLimit-Remaining") <= Header("X-RateLimit-Limit") * .1;
-        if (response.StatusCode != HttpStatusCode.TooManyRequests && Header("X-RateLimit-Delay") <= 0 && !low && wait <= TimeSpan.Zero) return;
+        var delay = Header("X-RateLimit-Delay");
+        if (delay > 0 && elapsed > TimeSpan.Zero) Delay.Value?.Invoke(TimeSpan.FromSeconds(Math.Min(delay, elapsed.TotalSeconds)));
+        if (response.StatusCode != HttpStatusCode.TooManyRequests && delay <= 0 && !low && wait <= TimeSpan.Zero) return;
         lock (_gate)
         {
             _pressured++;

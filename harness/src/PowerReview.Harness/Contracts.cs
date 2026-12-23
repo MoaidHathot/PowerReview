@@ -3,6 +3,7 @@ using System.Text.Json;
 namespace PowerReview.Harness;
 
 public enum DeliveryMode { Report, Assessment, Drafts }
+public interface IServiceWaitSource { IDisposable ObserveWaits(Action<TimeSpan> credit); }
 public enum ReplayStage { Investigate, Verify, Render }
 public enum FindingState { Confirmed, Lead, Question, Dismissed }
 public enum CoverageState { Reviewed, Excluded, Unavailable, Outstanding }
@@ -39,15 +40,16 @@ public sealed record Relation(string Kind, string Target, string Reason);
 public sealed record Finding(string Id, Concern Concern, FindingState State, string Reason, double Confidence,
     string[] Observations, Relation[] Relations, bool Private = false);
 public sealed record Feedback(string Id, Location Location, string Body, string Status, bool CanReply = false);
-public sealed record Discussions(long Revision, Feedback[] Items);
-public sealed record Draft(string Finding, string Body, string? ReplyTo = null, bool Reopen = false, string? Previous = null);
+public sealed record Discussions(long Revision, Feedback[] Items, PersonalThread[]? Personal = null);
+public sealed record Draft(string Finding, string Body, string? ReplyTo = null, bool Reopen = false, string? Previous = null,
+    ThreadAction? ThreadAction = null, int? TargetComment = null);
 public sealed record DeliveryReceipt(string[] DraftIds, string AssessmentId);
 public sealed record RunUsage(int AgentCalls, int ToolCalls, int Experiments, long InputTokens,
     long OutputTokens, double ElapsedSeconds, int RecoveredWithoutTools = 0);
 public sealed record ReviewReport(string RunId, string Reviewer, string Version, string Snapshot, string Conclusion,
     string Summary, ReviewPlan Plan, Coverage[] Coverage, Observation[] Observations, Finding[] Findings,
     Draft[] Drafts, string[] Limitations, long? DiscussionRevision = null, RunUsage? Usage = null, DeliveryReceipt? Receipt = null,
-    FollowUp[]? FollowUps = null, ConversationAnswer? Answer = null);
+    FollowUp[]? FollowUps = null, ConversationAnswer? Answer = null, ThreadJudgment[]? ThreadReviews = null);
 
 public sealed record Budget(int MaxAgents = 64, int Parallelism = 3, int MaxTools = 128, int MaxExperiments = 4,
     int Seconds = 7200, int AgentSeconds = Budget.DefaultAgentSeconds, int MaxInputChars = 96000, int MaxEvidenceChars = 20000,

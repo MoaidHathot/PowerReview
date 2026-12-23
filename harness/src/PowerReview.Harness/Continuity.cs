@@ -1,5 +1,13 @@
 namespace PowerReview.Harness;
 
+public sealed record ThreadMessage(int Id, string Author, bool Mine, string Body, string At, bool Liked);
+public sealed record PersonalThread(int Id, Location Location, int? OriginalIteration, string State, bool Active,
+    string Version, ThreadMessage[] Messages, bool Pending);
+public enum ThreadAction { None, Reply, Reopen, Resolve, Close, Like }
+public sealed record ThreadJudgment(int ThreadId, string ThreadVersion, string ThreadState, Location Location,
+    int? OriginalIteration, string Subject, FollowUpOutcome Outcome, string Reason, double Confidence,
+    string[] Evidence, ThreadAction Action, string? Reply, int? TargetComment, bool Private = false);
+
 // Observed state and reviewer judgments deliberately use different contracts.
 public sealed record PriorReview(string RunId, string Version, string Snapshot, string Conclusion,
     string Summary, DateTimeOffset Started, string? Iteration);

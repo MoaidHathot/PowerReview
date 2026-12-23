@@ -2,7 +2,8 @@ using System.Runtime.CompilerServices;
 
 namespace PowerReview.Harness;
 
-public sealed record RunExecution(int Seconds, int AgentSeconds, string Model, string? Effort);
+public sealed record RunExecution(int Seconds, int AgentSeconds, string Model, string? Effort,
+    int? MaxAgents = null, int? MaxTools = null);
 public sealed record RunHeader(string Id, DateTimeOffset Started, ReviewRequest Request, string Reviewer, string ConfigurationId,
     RunExecution? Execution = null);
 public sealed record ReviewEvent(int Sequence, DateTimeOffset At, string Kind, string Step, long InputTokens = 0, long OutputTokens = 0);
@@ -50,7 +51,7 @@ public sealed class RunStore(string directory)
         Directory.CreateDirectory(run.Path);
         var agent = options.Agents.GetValueOrDefault("default") ?? new();
         run.Write("run", new RunHeader(id, DateTimeOffset.UtcNow, request, options.Reviewer, options.ConfigurationId,
-            new(options.Budget.Seconds, options.Budget.AgentSeconds, agent.Model, agent.Effort)));
+            new(options.Budget.Seconds, options.Budget.AgentSeconds, agent.Model, agent.Effort, options.Budget.MaxAgents, options.Budget.MaxTools)));
         return run;
     }
 

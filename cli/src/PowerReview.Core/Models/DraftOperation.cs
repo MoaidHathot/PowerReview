@@ -8,6 +8,10 @@ namespace PowerReview.Core.Models;
 /// </summary>
 public class DraftOperation
 {
+    [JsonPropertyName("discussion_version")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DiscussionVersion { get; set; }
+
     [JsonPropertyName("origin")]
     public ReviewOrigin? Origin { get; set; }
 

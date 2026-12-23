@@ -263,6 +263,25 @@ public sealed partial class ReviewService
         if (result.Total == 0)
             return result;
 
+        // A recommended reaction or state change belongs to the exact exchange
+        // that was reviewed. Validate all selected decisions once before writing.
+        var decisions = pendingOperations.Select(p=>p.Value).Where(d=>d.DiscussionVersion!=null).ToArray();
+        if (decisions.Length != 0)
+        {
+            if (provider is AzDoProvider azure)
+            {
+                var latest = await azure.DetailsAsync(session.PullRequest.Id, ct);
+                if (latest.LastMergeSourceCommit?.CommitId != session.Iteration.SourceCommit ||
+                    latest.LastMergeTargetCommit?.CommitId != session.Iteration.TargetCommit || latest.Status != "active")
+                    throw new ReviewServiceException("The PR changed. Refresh and reassess the discussion before submitting.");
+            }
+            var threads = await PositionedThreadsAsync(provider,session.PullRequest.Id,session.Iteration.Id,ct);
+            foreach (var op in decisions)
+                if (threads.FirstOrDefault(t=>t.Id==op.ThreadId && !t.IsDeleted) is not { } thread ||
+                    SessionService.DiscussionVersion(session,thread) != op.DiscussionVersion)
+                    throw new ReviewServiceException($"Thread #{op.ThreadId} changed. Refresh and reassess before submitting.");
+        }
+
         foreach (var (operationId, operation) in pendingOperations)
         {
             ct.ThrowIfCancellationRequested();
@@ -571,6 +590,9 @@ public sealed partial class ReviewService
     /// </summary>
     private static void ApplyClassifiedSync(ReviewSession session, List<CommentThread> freshThreads, string? observedAt = null)
     {
+        foreach (var op in session.DraftOperations.Values.Where(d => d.DiscussionVersion!=null && d.Status!=DraftStatus.Submitted))
+            op.Outdated = freshThreads.FirstOrDefault(t=>t.Id==op.ThreadId && !t.IsDeleted) is not { } thread ||
+                SessionService.DiscussionVersion(session,thread) != op.DiscussionVersion;
         var prevSnapshot = session.Threads?.PreviousSyncSnapshot ?? [];
         var existingAcks = session.Threads?.ThreadAcks ?? new Dictionary<string, ThreadAckEntry>();
 

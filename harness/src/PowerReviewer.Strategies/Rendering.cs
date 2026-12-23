@@ -89,6 +89,17 @@ public static class ReportRenderer
         foreach (var item in report.Limitations) body.AppendLine("- " + item);
         if (report.Usage?.RecoveredWithoutTools > 0)
             body.AppendLine($"- {report.Usage.RecoveredWithoutTools} assignments recovered on pinned input only following a timeout.");
+        if (report.ThreadReviews is { Length: > 0 })
+        {
+            body.AppendLine().AppendLine("## Your discussions");
+            foreach (var thread in report.ThreadReviews)
+            {
+                body.AppendLine($"### Thread #{thread.ThreadId} · {thread.ThreadState} → {thread.Outcome}")
+                    .AppendLine(thread.Subject).AppendLine(thread.Reason)
+                    .AppendLine($"Recommendation: {thread.Action} · Evidence: {string.Join(", ", thread.Evidence)}");
+                if (thread.Reply != null) body.AppendLine(thread.Reply);
+            }
+        }
         if (report.FollowUps is { Length: > 0 })
         {
             body.AppendLine().AppendLine("## Previous findings");

@@ -394,6 +394,32 @@ public class ReviewServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ApprovedDiscussionDecisionChecksTheExchangeBeforeAnyRemoteWrite()
+    {
+        var session = CreateAndSaveSession();
+        var thread = session.Threads.Items.First();
+        thread.Status = ThreadStatus.Active;
+        _store.Save(session);
+        var draft = _sessionService.CreateDraftThreadStatusChange(session.Id,
+            new() { ThreadId=thread.Id, ToThreadStatus=ThreadStatus.Fixed });
+        var saved = _store.Load(session.Id)!;
+        saved.DraftOperations[draft.Id].DiscussionVersion = SessionService.DiscussionVersion(saved, saved.Threads.Items.First());
+        _store.Save(saved);
+        var provider = new FakeProvider { Threads = session.Threads.Items };
+        var service = CreateService(provider);
+        Assert.Equal(0, (await service.SubmitAsync(TestPrUrl)).Submitted);
+        _sessionService.ApproveDraft(session.Id,draft.Id);
+        thread.Comments.Add(new Comment { Id=8, Body="A new objection" });
+        await Assert.ThrowsAsync<ReviewServiceException>(() => service.SubmitAsync(TestPrUrl));
+        Assert.Equal(0,provider.UpdateThreadStatusCalls);
+        Assert.Equal(DraftStatus.Pending,_store.Load(session.Id)!.DraftOperations[draft.Id].Status);
+        thread.Comments.RemoveAt(thread.Comments.Count - 1);
+        Assert.Equal(1, (await service.SubmitAsync(TestPrUrl, ids:new HashSet<string>{draft.Id})).Submitted);
+        Assert.Equal(ThreadStatus.Fixed,provider.LastThreadStatus);
+        Assert.Equal(1,provider.UpdateThreadStatusCalls);
+    }
+
+    [Fact]
     public async Task PartialFailureRetriesOnlyRequestedOperationEvenAfterNewApproval()
     {
         var s = CreateAndSaveSession();

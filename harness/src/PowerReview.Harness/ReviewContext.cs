@@ -22,6 +22,16 @@ public sealed class ReviewContext : IDisposable
     private readonly SemaphoreSlim _parallel;
     private int _agents, _calls, _experiments;
 
+    private static bool Claim(ref int used, int limit)
+    {
+        while (true)
+        {
+            int n = Volatile.Read(ref used);
+            if (n >= limit) return false;
+            if (Interlocked.CompareExchange(ref used, n + 1, n) == n) return true;
+        }
+    }
+
     internal ReviewContext(RunHeader header, ReviewRun run, ReviewRun? parent, Subject subject, HarnessOptions options,
         IReadOnlyDictionary<string, IAgentRuntime> runtimes, Dictionary<string, ReviewTool> tools,
         Action<ReviewEvent>[] hooks, IReviewPublisher? publisher)
@@ -135,7 +145,8 @@ public sealed class ReviewContext : IDisposable
         (Settings(role).Tools == null || Settings(role).Tools!.Contains(tool.Name)));
 
     public Task<AgentResult<T>> AskAsync<T>(string id, string role, string instructions, object input,
-        CancellationToken ct, bool tools = true, Func<T, bool>? validate = null, int? toolLimit = null)
+        CancellationToken ct, bool tools = true, Func<T, bool>? validate = null, int? toolLimit = null,
+        int reserveAgents = 0, int reserveTools = 0)
     {
         var settings = Settings(role);
         if (!_runtimes.TryGetValue(settings.Runtime, out var runtime))
@@ -143,7 +154,7 @@ public sealed class ReviewContext : IDisposable
         string schema = ReviewJson.Schema<T>();
         string payload = ReviewJson.Write(input);
         if (payload.Length + instructions.Length + schema.Length > Budget.MaxInputChars)
-            throw new ReviewLimitException($"Assignment '{id}' exceeds the input budget.");
+            throw new ReviewLimitException($"Input limit: {payload.Length + instructions.Length + schema.Length} characters for '{id}', maximum {Budget.MaxInputChars}.");
         return CheckpointAsync(id, new { role, instructions, payload, schema, settings, tools }, async token =>
         {
             await _parallel.WaitAsync(token);
@@ -155,14 +166,15 @@ public sealed class ReviewContext : IDisposable
                 int allowance = Math.Min(Budget.MaxToolsPerAgent, toolLimit ?? Budget.MaxToolsPerAgent);
                 for (int attempt = 0; ; attempt++)
                 {
-                    if (Interlocked.Increment(ref _agents) > Budget.MaxAgents) throw new ReviewLimitException("Agent budget exhausted.");
+                    if (!Claim(ref _agents, Budget.MaxAgents - Math.Clamp(reserveAgents, 0, Budget.MaxAgents)))
+                        throw new ReviewLimitException(reserveAgents > 0 ? $"Agent call allowance reached ({reserveAgents} of {Budget.MaxAgents} reserved for later stages)." : $"Agent call limit reached ({Budget.MaxAgents}).");
                     Emit("agent", id);
                     Emit("role", $"{id}: {role} ({settings.Runtime}/{settings.Model}, effort {settings.Effort ?? "default"})");
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                     var attemptLimit = TimeSpan.FromSeconds(Budget.AgentSeconds);
                     timeout.CancelAfter(attemptLimit);
                     var reads = new ConcurrentDictionary<string, bool>();
-                    int remaining = Math.Min(allowance - used, Budget.MaxTools - Volatile.Read(ref _calls));
+                    int remaining = Math.Min(allowance - used, Budget.MaxTools - Math.Max(0, reserveTools) - Volatile.Read(ref _calls));
                     var available = tools && !inputOnly && remaining > 0 ? Allowed(role).Select(tool => new AgentTool(tool.Name, tool.Description,
                         async (args, callToken) =>
                         {
@@ -174,7 +186,7 @@ public sealed class ReviewContext : IDisposable
                             }
                             using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, callToken);
                             Evidence evidence;
-                            try { evidence = await ObserveAsync(role, tool.Name, args, linked.Token, id); }
+                            try { evidence = await ObserveAsync(role, tool.Name, args, linked.Token, id, reserveTools); }
                             catch (Exception ex) when (tool.Name is "mcp_catalog" or "mcp_research" &&
                                 !linked.IsCancellationRequested && ex is not ReviewLimitException)
                             {
@@ -235,13 +247,14 @@ public sealed class ReviewContext : IDisposable
         }, ct);
     }
 
-    public async Task<Evidence> ObserveAsync(string role, string name, JsonElement input, CancellationToken ct, string? assignment = null)
+    public async Task<Evidence> ObserveAsync(string role, string name, JsonElement input, CancellationToken ct, string? assignment = null, int reserveTools = 0)
     {
         ct.ThrowIfCancellationRequested();
         var tool = Allowed(role).FirstOrDefault(t => t.Name == name) ?? throw new InvalidOperationException($"Tool '{name}' unavailable to {role}.");
         if (input.ValueKind != JsonValueKind.Object || input.GetRawText().Length > Budget.MaxInputChars)
             throw new ArgumentException("Expected a bounded tool input object.");
-        if (Interlocked.Increment(ref _calls) > Budget.MaxTools) throw new ReviewLimitException("Tool budget exhausted.");
+        if (!Claim(ref _calls, Budget.MaxTools - Math.Clamp(reserveTools, 0, Budget.MaxTools)))
+            throw new ReviewLimitException($"Tool call limit reached ({Budget.MaxTools} total, {reserveTools} reserved for later stages).");
         Emit("tool", name);
         var id = ReviewJson.Hash(new { Subject.Snapshot, Header.ConfigurationId, name, input = ReviewJson.Canonical(input),
             nonce = tool.Cache ? null : Guid.NewGuid().ToString() });

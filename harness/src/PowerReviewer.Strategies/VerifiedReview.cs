@@ -51,6 +51,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
         result.Concerns.All(c => c?.Location != null && !string.IsNullOrWhiteSpace(c.Claim) && !string.IsNullOrWhiteSpace(c.Title)
             && !string.IsNullOrWhiteSpace(c.Category) && c.Evidence.All(id => id != null));
     private static bool Recoverable(Exception e) => e is AgentOutputException or TimeoutException or ReviewLimitException or HttpRequestException;
+    private static string Limitation(Exception e) => e is ReviewLimitException ? e.Message : e is TimeoutException ? "Assignment timed out." : e.GetType().Name;
 
     private static bool ValidExhibit(ReviewExhibit? exhibit) => exhibit is { Kind: "table" or "bar", Columns.Length: > 0 and <= 16,
         Rows.Length: > 0 and <= 100 } && (exhibit.Kind != "bar" || exhibit.Columns.Length >= 2) &&
@@ -76,32 +77,49 @@ public sealed partial class VerifiedReview : IReviewStrategy
         var findings = request.From == ReplayStage.Render ? previous!.Findings :
             await VerifyAsync(context, discovery.Observations, limits, ct);
         var followUps = request.From == ReplayStage.Render ? previous!.FollowUps ?? [] : Array.Empty<FollowUp>();
+        ThreadJudgment[] personal = [];
         long? revision = null;
         if (context.Publisher != null && request.Parent == null)
         {
             // Compare with peers only after the independent opinion has been formed.
             var discussions = await context.Publisher.DiscussionsAsync(subject, ct);
             revision = discussions.Revision;
+            if (_settings.FollowUp && discussions.Personal is { Length: > 0 } threads)
+                personal = await ReviewThreadsAsync(context, threads, limits, ct);
             if (_settings.FollowUp && await context.LoadHistoryAsync(discussions.Revision, ct) is { } history)
-                followUps = await RevisitAsync(context, history, findings, limits, ct);
+            {
+                // A published AI draft can also be the user's comment. Assess its
+                // live conversation once, even across multiple previous runs.
+                var covered = personal.Select(t => "thread:" + t.ThreadId).ToHashSet();
+                var others = history.Findings.Where(f => f.Feedback?.Thread is not { } id || !covered.Contains(id)).ToArray();
+                followUps = await RevisitAsync(context, history with { Findings = others }, findings, limits, ct);
+            }
             findings = await ReconcileDiscussionsAsync(context, findings, discussions.Items, limits, ct);
         }
         var messages = await RenderAsync(context, findings, followUps, limits, ct);
+        if (personal.Length > 0)
+        {
+            var decisions = ThreadDrafts(personal).ToArray();
+            var reserved = personal.Select(t => $"thread:{t.ThreadId}").ToHashSet();
+            messages = [.. decisions, .. messages.Where(d => d.ReplyTo == null || !reserved.Contains(d.ReplyTo))];
+            if (messages.Length > 100) { limits.Enqueue("Draft limit of 100 reached. Remaining decisions are in the report."); messages = messages[..100]; }
+        }
         var verified = findings.Count(f => f.State == FindingState.Confirmed);
         var open = findings.Count(f => f.State is FindingState.Lead or FindingState.Question);
         var coverage = discovery.Coverage;
         int reviewed = coverage.Count(c => c.State == CoverageState.Reviewed);
         bool incomplete = coverage.Any(c => c.State is CoverageState.Outstanding or CoverageState.Unavailable) ||
             reviewed == 0 || !limits.IsEmpty;
-        bool unresolved = followUps.Any(f => f.Outcome is FollowUpOutcome.StillApplies or FollowUpOutcome.PartiallyAddressed or FollowUpOutcome.Regressed);
+        bool unresolved = followUps.Select(f => f.Outcome).Concat(personal.Select(t=>t.Outcome)).Any(o => o is FollowUpOutcome.StillApplies or FollowUpOutcome.PartiallyAddressed or FollowUpOutcome.Regressed);
         var conclusion = verified > 0 || unresolved ? "concerns" : incomplete ? "incomplete" :
-            open > 0 || followUps.Any(f => f.Outcome == FollowUpOutcome.NeedsHuman) ? "needs_attention" : "no_findings";
+            open > 0 || followUps.Any(f => f.Outcome == FollowUpOutcome.NeedsHuman) || personal.Any(t=>t.Outcome==FollowUpOutcome.NeedsHuman) ? "needs_attention" : "no_findings";
         string summary = $"{reviewed}/{coverage.Length} parts reviewed; {verified} confirmed, {open} leads or questions." +
             (incomplete ? " Review incomplete." : "") + (followUps.Length == 0 ? "" : " Follow-up: " +
                 string.Join(", ", followUps.GroupBy(f => f.Outcome).Select(g => $"{g.Count()} {g.Key}")) + ".");
+        if (personal.Length != 0) summary += $" {personal.Length} personal discussions checked; {personal.Count(t=>t.Action != ThreadAction.None)} recommendations.";
         return new(header.Id, header.Reviewer, subject.Version, subject.Snapshot, conclusion, summary,
             discovery.Plan, coverage, discovery.Observations, findings, messages, limits.Distinct().Order().ToArray(), revision,
-            FollowUps: followUps);
+            FollowUps: followUps, ThreadReviews: personal);
     }
 
     private static async Task<ReviewReport> AskAsync(ReviewContext context, ChangeMap map, CancellationToken ct)
@@ -175,7 +193,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
                 proposed = result.Value;
                 privatePlan = result.Private;
             }
-            catch (Exception e) when (Recoverable(e)) { limits.Enqueue("planner: fallback to related-part plan (" + e.GetType().Name + ")"); }
+            catch (Exception e) when (Recoverable(e)) { limits.Enqueue("planner: fallback to related-part plan (" + Limitation(e) + ")"); }
         }
         var plan = map.Complete(proposed, _settings, mergeEquivalent: !_legacyPlanning);
         if (_settings.ArticleReview && subject.Metadata.GetValueOrDefault("kind") == "pr")
@@ -197,7 +215,8 @@ public sealed partial class VerifiedReview : IReviewStrategy
                 var delegateTo = depth >= context.Budget.MaxDelegationDepth ? [] : context.Settings(role).DelegateTo ?? [];
                 var response = await context.AskAsync<Inspection>(id, role, Inspect,
                     new { map.Brief, plan.Intent, goal, parts, related, delegateTo }, ct, validate: Valid,
-                    toolLimit: counts && role != "whole" ? sliceTools : null);
+                    toolLimit: counts && role != "whole" ? sliceTools : null,
+                    reserveAgents: Math.Min(32,context.Budget.MaxAgents / 3), reserveTools: Math.Min(32,context.Budget.MaxTools / 4));
                 var allowed = parts.Select(p => p.Id).ToHashSet();
                 foreach (var key in response.Evidence)
                 {
@@ -225,7 +244,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
             }
             catch (Exception e) when (Recoverable(e))
             {
-                limits.Enqueue($"{id}: {e.GetType().Name}");
+                limits.Enqueue($"{id}: {Limitation(e)}");
                 return new(new("Unavailable", [], []), [], []);
             }
         }

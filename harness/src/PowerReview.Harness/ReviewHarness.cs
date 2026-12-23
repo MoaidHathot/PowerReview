@@ -81,6 +81,30 @@ public sealed class ReviewHarness : IReviewHarness
         {
             await Task.Yield();
             var module = _modules[request.Target.Module];
+            // Reimburse actual service backoff, not model runtime or a retry's
+            // ordinary execution time. Parallel waits can overlap; never add
+            // more time than has elapsed since the last credit.
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var limit = TimeSpan.FromSeconds(options.Budget.Seconds);
+            var cap = TimeSpan.FromSeconds(Math.Min(900, options.Budget.Seconds / 4));
+            var credited = TimeSpan.Zero;
+            var last = TimeSpan.Zero;
+            var clockGate = new Lock();
+            // The first-party module may be wrapped with repository references;
+            // its publisher still owns the underlying Azure transport.
+            using var delays = (module as IServiceWaitSource ?? _publisher as IServiceWaitSource)?.ObserveWaits(duration =>
+            {
+                lock (clockGate)
+                {
+                    var now = watch.Elapsed;
+                    var extra = TimeSpan.FromTicks(Math.Min((cap - credited).Ticks, Math.Min(duration.Ticks, (now - last).Ticks)));
+                    if (extra <= TimeSpan.Zero || ct.IsCancellationRequested || now >= limit + credited) return;
+                    last = now;
+                    credited += extra;
+                    deadline.CancelAfter(limit + credited - now);
+                    run.Emit("service_wait", ((int)credited.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+            });
             var parent = request.Parent == null ? null : _store.Open(request.Parent);
             if (parent != null && parent.Header.Request.Target != request.Target)
                 throw new InvalidOperationException("Replay target must match the parent run.");

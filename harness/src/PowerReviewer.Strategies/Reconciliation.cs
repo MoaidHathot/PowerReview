@@ -9,6 +9,20 @@ public sealed record Links(Link[] Pairs);
 public sealed partial class VerifiedReview
 {
     private static string Normalize(string text) => Regex.Replace(text.Trim(), @"\s+", " ").ToLowerInvariant();
+    // Reconciliation compares claims, not complete verification packets. Omit
+    // exhibits, replacement bodies and evidence arrays for oversized inputs.
+    // The verifier still sees the full original observations and source.
+    private static object CompareClaims(IEnumerable<(string Id, Concern Concern)> source, int allowance)
+    {
+        var rows = source.Select(x => new { x.Id, x.Concern }).ToArray();
+        if (ReviewJson.Write(rows).Length <= allowance) return rows;
+        var chars = Math.Clamp((allowance / Math.Max(1, rows.Length) - 240) / 5, 40, 400);
+        return rows.Select(x => new { x.Id, concern = new {
+            x.Concern.Location, x.Concern.Category,
+            condition = ChangeMap.Clip(x.Concern.Condition,chars), claim = ChangeMap.Clip(x.Concern.Claim,chars*2),
+            impact = ChangeMap.Clip(x.Concern.Impact,chars), recommendation = ChangeMap.Clip(x.Concern.Recommendation,chars)
+        }}).ToArray();
+    }
     private static string Key(Concern concern) => ReviewJson.Hash(new
     {
         concern.Location, concern.Category, condition = Normalize(concern.Condition), claim = Normalize(concern.Claim),
@@ -29,7 +43,7 @@ public sealed partial class VerifiedReview
                     "Compare observations by triggering condition, cause, consequence and corrective action, across files. " +
                     "Return only strongly supported pairs. Use kind duplicate_of or corroborates ONLY when addressing one fixes both; " +
                     "otherwise use contradicts, related_to or caused_by. Do not merge on location or topic alone. Prefer the clearest first.",
-                    groups.Values.Select(g => new { g[0].Id, g[0].Concern }), ct, tools: false,
+                    CompareClaims(groups.Values.Select(g => (g[0].Id, g[0].Concern)),context.Budget.MaxInputChars*4/5), ct, tools: false,
                     validate: a => a.Pairs.All(p => p != null && p.First != p.Second && groups.ContainsKey(p.First) && groups.ContainsKey(p.Second)));
                 relations.AddRange(answers.Value.Pairs.Where(p => p.Kind is "duplicate_of" or "corroborates" or "contradicts" or "related_to" or "caused_by"));
                 var roots = groups.Keys.ToDictionary(id => id);
@@ -43,7 +57,7 @@ public sealed partial class VerifiedReview
                     foreach (var id in roots.Where(p => p.Value == second).Select(p => p.Key).ToArray()) roots[id] = first;
                 }
             }
-            catch (Exception e) when (Recoverable(e)) { limits.Enqueue("reconcile: " + e.GetType().Name); }
+            catch (Exception e) when (Recoverable(e)) { limits.Enqueue("reconcile: " + Limitation(e)); }
         }
 
         async Task<Finding> Verify(List<Observation> group, int index)
@@ -86,7 +100,9 @@ public sealed partial class VerifiedReview
                     "Return exactly one object with state (string), reason (short factual string), confidence (number between 0 and 1) " +
                     "and evidence (array of exact existing part IDs or tool observation IDs, not paths or objects). " +
                     "Example shape: {\"state\":\"lead\",\"reason\":\"Missing contract\",\"confidence\":0.4,\"evidence\":[]}.", input, ct,
-                    validate: v => v.Confidence is >= 0 and <= 1 && !string.IsNullOrWhiteSpace(v.Reason) && v.Evidence.All(e => e != null));
+                    validate: v => v.Confidence is >= 0 and <= 1 && !string.IsNullOrWhiteSpace(v.Reason) && v.Evidence.All(e => e != null),
+                    reserveAgents: context.Publisher == null ? 0 : Math.Min(12,context.Budget.MaxAgents / 5),
+                    reserveTools: context.Publisher == null ? 0 : Math.Min(24,context.Budget.MaxTools / 6));
                 var check = answer.Value;
                 restricted |= answer.Private || input.conflicts.Any(o => o.Private);
                 // A verifier can cite the part ID returned by part_read as well as
@@ -108,7 +124,7 @@ public sealed partial class VerifiedReview
             }
             catch (Exception e) when (Recoverable(e))
             {
-                limits.Enqueue($"verify:{id}: {e.GetType().Name}");
+                limits.Enqueue($"verify:{id}: {Limitation(e)}");
                 return new(id, concern, FindingState.Lead, "Verification incomplete.", 0, ids, edges.ToArray(), restricted);
             }
         }
@@ -151,7 +167,7 @@ public sealed partial class VerifiedReview
         }
         catch (Exception e) when (Recoverable(e))
         {
-            limits.Enqueue("consolidate: " + e.GetType().Name);
+            limits.Enqueue("consolidate: " + Limitation(e));
             return findings;
         }
     }
@@ -179,14 +195,16 @@ public sealed partial class VerifiedReview
                     "Compare findings (first ID) to prior feedback (second ID). Use already_discussed for the same active issue, " +
                     "additional_evidence only for new useful evidence on the same active issue, previously_addressed or regressed for historical feedback. " +
                     "A shared location alone is not a duplicate. Return only actual matches.",
-                    new { findings = actionable.Select(f => new { f.Id, f.Concern }), feedback }, ct, tools: false,
+                    new { findings = CompareClaims(actionable.Select(f => (f.Id, f.Concern)),context.Budget.MaxInputChars*2/5),
+                        feedback = feedback.Select(p=>p with { Body = ChangeMap.Clip(p.Body,
+                            Math.Max(128,context.Budget.MaxInputChars*2/5/feedback.Length-200)) }) }, ct, tools: false,
                     validate: a => a.Pairs.All(p => p != null && actionable.Any(f => f.Id == p.First) && feedback.Any(f => f.Id == p.Second)));
                 links.AddRange(result.Value.Pairs.Where(p => p.Kind is "already_discussed" or "previously_addressed" or "regressed" ||
                     p.Kind == "additional_evidence" && feedback.Any(x => x.Id == p.Second && x.CanReply)));
             }
             catch (Exception e) when (Recoverable(e))
             {
-                limits.Enqueue("discussions: " + e.GetType().Name);
+                limits.Enqueue("discussions: " + Limitation(e));
                 foreach (var finding in actionable.Where(f => feedback.Any(p => p.Location.Resource == f.Concern.Location.Resource)))
                     links.Add(new(finding.Id, "", "unchecked", "Review prior feedback manually."));
             }

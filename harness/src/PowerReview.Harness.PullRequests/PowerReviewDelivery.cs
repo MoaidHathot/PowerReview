@@ -18,6 +18,7 @@ public sealed partial class PullRequestModule
         if (ReviewService.ComparisonId(session) != subject.Version)
             throw new InvalidOperationException("Review was superseded. Run against the new comparison.");
         var items = new List<Feedback>();
+        var personal = new List<PersonalThread>();
         foreach (var thread in session.Threads.Items.Where(t => !t.IsDeleted))
         {
             bool left = thread.LineStart == null && thread.LeftLineStart != null;
@@ -26,6 +27,16 @@ public sealed partial class PullRequestModule
             var body = string.Join("\n", thread.Comments.Where(c => !c.IsDeleted).Select(c => c.Body));
             items.Add(new("thread:" + thread.Id, anchor, body, thread.Status.ToString(),
                 thread.Status is ThreadStatus.Active or ThreadStatus.Pending));
+            if (session.LocalReview == null && session.LocalIdentity?.Id is { Length: > 0 } me)
+            {
+                bool Mine(string? id) => string.Equals(id, me, StringComparison.OrdinalIgnoreCase);
+                var messages = thread.Comments.Where(c=>!c.IsDeleted).Select(c => new ThreadMessage(c.Id,c.Author.Name,
+                    Mine(c.Author.Id),c.Body,c.UpdatedAt,c.Likes.Any(l=>Mine(l.Id)))).ToArray();
+                if (!messages.Any(m=>m.Mine)) continue;
+                var pending = session.DraftOperations.Values.Any(d => d.ThreadId == thread.Id && d.Status != DraftStatus.Submitted);
+                personal.Add(new(thread.Id,anchor,thread.Tracking?.OriginalIteration,thread.Status.ToString(),
+                    thread.Status is ThreadStatus.Active or ThreadStatus.Pending,SessionService.DiscussionVersion(session,thread),messages,pending));
+            }
         }
         void IncludeDrafts(ReviewSession current)
         {
@@ -40,7 +51,7 @@ public sealed partial class PullRequestModule
             if (store.Workspace != session.Workspace && store.Load(session.Id) is { } peer &&
                 ReviewService.ComparisonId(peer) == subject.Version) IncludeDrafts(peer);
         }
-        return new(session.Revision, items.ToArray());
+        return new(session.Revision, items.ToArray(), personal.ToArray());
     }
 
     public Task<DeliveryReceipt> DeliverAsync(Subject subject, ReviewReport report, DeliveryMode mode, CancellationToken ct)
@@ -59,6 +70,31 @@ public sealed partial class PullRequestModule
             if (draft.ReplyTo != null)
                 thread = draft.ReplyTo.StartsWith("thread:", StringComparison.Ordinal) && int.TryParse(draft.ReplyTo[7..], out var number)
                     ? number : throw new ArgumentException("Invalid thread reference.");
+            if (draft.ThreadAction is { } action)
+            {
+                var judgment = report.ThreadReviews?.SingleOrDefault(t=>t.ThreadId==thread);
+                if (judgment == null || judgment.Private || judgment.Evidence.Length == 0 || judgment.Action == ThreadAction.None ||
+                    judgment.Outcome == FollowUpOutcome.NeedsHuman || string.IsNullOrEmpty(judgment.ThreadVersion) ||
+                    !(action == judgment.Action || action == ThreadAction.Reply && judgment.Action == ThreadAction.Reopen) ||
+                    (action == ThreadAction.Reply ? judgment.Reply : judgment.Reason) != draft.Body ||
+                    (action is ThreadAction.Reply or ThreadAction.Like && judgment.TargetComment != draft.TargetComment))
+                    throw new InvalidOperationException("Missing evidence or a mismatched personal discussion decision.");
+                var decision = new CreateDraftOperationRequest { ThreadId = thread, DiscussionVersion = judgment.ThreadVersion, Note = judgment.Reason };
+                switch (action)
+                {
+                    case ThreadAction.Like when judgment.Outcome == FollowUpOutcome.Addressed:
+                        decision.CommentId = draft.TargetComment; decision.Reaction = CommentReaction.Like; break;
+                    case ThreadAction.Resolve when judgment.Outcome == FollowUpOutcome.Addressed: decision.ToThreadStatus = ThreadStatus.Fixed; break;
+                    case ThreadAction.Close when judgment.Outcome == FollowUpOutcome.Obsolete: decision.ToThreadStatus = ThreadStatus.Closed; break;
+                    case ThreadAction.Reopen when judgment.Outcome is FollowUpOutcome.PartiallyAddressed or FollowUpOutcome.StillApplies or FollowUpOutcome.Regressed:
+                        decision.ToThreadStatus = ThreadStatus.Active; break;
+                    case ThreadAction.Reply when judgment.Outcome is FollowUpOutcome.PartiallyAddressed or FollowUpOutcome.StillApplies or FollowUpOutcome.Regressed:
+                        decision.ParentCommentId = draft.TargetComment; decision.Body = draft.Body; break;
+                    default: throw new InvalidOperationException("The recommendation is inconsistent with the observed outcome.");
+                }
+                drafts.Add(decision);
+                continue;
+            }
             if (draft.Previous != null)
             {
                 var expected = draft.Reopen ? FollowUpAction.Reopen : FollowUpAction.Reply;

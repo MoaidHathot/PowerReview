@@ -71,7 +71,8 @@ public sealed partial class VerifiedReview
                     current = currentTrials.Select(t => new { t.Id, output = ChangeMap.Clip(t.Result.Content, 3500) }),
                     parts, candidates = findings.Where(f => f.State == FindingState.Confirmed && !f.Private)
                         .Select(f => new { f.Id, f.Concern.Title, f.Concern.Claim, f.Concern.Location })
-                }, ct, validate: c => c.Confidence is >= 0 and <= 1 && !string.IsNullOrWhiteSpace(c.Reason) && c.Evidence.All(e => e != null));
+                }, ct, validate: c => c.Confidence is >= 0 and <= 1 && !string.IsNullOrWhiteSpace(c.Reason) && c.Evidence.All(e => e != null),
+                    reserveAgents: context.Budget.MaxAgents > 4 ? 1 : 0);
                 restricted |= response.Private;
                 var decision = response.Value;
                 var current = findings.FirstOrDefault(f => f.Id == decision.CurrentFinding && !f.Private && f.State == FindingState.Confirmed);
@@ -106,7 +107,7 @@ public sealed partial class VerifiedReview
             }
             catch (Exception ex) when (Recoverable(ex))
             {
-                limits.Enqueue($"{key}: {ex.GetType().Name}");
+                limits.Enqueue($"{key}: {Limitation(ex)}");
                 results.Add(new(prior.Key, prior.Concern.Title, null, FollowUpOutcome.NeedsHuman, FollowUpAction.None,
                     "Reassessment incomplete.", 0, [], feedback?.Thread, feedback?.ThreadState, null, trials.ToArray(), restricted));
             }

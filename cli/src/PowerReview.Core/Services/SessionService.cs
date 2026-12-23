@@ -155,7 +155,9 @@ public sealed class SessionService
         foreach (var request in drafts)
         {
             DraftOperation op;
-            if (request.ToThreadStatus != null)
+            if (request.DiscussionVersion != null)
+                op = PersonalDecision(session, request);
+            else if (request.ToThreadStatus != null)
             {
                 if (request.ToThreadStatus != ThreadStatus.Active || request.ThreadId is not int toOpen ||
                     string.IsNullOrWhiteSpace(request.Note) || session.LocalReview != null ||
@@ -187,6 +189,41 @@ public sealed class SessionService
         session.History.Add(new(receipt.At, "assessed", Commit: session.Iteration.SourceCommit, Actor: origin.ReviewerId, ActorType: "ai"));
         _store.Save(session); // A full save invalidates the compact draft-only session patch.
         return receipt;
+    }
+
+    public static string DiscussionVersion(ReviewSession session, CommentThread thread) => DiscoveryState.Hash(new
+    {
+        version = ReviewService.ComparisonId(session), me = session.LocalIdentity?.Id, thread.Id, thread.Status, thread.IsDeleted,
+        messages = thread.Comments.Select(c => new { c.Id, c.ParentCommentId, author = c.Author.Id, c.Body, c.UpdatedAt, c.IsDeleted,
+            likes = c.Likes.Select(l => l.Id).Order() })
+    });
+
+    private static DraftOperation PersonalDecision(ReviewSession session, CreateDraftOperationRequest request)
+    {
+        var thread = session.Threads.Items.FirstOrDefault(t => t.Id == request.ThreadId && !t.IsDeleted);
+        if (thread == null || session.LocalReview != null || session.LocalIdentity?.Id is not { Length: > 0 } me ||
+            !thread.Comments.Any(c => !c.IsDeleted && string.Equals(c.Author.Id, me, StringComparison.OrdinalIgnoreCase)) ||
+            request.DiscussionVersion != DiscussionVersion(session,thread))
+            throw new SessionServiceException("The discussion is no longer current or doesn't contain your feedback.");
+        var last = thread.Comments.Last(c=>!c.IsDeleted);
+        var active = thread.Status is ThreadStatus.Active or ThreadStatus.Pending;
+        DraftOperation op;
+        if (request.Reaction == CommentReaction.Like && request.CommentId == last.Id &&
+            !string.Equals(last.Author.Id, me, StringComparison.OrdinalIgnoreCase) &&
+            !last.Likes.Any(l=>string.Equals(l.Id,me,StringComparison.OrdinalIgnoreCase)))
+            op = MakeReaction(session, request);
+        else if (request.ToThreadStatus == ThreadStatus.Active && !active ||
+                 request.ToThreadStatus is ThreadStatus.Fixed or ThreadStatus.Closed && active)
+            op = MakeThreadStatusChange(session,request);
+        else if (!string.IsNullOrWhiteSpace(request.Body) && request.ToThreadStatus == null && request.Reaction == null &&
+            (request.ParentCommentId == null || request.ParentCommentId == last.Id))
+            op = MakeReply(session,request);
+        else throw new SessionServiceException("Invalid discussion recommendation.");
+        if (session.DraftOperations.Values.Any(d=>d.ThreadId==thread.Id && d.Status!=DraftStatus.Submitted && d.OperationType==op.OperationType))
+            throw new SessionServiceException("There is already a pending operation for this thread.");
+        op.DiscussionVersion = request.DiscussionVersion;
+        op.ReviewedCommit = session.Iteration.SourceCommit;
+        return op;
     }
 
     public (string Id, DraftOperation Operation) CreateDraftReply(string sessionId, CreateDraftOperationRequest request, long? expectedRevision = null)
@@ -260,7 +297,11 @@ public sealed class SessionService
     {
         using var _ = _store.AcquireLock(sessionId);
         var session = LoadOrThrow(sessionId, expectedRevision);
+        return SaveNewOperation(session, MakeReaction(session, request), request);
+    }
 
+    private static DraftOperation MakeReaction(ReviewSession session, CreateDraftOperationRequest request)
+    {
         if (!request.ThreadId.HasValue)
             throw new SessionServiceException("Comment reaction operation requires a thread ID.");
         if (!request.CommentId.HasValue)
@@ -278,8 +319,7 @@ public sealed class SessionService
         operation.CommentId = request.CommentId;
         operation.Reaction = request.Reaction;
         operation.Note = request.Note;
-
-        return SaveNewOperation(session, operation, request);
+        return operation;
     }
 
     /// <summary>
@@ -759,6 +799,8 @@ public sealed class SessionService
 
 public class CreateDraftOperationRequest
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DiscussionVersion { get; set; }
     public string? ClientOperationId { get; set; }
     public string? ExpectedCommit { get; set; }
     public int? BaseIteration { get; set; }

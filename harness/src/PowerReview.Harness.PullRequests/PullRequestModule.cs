@@ -12,7 +12,7 @@ namespace PowerReview.Harness.PullRequests;
 
 /// <summary>Adapts an opened PowerReview resource to immutable, addressable parts.
 /// Live drafts and conclusions are available to reconciliation, never to discovery.</summary>
-public sealed partial class PullRequestModule : IReviewModule, IContextProvider, IReviewPublisher, IReviewHistorySource, IDisposable
+public sealed partial class PullRequestModule : IReviewModule, IContextProvider, IReviewPublisher, IReviewHistorySource, IServiceWaitSource, IDisposable
 {
     private readonly PowerReviewConfig _config;
     private readonly GitObjectReader _objects = new();
@@ -21,6 +21,7 @@ public sealed partial class PullRequestModule : IReviewModule, IContextProvider,
     private readonly RunStore? _runs;
     public ReviewService Reviews { get; }
     public string Name => "pr";
+    public IDisposable ObserveWaits(Action<TimeSpan> credit) => PowerReview.Core.Providers.AzureDevOps.AzureTraffic.ObserveWaits(credit);
 
     public PullRequestModule(PowerReviewConfig config, string[]? guidance = null, string[]? peerWorkspaces = null, RunStore? runs = null)
     {
