@@ -6,7 +6,8 @@ public sealed partial class StudioDesk
 {
     private readonly Lock _attention = new();
     // Publish a new snapshot after each edit, never mutate one held by a refresh.
-    private volatile Dictionary<string, Dismissal> _dismissed = [];
+    private volatile Dictionary<string, Dismissal> _dismissed;
+    private readonly Dictionary<string, int> _watchOffset = new(StringComparer.OrdinalIgnoreCase);
 
     // An Azure PR number is unique within its collection, even across repository
     // renames and dev.azure.com / visualstudio.com aliases.
@@ -16,6 +17,25 @@ public sealed partial class StudioDesk
     private static bool Direct(InboxItem item) => item.Reasons.Contains("assigned") || item.MyId is { Length: > 0 } me &&
         item.Reviewers.Any(r => !r.IsContainer && string.Equals(r.Id, me, StringComparison.OrdinalIgnoreCase));
     private static string MentionKey(DiscoveryMention mention) => $"{mention.ThreadId}/{mention.CommentId}";
+
+    // A dismissed PR can drop out of every normal discovery query (for example,
+    // when a team is removed). Give Azure's existing activity scanner a bounded,
+    // rotating set of hints so a later personal mention can still be observed.
+    private int[]? DismissalHints(string? organization, string? project)
+    {
+        if (organization == null || project == null || _dismissed.Count == 0) return null;
+        var ids = _dismissed.Values.Where(d =>
+            string.Equals(d.Organization, organization, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(d.Project, project, StringComparison.OrdinalIgnoreCase) &&
+            Settings.InboxRepositories?.Shows(RepositoryKey(d.Organization, d.Project, d.Repository)) != false)
+            .Select(d => d.Id).Order().ToArray();
+        const int batch = 6;
+        if (ids.Length <= batch) return ids;
+        var scope = $"{organization}/{project}";
+        var start = _watchOffset.GetValueOrDefault(scope) % ids.Length;
+        _watchOffset[scope] = (start + batch) % ids.Length;
+        return Enumerable.Range(0, batch).Select(i => ids[(start + i) % ids.Length]).ToArray();
+    }
 
     private Dismissal[] SetDismissed(string[] urls, bool value)
     {

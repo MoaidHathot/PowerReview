@@ -36,6 +36,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
     public StudioDesk(StudioFiles files)
     {
         _files = files;
+        _dismissed = files.Read<Dictionary<string, Dismissal>>("dismissed", []);
         _sessions = new(Platform);
         _drafts = new(_sessions);
         _pr = new(Platform);
@@ -95,7 +96,8 @@ public sealed partial class StudioDesk : IAsyncDisposable
             {
                 try
                 {
-                    var data = await _inbox.DiscoverAsync(new(org, project, Refresh: refresh ? "adaptive" : "cached"), ct);
+                    var data = await _inbox.DiscoverAsync(new(org, project, Refresh: refresh ? "adaptive" : "cached",
+                        HintPrs: refresh ? DismissalHints(org, project) : null), ct);
                     items.AddRange(data.Items);
                     removed.AddRange(data.Events.Where(e => e.Type == "no_longer_eligible"));
                     warnings.AddRange(data.Warnings);
