@@ -71,6 +71,43 @@ public class DiscoveryProviderTests
     }
 
     [Fact]
+    public async Task DefaultComparisonRequestsBothTrackingEndpointsAndNormalizesFullLines()
+    {
+        var client = new AzDoProvider("org", "p", "repo", "Bearer fixture", handler: new FakeHttp(request =>
+        {
+            var q = System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query);
+            Assert.Equal("17", q["$iteration"]);
+            Assert.Equal("17", q["$baseIteration"]);
+            return """
+                {"value":[{"id":5,"comments":[{"id":1,"content":"note"}],
+                 "threadContext":{"filePath":"/notes.md","rightFileStart":{"line":40,"offset":1},"rightFileEnd":{"line":40,"offset":2147483647}},
+                 "pullRequestThreadContext":{"iterationContext":{"firstComparingIteration":10,"secondComparingIteration":10},
+                     "trackingCriteria":{"firstComparingIteration":17,"secondComparingIteration":17,"origRightFileStart":{"line":23,"offset":1}}}}]}
+                """;
+        }));
+        var thread = Assert.Single(await client.GetTrackedThreadsAsync(42,17,null));
+        Assert.Equal(40, thread.LineStart);
+        Assert.Null(thread.ColEnd);
+        Assert.Equal(23, thread.Tracking!.OriginalRight!.Start);
+    }
+
+    [Fact]
+    public async Task SuccessfulResponsesCanPauseBackgroundReadsWithoutLosingTheResponse()
+    {
+        var gate = new AzureTraffic();
+        using var response = new HttpResponseMessage(HttpStatusCode.OK);
+        response.Headers.Add("X-RateLimit-Delay", "2.125");
+        gate.Observe(response);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://dev.azure.com/example/one/_apis/git/pullrequests");
+        using (AzureTraffic.DiscoveryScope())
+            await Assert.ThrowsAsync<HttpRequestException>(() => gate.BeforeAsync(request, default));
+        Assert.Equal(0, gate.Read().Requests);
+        await gate.BeforeAsync(request, default);
+        Assert.Equal(1, gate.Read().Searches);
+        Assert.True(gate.Read().PausedUntil > DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
     public async Task TrackedThreadsRetainBothOriginalAndMappedCoordinates()
     {
         var client = new AzDoProvider("org", "p", "repo", "Bearer fixture", handler: new FakeHttp(request =>

@@ -108,7 +108,15 @@ function App() {
     [retrying, retry] = useState<Job>()
   const seen = useRef<Map<string, Job> | null>(null),
     tick = useRef(0)
-  const refresh = useCallback(async function refreshInbox(refresh = true) {
+  const refresh = useCallback(async function refreshInbox(refresh = true, automatic = false) {
+    if (
+      automatic &&
+      (refreshLock.current ||
+        document.hidden ||
+        !document.hasFocus() ||
+        document.querySelector('.cockpit, dialog[open]'))
+    )
+      return
     if (refreshLock.current) {
       refreshAgain.current = refresh || !!refreshAgain.current
       return
@@ -117,13 +125,13 @@ function App() {
     refreshLock.current = true
     setBusy(true)
     try {
-      const next = await api<Feed>('inbox', { refresh })
+      const next = await api<Feed>('inbox', { refresh, automatic })
       if (generation.current !== version) return
       setFeed(next)
-      if (refresh) {
+      if (next.refreshed && !next.traffic?.paused_until) {
         syncTime(new Date())
         if (next.items.length)
-          api<Record<string, number>>('inbox_iterations')
+          await api<Record<string, number>>('inbox_iterations')
             .then((iterations) => {
               if (version === generation.current) setFeed((old) => ({ ...old, iterations }))
             })
@@ -194,7 +202,7 @@ function App() {
       setSetup(info)
       await Promise.all([refresh(false), loadJobs()])
       requestAnimationFrame(() => requestAnimationFrame(() => api('ready').catch(report)))
-      if (info.settings.refresh_minutes > 0) refresh()
+      if (info.settings.refresh_minutes > 0) refresh(true, true)
     } catch (e: any) {
       setError(e.message)
     }
@@ -221,7 +229,7 @@ function App() {
     document.documentElement.dataset.theme = setup.settings.theme
     const mins = setup.settings.refresh_minutes
     const updates = window.setInterval(() => loadJobs().catch(report), 2200)
-    const sync = mins ? window.setInterval(() => refresh(), 60000 * mins) : undefined
+    const sync = mins ? window.setInterval(() => refresh(true, true), 60000 * mins) : undefined
     return () => {
       clearInterval(updates)
       clearInterval(sync)
@@ -920,6 +928,11 @@ function App() {
                           </button>
                         )}
                         <span className="grow" />
+                        {feed.traffic?.paused_until && Date.parse(feed.traffic.paused_until) > Date.now() && (
+                          <small className="red">
+                            Azure paused until {new Date(feed.traffic.paused_until).toLocaleTimeString()}
+                          </small>
+                        )}
                         {busy
                           ? 'Refreshing…'
                           : synced
@@ -956,7 +969,7 @@ function App() {
             setSetup(s)
             choose([])
             refresh(false)
-            if (s.settings.refresh_minutes > 0) refresh()
+            if (s.settings.refresh_minutes > 0 && s.projects.join('\n') !== setup.projects.join('\n')) refresh()
           }}
           close={dialog === 'run-sources' ? () => modal('run') : close}
         />

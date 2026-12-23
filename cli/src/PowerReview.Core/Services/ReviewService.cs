@@ -491,7 +491,7 @@ public sealed partial class ReviewService
             }
             return new(observedAt, await PositionedThreadsAsync(provider, session.PullRequest.Id, iteration.Id, token), changes, iteration, null);
         }
-        var observation = shared ? await _reads.ReadAsync(new { kind = "azure-threads", session.Provider,
+        var observation = shared ? await _reads.ReadAsync(new { kind = "azure-tracked-threads-v2", session.Provider,
             session.PullRequest.Url, account = identity!.Id, collection = _connections.Resolve(session.Provider.Organization).Collection },
             Observe, ct, options, o => o.Warning == null) : await Observe(ct);
         var threads = observation.Items;

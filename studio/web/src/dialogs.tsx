@@ -19,6 +19,7 @@ import {
   type Row,
   type Setup,
   type Settings,
+  type AzureTraffic,
   type Assignment,
   type Defaults,
 } from './api'
@@ -502,6 +503,7 @@ export function SettingsDialog({
   const [repos, setRepos] = useState(() => Object.entries(setup.defaults.repositories || {}))
   const [persist, setPersist] = useState(false)
   const projects = config.projects.map((x) => x.trim()).filter(Boolean)
+  const traffic = useLoad(() => api<AzureTraffic>('traffic'), [page]).value
   function changeDefaults(value: Partial<Defaults>) {
     configure((old) => ({ ...old, ...value }))
     setPersist(true)
@@ -712,6 +714,24 @@ export function SettingsDialog({
               />
             </label>
             <small>Leave empty to discover using PowerReview profiles and saved sessions.</small>
+            {traffic && (
+              <div className="summary-box">
+                Azure DevOps · {traffic.requests} requests since launch
+                <p>
+                  {traffic.searches} PR searches · {traffic.threads} discussion reads · {traffic.writes} writes
+                  · {traffic.delays} throttle signals
+                </p>
+                {traffic.paused_until && (
+                  <small className="red">
+                    Background reads paused until {new Date(traffic.paused_until).toLocaleTimeString()}.
+                  </small>
+                )}
+                <small>
+                  Team queries rotate. Scheduled refresh pauses while reviewing or when Studio is in the
+                  background.
+                </small>
+              </div>
+            )}
             <label>
               Appearance
               <select value={config.theme} onChange={(e) => edit({ theme: e.target.value })}>

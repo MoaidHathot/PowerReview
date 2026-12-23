@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using PowerReview.Core.Auth;
 using PowerReview.Core.Models;
+using PowerReview.Core.Providers.AzureDevOps;
 using PowerReview.Harness.Articles;
 using PowerReview.Harness.PullRequests;
 using PowerReview.Harness.Sources;
@@ -27,6 +28,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private readonly Lock _documents = new();
     private readonly SemaphoreSlim _refresh = new(1);
     private int _statusOffset;
+    private DateTimeOffset _lastDiscovery;
     private InboxItem[] _lastInbox = [];
     private sealed record IterationCount(string? Commit, int Count);
     private ReviewService Reviews => _pr.Reviews;
@@ -82,7 +84,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
             defaults = _files.Defaults, profiles, sources = personal.Connections, connectionWarning = personal.Warning, Version, Build };
     }
 
-    private async Task<object> InboxAsync(bool refresh, CancellationToken ct)
+    private async Task<object> InboxAsync(bool refresh, bool automatic, CancellationToken ct)
     {
         await _refresh.WaitAsync(ct);
         try
@@ -90,6 +92,14 @@ public sealed partial class StudioDesk : IAsyncDisposable
             var items = new List<InboxItem>();
             var removed = new List<DiscoveryEvent>();
             var warnings = new List<string>();
+            using var background = AzureTraffic.DiscoveryScope();
+            if (automatic && (Busy || DateTimeOffset.UtcNow - _lastDiscovery < TimeSpan.FromMinutes(1))) refresh = false;
+            if (refresh && AzureTraffic.Snapshot().PausedUntil is { } until)
+            {
+                warnings.Add($"Azure DevOps is limiting requests. Showing cached results; background reads paused until {until.LocalDateTime:T}.");
+                refresh = false;
+            }
+            if (refresh) _lastDiscovery = DateTimeOffset.UtcNow;
             var sessions = _sessions.List();
             var scopes = Projects();
             async Task Load(string? org, string? project)
@@ -97,7 +107,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 try
                 {
                     var data = await _inbox.DiscoverAsync(new(org, project, Refresh: refresh ? "adaptive" : "cached",
-                        HintPrs: refresh ? DismissalHints(org, project) : null), ct);
+                        HintPrs: refresh ? DismissalHints(org, project) : null, Paced: true), ct);
                     items.AddRange(data.Items);
                     removed.AddRange(data.Events.Where(e => e.Type == "no_longer_eligible"));
                     warnings.AddRange(data.Warnings);
@@ -120,7 +130,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 ? i with { Url = saved.PrUrl } : i).DistinctBy(i => i.Url, StringComparer.OrdinalIgnoreCase).ToList();
             CheckDismissals(items, removed, sessions);
             var states = _files.Read<Dictionary<string, string>>("remote-status", []);
-            if (refresh)
+            if (refresh && AzureTraffic.Snapshot().PausedUntil == null)
             {
                 var open = items.Select(i => i.Url).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var url in open) states.Remove(url);
@@ -128,8 +138,8 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 // reply classification. Update only sessions with new activity.
                 var changes = items.Where(i => !i.Stale && ShowInInbox(i) && known.TryGetValue((i.Organization.ToUpperInvariant(), i.Id), out var saved) &&
                     (i.Commit != null && saved.Source != i.Commit || DateTimeOffset.TryParse(i.LatestActivity, out var latest) &&
-                     (!DateTimeOffset.TryParse(saved.SyncedAt, out var updated) || latest > updated))).Take(24).ToList();
-                await Parallel.ForEachAsync(changes, new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = ct }, async (item, token) =>
+                     (!DateTimeOffset.TryParse(saved.SyncedAt, out var updated) || latest > updated))).Take(2).ToList();
+                await Parallel.ForEachAsync(changes, new ParallelOptions { MaxDegreeOfParallelism = 1, CancellationToken = ct }, async (item, token) =>
                 {
                     var gate = _opening.GetOrAdd(item.Url, _ => new(1));
                     await gate.WaitAsync(token);
@@ -145,11 +155,11 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 });
                 if (changes.Count > 0) sessions = _sessions.List();
                 var candidates = sessions.Where(s => s.ProviderType == ProviderType.AzDo && s.PrStatus == PullRequestStatus.Active &&
-                    ShowInInbox(s) && !open.Contains(s.PrUrl) && states.GetValueOrDefault(s.PrUrl) != "completed" &&
+                    ShowInInbox(s) && !open.Contains(s.PrUrl) && states.GetValueOrDefault(s.PrUrl) is not ("completed" or "abandoned") &&
                     (scopes.Length == 0 || scopes.Contains($"{s.Organization}/{s.Project}", StringComparer.OrdinalIgnoreCase)))
                     .OrderByDescending(s => s.UpdatedAt).ToArray();
                 if (_statusOffset >= candidates.Length) _statusOffset = 0;
-                var missing = candidates.Skip(_statusOffset).Take(20).ToArray();
+                var missing = candidates.Skip(_statusOffset).Take(2).ToArray();
                 _statusOffset += missing.Length;
                 await Parallel.ForEachAsync(missing, new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = ct }, async (s, token) =>
                 {
@@ -178,7 +188,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
             items.RemoveAll(i => !ShowInInbox(i) && !i.Reasons.Any(r => r is "mine" or "author" or "authored"));
             return new { items, sessions, availableRepositories, dismissed = _dismissed.Values,
                 visits = _files.Visits, documents = _files.Documents.Values, states, iterations,
-                refreshed = refresh, warnings = warnings.Distinct().ToArray() };
+                traffic = AzureTraffic.Snapshot(), refreshed = refresh, warnings = warnings.Distinct().ToArray() };
         }
         finally { _refresh.Release(); }
     }
@@ -188,16 +198,17 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private async Task<object> InboxIterationsAsync(CancellationToken ct)
     {
         // A settings save may race an in-flight inbox or iteration refresh.
+        using var background = AzureTraffic.DiscoveryScope();
         var inbox = _lastInbox.Where(ShowInInbox).ToArray();
         var counts = _files.Read<Dictionary<string, IterationCount>>("iteration-counts", []);
-        var needed = inbox.Where(i => !i.Stale && (i.Commit == null || !counts.TryGetValue(i.Url, out var count) || count.Commit != i.Commit)).ToList();
+        var needed = inbox.Where(i => !i.Stale && i.Commit != null && (!counts.TryGetValue(i.Url, out var count) || count.Commit != i.Commit)).Take(4).ToList();
         var connections = new AzureConnections(Platform, new AuthResolver(Platform.Auth));
         foreach (var group in needed.GroupBy(i => i.Organization))
         {
             string auth;
             try { auth = await connections.AuthenticateAsync(group.Key, ct); }
             catch (Exception) when (!ct.IsCancellationRequested) { continue; }
-            await Parallel.ForEachAsync(group, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (pr, token) =>
+            await Parallel.ForEachAsync(group, new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct }, async (pr, token) =>
             {
                 try
                 {

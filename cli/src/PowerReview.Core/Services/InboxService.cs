@@ -264,8 +264,8 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
         // A handful of subscribed repos can be a tiny fraction of a project.
         // Only trade queries for a whole-project scan when a bounded probe fits
         // in one page. Large installations can force targeted reads exclusively.
-        var full = !authorOnly && options.QueryStrategy == "project";
-        if (!authorOnly && !query.DirectOnly && options.QueryStrategy == "auto" &&
+        var full = !query.Paced && !authorOnly && options.QueryStrategy == "project";
+        if (!query.Paced && !authorOnly && !query.DirectOnly && options.QueryStrategy == "auto" &&
             (teams.Count + activeRules.Length > 5 || trackedIds.Length > 12))
         {
             try
@@ -289,15 +289,19 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
             if (query.Mode != "reviewer") lists.Add(token => client.ActiveAsync(project, token, creatorId: old.Owner));
             if (!authorOnly)
             {
-                foreach (var reviewer in teams.Prepend(old.Owner).Distinct(Names))
+                // Each reviewer costs a full project-wide query. Always fetch the
+                // user's direct work, then rotate through the other scopes.
+                var teamWindow = query.Paced ? Window(teams.Order(Names), old.Version, 2) : teams.AsEnumerable();
+                foreach (var reviewer in teamWindow.Prepend(old.Owner).Distinct(Names))
                     lists.Add(token => client.ActiveAsync(project, token, reviewerId: reviewer));
-                foreach (var rule in activeRules.Where(r => deep || r.Scope == "all"))
+                var subscriptions = activeRules.Where(r => deep || r.Scope == "all");
+                foreach (var rule in query.Paced ? Window(subscriptions, old.Version, 1) : subscriptions)
                     lists.Add(token => client.ActiveAsync(project, token, repository: rule.Repository));
             }
         }
-        var parallel = new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = options.Concurrency };
+        var parallel = new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = query.Paced ? Math.Min(2, options.Concurrency) : options.Concurrency };
         var pages = new List<Pr>[lists.Count];
-        var sweep = deep && !authorOnly && options.MentionSweepPageSize > 0;
+        var sweep = deep && !authorOnly && options.MentionSweepPageSize > 0 && (!query.Paced || old.Version % 4 == 0);
         List<Pr>? page = null;
         await Parallel.ForEachAsync(Enumerable.Range(sweep ? -1 : 0, lists.Count + (sweep ? 1 : 0)), parallel, async (index, token) =>
         {
@@ -309,7 +313,8 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
             try
             {
                 next.SweepBefore ??= next.ObservedAt;
-                page = await client.SweepAsync(project, next.SweepBefore, next.SweepOffset, options.MentionSweepPageSize, token);
+                page = await client.SweepAsync(project, next.SweepBefore, next.SweepOffset,
+                    query.Paced ? Math.Min(4, options.MentionSweepPageSize) : options.MentionSweepPageSize, token);
             }
             catch (Exception ex) when (Unavailable(ex, token)) { warnings.Add($"{org}/{project}: mention sweep deferred at offset {next.SweepOffset}."); }
         });
@@ -323,6 +328,21 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
         if (!authorOnly)
         {
             var extra = (full ? hints : hints.Concat(trackedIds)).Distinct().ToArray();
+            if (query.Paced)
+            {
+                var missing = trackedIds.Where(id => !candidates.ContainsKey(id) && !hints.Contains(id)).Order();
+                extra = [.. Window(hints.Order(), old.Version, 3), .. Window(missing, old.Version, 4)];
+                // An unvisited scope is not evidence of removal. Preserve its items
+                // and probe times, without inventing activity or advancing clocks.
+                foreach (var (id, item) in old.Items)
+                {
+                    if (candidates.ContainsKey(id) || extra.Contains(id)) continue;
+                    next.Items[id] = item with { Stale = true };
+                    if (old.Probes.TryGetValue(id, out var probe)) next.Probes[id] = probe;
+                    if (old.Policies.TryGetValue(id, out var policy)) next.Policies[id] = policy;
+                }
+                foreach (var id in old.Pending.Except(extra).Where(id => !candidates.ContainsKey(id))) retry[id] = true;
+            }
             inspect.UnionWith(extra);
             var resolved = new ConcurrentBag<Pr>();
             await Parallel.ForEachAsync(extra.Where(id => !candidates.ContainsKey(id)), parallel, async (id, token) =>
@@ -359,6 +379,20 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
             inspect.Contains(p.PullRequestId) || old.Items.ContainsKey(p.PullRequestId) ||
             p.Reviewers?.Any(r => Names.Equals(r.Id, old.Owner) || r.Id != null && teams.Contains(r.Id)) == true);
         var probes = ScheduleActivity(eligible.Where(NeedsActivity), mandatory, old, next, now, query.Refresh == "adaptive", options);
+        if (query.Paced)
+        {
+            // Bound even first observations, retries and changed commits. Leave
+            // deferred probes due so they can be checked on a subsequent pass.
+            foreach (var id in probes.OrderByDescending(mandatory.Contains)
+                .ThenBy(id => old.Probes.GetValueOrDefault(id)?.CheckedAt).ThenBy(id => id)
+                .Skip(Math.Min(8, options.ActivityBudget)).ToArray())
+            {
+                probes.Remove(id);
+                if (old.Probes.TryGetValue(id, out var prior)) next.Probes[id] = prior;
+                else next.Probes.Remove(id);
+                next.BudgetDeferred++;
+            }
+        }
         var results = new ConcurrentBag<(int Id, InboxItem? Item, PolicyCache? Cache)>();
         await Parallel.ForEachAsync(eligible, parallel, async (pr, token) =>
         {
@@ -385,5 +419,13 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
         next.Pending = retry.Keys.Order().ToArray();
         next.Warnings = warnings.Order().ToArray();
         return next;
+    }
+
+    private static IEnumerable<T> Window<T>(IEnumerable<T> source, long version, int count)
+    {
+        var items = source.ToArray();
+        if (items.Length <= count) return items;
+        var start = (int)(version % items.Length * count % items.Length);
+        return items.Skip(start).Concat(items.Take(start)).Take(count);
     }
 }

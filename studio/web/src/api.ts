@@ -129,7 +129,17 @@ export type Setup = {
     disabled_in_open_code: boolean
   }[]
 }
+export type AzureTraffic = {
+  requests: number
+  searches: number
+  threads: number
+  writes: number
+  delays: number
+  paused_until?: string
+}
 export type Inbox = {
+  traffic?: AzureTraffic
+  refreshed?: boolean
   items: any[]
   sessions: any[]
   available_repositories: string[]

@@ -34,7 +34,8 @@ public sealed partial class StudioDesk
             case "connect": return await ProbeAsync(Id(), Flag(p,"interactive"), ct);
             case "connection_checks": return await ConnectionsAsync(_files.Reviewer.Resolve(p.Optional("profile") ?? _files.Reviewer.DefaultProfile), ct);
             case "models": return await ModelsAsync(_files.Reviewer.Resolve(p.Optional("profile") ?? _files.Reviewer.DefaultProfile), Flag(p,"reload"), ct);
-            case "inbox": return await InboxAsync(Flag(p, "refresh"), ct);
+            case "traffic": return PowerReview.Core.Providers.AzureDevOps.AzureTraffic.Snapshot();
+            case "inbox": return await InboxAsync(Flag(p, "refresh"), Flag(p,"automatic"), ct);
             case "inbox_iterations": return await InboxIterationsAsync(ct);
             case "dismiss": return SetDismissed(Value<string[]>(p, "urls"), true);
             case "restore_inbox": return SetDismissed(Value<string[]>(p, "urls"), false);

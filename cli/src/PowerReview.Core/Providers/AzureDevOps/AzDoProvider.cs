@@ -45,7 +45,7 @@ public sealed partial class AzDoProvider : IProvider
         _projectUrl = $"{_collection}/{encodedProject}";
         _baseUrl = $"{_projectUrl}/_apis/git/repositories/{encodedRepo}";
 
-        _http = AzureHttp.Create(authHeader, handler);
+        _http = AzureHttp.Create(authHeader, _collection, handler);
     }
 
     private string BuildUrl(string path, Dictionary<string, string>? queryParams = null)
@@ -307,7 +307,13 @@ public sealed partial class AzDoProvider : IProvider
     internal async Task<(List<CommentThread> Threads, VoteUpdate? LatestVote)> ReadDiscussionAsync(int prId, int? iteration, int? basis, CancellationToken ct)
     {
         var query = new Dictionary<string, string>();
-        if (iteration.HasValue) query["$iteration"] = iteration.Value.ToString();
+        // Azure only projects older threads reliably with both ends supplied.
+        // Equal iterations mean the common ancestor versus that iteration.
+        if (iteration.HasValue)
+        {
+            query["$iteration"] = iteration.Value.ToString();
+            basis ??= iteration;
+        }
         if (basis.HasValue) query["$baseIteration"] = basis.Value.ToString();
         var data = await GetAsync<AzDoApiModels.ListResponse<AzDoApiModels.ThreadResponse>>(
             $"/pullrequests/{prId}/threads", query, ct);
@@ -372,7 +378,7 @@ public sealed partial class AzDoProvider : IProvider
             if (raw.ThreadContext.RightFileEnd != null)
             {
                 thread.LineEnd = raw.ThreadContext.RightFileEnd.Line;
-                thread.ColEnd = raw.ThreadContext.RightFileEnd.Offset > 1
+                thread.ColEnd = raw.ThreadContext.RightFileEnd.Offset is > 1 and < int.MaxValue
                     ? raw.ThreadContext.RightFileEnd.Offset : null;
             }
             if (raw.ThreadContext.LeftFileStart != null)
@@ -380,7 +386,7 @@ public sealed partial class AzDoProvider : IProvider
             if (raw.ThreadContext.LeftFileEnd != null)
                 thread.LeftLineEnd = raw.ThreadContext.LeftFileEnd.Line;
             thread.LeftColStart = raw.ThreadContext.LeftFileStart?.Offset;
-            thread.LeftColEnd = raw.ThreadContext.LeftFileEnd?.Offset;
+            thread.LeftColEnd = raw.ThreadContext.LeftFileEnd?.Offset is > 1 and < int.MaxValue ? raw.ThreadContext.LeftFileEnd.Offset : null;
         }
 
         if (raw.PullRequestThreadContext is { } context)

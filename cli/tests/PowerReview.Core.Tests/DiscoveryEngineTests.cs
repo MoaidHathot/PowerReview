@@ -145,6 +145,32 @@ public sealed class DiscoveryEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task PacedDiscoveryRotatesTeamQueriesWithoutRemovingUnvisitedResults()
+    {
+        _config.Discovery.QueryStrategy = "targeted";
+        _config.Discovery.Repositories = [];
+        _config.Providers.AzDo.Profiles[0].Teams = Enumerable.Range(1,23).Select(i => $"team{i:D2}").ToList();
+        var queried = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var fake = new FakeHttp(req => {
+            var q = System.Web.HttpUtility.ParseQueryString(req.RequestUri!.Query);
+            if (q["searchCriteria.reviewerId"] is { } id && q["$skip"] == null) queried.Add(id);
+            return Respond(req);
+        });
+        var inbox = new InboxService(new AzureConnections(_config,new AuthResolver(_config.Auth),fake), _sessions,_config);
+        var all = await inbox.DiscoverAsync(new("org","proj",Refresh:"adaptive"));
+        Assert.Equal(24,queried.Count);
+        queried.Clear();
+        var first = await inbox.DiscoverAsync(new("org","proj",Refresh:"adaptive",Paced:true));
+        Assert.Equal(3, queried.Count);
+        var seen = queried.ToArray();
+        queried.Clear();
+        var next = await inbox.DiscoverAsync(new("org","proj",Refresh:"adaptive",Paced:true));
+        Assert.Equal(["me"],seen.Intersect(queried));
+        Assert.Equal(all.Items.Select(i=>i.Id).Order(),next.Items.Select(i=>i.Id).Order());
+        Assert.DoesNotContain(first.Events.Concat(next.Events),e=>e.Type=="no_longer_eligible");
+    }
+
+    [Fact]
     public async Task ConcurrentListingsShareTheCapWithSweepAndPreservePagination()
     {
         _config.Discovery.Concurrency = 2;
