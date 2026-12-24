@@ -31,6 +31,8 @@ public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profile
         {
             if (Environment.GetEnvironmentVariable("POWERREVIEWER_OPENCODE_CONFIG") is { Length: > 0 } path)
                 return Path.GetFullPath(path);
+            var catalog = Path.Combine(ConfigLoader.GetConfigDir(), "connections.json");
+            if (File.Exists(catalog)) return catalog;
             var root = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") ??
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
             var json = Path.GetFullPath(Path.Combine(root, "opencode", "opencode.json"));

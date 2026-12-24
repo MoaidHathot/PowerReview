@@ -11,7 +11,7 @@ public sealed record ConnectorInfo(string Name, string Transport, bool DisabledI
     int CatalogMilliseconds = 40000);
 public sealed record ConnectorStatus(string Name, bool Connected, string[] Tools, string? Reason = null);
 
-/// <summary>Reads the user's global OpenCode V2 configuration, never a checkout's configuration or token store.</summary>
+/// <summary>Reads a trusted MCP catalog. Only connection definitions are imported.</summary>
 public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
 {
     public static readonly string[] Known = ["calendar", "enghub", "m365-copilot", "mail", "me", "teams", "workiq-remote", "zakira-recall", "zakira-replay"];
@@ -29,13 +29,17 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
             foreach (var server in servers.EnumerateObject())
             {
                 if (!selected.Contains(server.Name, StringComparer.OrdinalIgnoreCase)) continue;
-                try { _sources.Add(server.Name, new(server.Name, server.Value.Clone(), dataRoot, timeouts ?? ServiceTimeouts.Default, mcp)); }
+                try
+                {
+                    var definition = server.Name == "enghub" ? EngHubRegistration.Import(server.Value) : server.Value.Clone();
+                    _sources.Add(server.Name, new(server.Name, definition, dataRoot, timeouts ?? ServiceTimeouts.Default, mcp));
+                }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
                 { Warning = $"Check the definition of {server.Name} in mcp.servers."; }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
-        { Warning = "Cannot read mcp.servers in the global OpenCode configuration."; }
+        { Warning = "Cannot read mcp.servers in the connection catalog."; }
     }
 
     public async Task<ConnectorStatus> ProbeAsync(string name, bool interactive, CancellationToken ct)

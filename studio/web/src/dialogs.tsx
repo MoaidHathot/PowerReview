@@ -761,7 +761,7 @@ export function SettingsDialog({
             {(['reviewer_config', 'open_code_config'] as const).map((key) => (
               <div key={key} className="config-row">
                 <label className="grow">
-                  {key === 'reviewer_config' ? 'Reviewer configuration' : 'OpenCode configuration'}
+                  {key === 'reviewer_config' ? 'Reviewer configuration' : 'Research connection catalog'}
                   <input
                     value={startup[key] || ''}
                     placeholder={
@@ -922,9 +922,8 @@ export function SettingsDialog({
         ) : (
           <>
             <p>
-              A checkmark lets Studio use a source. Test checks its research tools. Studio uses your global
-              OpenCode definitions with its own enablement and sign-in. Results go to the agent and private run
-              record.
+              Check a source to make it available to reviewers and Ask. Mofta7 reuses your Microsoft sign-in and
+              renews access silently when possible. Research results stay in the private review record.
             </p>
             {setup.connection_warning && <div className="warning">{setup.connection_warning}</div>}
             <div className="source-list">
@@ -948,7 +947,11 @@ export function SettingsDialog({
                       <span>
                         <b>{s.name}</b>{' '}
                         <span className="badge">
-                          {s.transport === 'local' ? 'Local process' : 'Remote service'}
+                          {s.requires_sign_in
+                            ? 'Microsoft · Mofta7'
+                            : s.transport === 'local'
+                              ? 'Local process'
+                              : 'Remote service'}
                         </span>
                         <small
                           role="status"
@@ -972,7 +975,9 @@ export function SettingsDialog({
                       title={state?.tools?.join(' · ')}
                       className="outline"
                       disabled={!enabled || state?.loading || !!s.missing}
-                      onClick={() => connect(s.name, s.requires_sign_in && !state?.connected)}
+                      onClick={() =>
+                        connect(s.name, s.requires_sign_in && !!state?.reason && !state?.connected)
+                      }
                     >
                       {state?.loading ? (
                         <LoaderCircle className="spin" />
@@ -981,7 +986,13 @@ export function SettingsDialog({
                       ) : (
                         <Plug />
                       )}
-                      {state?.connected ? 'Retest' : s.requires_sign_in ? 'Sign in' : 'Test'}
+                      {state?.loading
+                        ? 'Checking'
+                        : state?.connected
+                          ? 'Retest'
+                          : s.requires_sign_in && state?.reason
+                            ? 'Sign in'
+                            : 'Test'}
                     </button>
                   </div>
                 )
@@ -989,11 +1000,17 @@ export function SettingsDialog({
             </div>
             {!setup.sources.length && (
               <p>
-                <Unplug /> No imported MCPs. Set open_code_config in Studio settings or configure
-                XDG_CONFIG_HOME.
+                <Unplug /> No sources found. Choose a research connection catalog in Startup & paths.
               </p>
             )}
-            <div className="path-box">{setup.open_code_file}</div>
+            <details className="strategy-guide">
+              <summary>Where do these definitions come from?</summary>
+              <p>
+                Studio reads MCP server definitions from this file. You can use PowerReview/connections.json or
+                import your global OpenCode definitions. OpenCode does not need to be running.
+              </p>
+              <div className="path-box">{setup.open_code_file}</div>
+            </details>
           </>
         )}
       </div>

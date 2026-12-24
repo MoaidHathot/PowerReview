@@ -412,7 +412,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             page.get_by_label('Default comment layout').select_option('sidebar')
             page.get_by_label('Start with current file only').check()
             page.get_by_label('Reviewer configuration',exact=True).fill('powerreviewer.json')
-            page.get_by_label('OpenCode configuration',exact=True).fill('../opencode/opencode.jsonc')
+            page.get_by_label('Research connection catalog',exact=True).fill('../opencode/opencode.jsonc')
             click('+ Add repository');page.get_by_label('Repository key').fill('Commerce');page.get_by_label('Checkout path').fill('../Orders')
             screen('settings');click('Save preferences & studio.json')
             page.locator('dialog').wait_for(state='detached')
@@ -831,6 +831,22 @@ def connector_contract(root,env):
             assert not result['connected'] and expected in result['reason'],result
             assert 'private server output' not in result['reason']
     finally:d.close()
+    # Only a trusted single-backend, public-client registration can become a
+    # native Mofta7 source. Never start a local proxy or open a login in this test.
+    definition=dict(type='local',cwd='{env:XDG_CONFIG_HOME}/opencode',
+                    command=['dnx','McpProxy@1.22.0','--yes','--','--config','enghub.mcp-proxy.json'])
+    (cfg/'connections.json').write_text(json.dumps(dict(mcp=dict(servers={'enghub':definition}))))
+    backend=dict(type='http',url='https://mcp.eng.ms/',auth=dict(type='InteractiveBrowser',deferConnection=True,
+        azureAd=dict(clientId='${STUDIO_FAKE_CLIENT}',tenantId='${STUDIO_FAKE_TENANT}',redirectUri='http://localhost',scopes=['api://unavailable/read'])))
+    for extra in ({}, {'filters':['restricted']}):
+        (work/'opencode/enghub.mcp-proxy.json').write_text(json.dumps(dict(mcp=dict(enghub={**backend,**extra}))))
+        d=Desk(dict(env,XDG_CONFIG_HOME=str(work),XDG_DATA_HOME=str(work)))
+        try:
+            info=d.request('init');source,=info['sources']
+            assert Path(info['open_code_file'])==cfg/'connections.json'
+            assert source['requires_sign_in']==(not extra), source
+            if not extra:assert source['missing'] in ('STUDIO_FAKE_CLIENT','STUDIO_FAKE_TENANT')
+        finally:d.close()
 
 
 def main():
