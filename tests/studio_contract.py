@@ -20,9 +20,10 @@ DOT = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0
 
 
 def fixture_mcp():
+    """Simulate the two response formats offered by installed research tools."""
     if os.environ.get('STUDIO_EXPECT_MCP_CWD') and not Path('opencode.jsonc').is_file():
         raise RuntimeError('MCP started outside the configured working folder')
-    """Simulate the two response formats offered by installed research tools."""
+    behavior=os.environ.get('STUDIO_MCP_FIXTURE')
     for line in sys.stdin:
         command = json.loads(line)
         if 'id' not in command:
@@ -31,8 +32,14 @@ def fixture_mcp():
             result = dict(protocolVersion='2025-06-18', capabilities={'tools': {}},
                           serverInfo={'name': 'Test media', 'version': '1'})
         elif command['method'] == 'tools/list':
+            if behavior=='unresponsive':continue
             result = {'tools': [dict(name=name, description='Read test data', inputSchema={'type': 'object'})
                                 for name in ['info', 'frames', 'deps-install', 'queue-run']]}
+            if behavior=='empty':result['tools']=[]
+            if behavior=='signin':
+                print('401 Unauthorized (private server output)',file=sys.stderr,flush=True)
+                result['tools']=[]
+            if behavior=='restricted':result['tools']=[dict(name='delete_item',description='Should not be exposed',inputSchema={'type':'object'})]
         elif command['method'] == 'tools/call':
             assert command['params']['name'] == 'frames'
             result = {'content': [dict(type='text', text=json.dumps({'url':'https://example.org/video', 'title':'Test recording'})),
@@ -804,6 +811,28 @@ def recovery_contract(root, env):
     finally:d.close()
 
 
+def connector_contract(root,env):
+    work=root/'connector checks';cfg=work/'PowerReview';cfg.mkdir(parents=True)
+    (cfg/'studio.json').write_text(json.dumps(dict(refresh_minutes=0,connections=[])))
+    (work/'opencode').mkdir()
+    def local(behavior,**overrides):
+        server=dict(type='local',command=[sys.executable,str(Path(__file__).resolve()),'--mcp'],protocol='legacy',
+                    cwd='{env:XDG_CONFIG_HOME}/opencode',environment={'STUDIO_MCP_FIXTURE':behavior,'STUDIO_EXPECT_MCP_CWD':'1'})
+        return {**server,**overrides}
+    servers={'enghub':local('unresponsive',timeout=dict(catalog=300)), 'teams':local('empty'),
+             'me':local('restricted'), 'calendar':local('signin'), 'mail':local('empty',cwd='{env:XDG_CONFIG_HOME}/absent')}
+    (work/'opencode/opencode.jsonc').write_text(json.dumps(dict(mcp=dict(timeout=dict(catalog=3500),servers=servers))))
+    d=Desk(dict(env,XDG_CONFIG_HOME=str(work),XDG_DATA_HOME=str(work)))
+    try:
+        limits={c['name']:c['catalog_milliseconds'] for c in d.request('init')['sources']}
+        assert limits['enghub']==300 and limits['teams']==3500
+        for name,expected in [('mail','mail.cwd'),('enghub','listing tools timed out'),('teams','returned no tools'),('me','read-only research'),('calendar','sign-in challenge')]:
+            result=d.request('connect',id=name)
+            assert not result['connected'] and expected in result['reason'],result
+            assert 'private server output' not in result['reason']
+    finally:d.close()
+
+
 def main():
     CAPTURES.mkdir(exist_ok=True,parents=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -970,6 +999,7 @@ def main():
             assert not d.request('conversation',url=doc['address'],topic='selection')
         finally:d.close()
         inbox_contract(root,env)
+        connector_contract(root,env)
         recovery_contract(root,env)
         print('Studio contract passed: repository filters, dismissals, CLI runs, AI ready, Git, iterations, notes, delegates, evidence, experiments, queue, restart, discard and recovery.')
 

@@ -955,7 +955,7 @@ export function SettingsDialog({
                           className={state?.connected ? 'green' : state?.reason || s.missing ? 'red' : ''}
                         >
                           {state?.loading ? (
-                            'Checking tools…'
+                            `Checking tools…${s.catalog_milliseconds ? ` · ${Math.ceil(s.catalog_milliseconds / 1000)}s catalog limit` : ''}`
                           ) : s.missing ? (
                             'Missing ' + s.missing
                           ) : state?.connected ? (

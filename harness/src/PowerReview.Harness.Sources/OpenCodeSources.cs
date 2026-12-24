@@ -7,7 +7,8 @@ using ModelContextProtocol.Protocol;
 
 namespace PowerReview.Harness.Sources;
 
-public sealed record ConnectorInfo(string Name, string Transport, bool DisabledInOpenCode, bool RequiresSignIn, string? Missing);
+public sealed record ConnectorInfo(string Name, string Transport, bool DisabledInOpenCode, bool RequiresSignIn, string? Missing,
+    int CatalogMilliseconds = 40000);
 public sealed record ConnectorStatus(string Name, bool Connected, string[] Tools, string? Reason = null);
 
 /// <summary>Reads the user's global OpenCode V2 configuration, never a checkout's configuration or token store.</summary>
@@ -28,7 +29,7 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
             foreach (var server in servers.EnumerateObject())
             {
                 if (!selected.Contains(server.Name, StringComparer.OrdinalIgnoreCase)) continue;
-                try { _sources.Add(server.Name, new(server.Name, server.Value.Clone(), dataRoot, timeouts ?? ServiceTimeouts.Default)); }
+                try { _sources.Add(server.Name, new(server.Name, server.Value.Clone(), dataRoot, timeouts ?? ServiceTimeouts.Default, mcp)); }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
                 { Warning = $"Check the definition of {server.Name} in mcp.servers."; }
             }
@@ -43,7 +44,12 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
         try
         {
             var tools = (await client.Catalog(interactive, ct)).Keys.ToArray();
-            return new(name, tools.Length != 0, tools, tools.Length == 0 ? "No permitted research tools advertised" : null);
+            if (tools.Length == 0 && client.Advertised == 0 && client.Info.Transport == "local")
+                await client.FinishDiagnosticsAsync(ct);
+            return new(name, tools.Length != 0, tools, tools.Length != 0 ? null : client.Advertised == 0
+                ? client.SignInChallenge ? "The proxy reported a sign-in challenge and returned no tools. Retest and complete the browser sign-in with your work account."
+                : "Server started but returned no tools. Check the upstream connection and sign-in, then retest."
+                : "The server is reachable but none of its tools qualify for read-only research.");
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
@@ -52,7 +58,10 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                 MsalUiRequiredException or Mofta7Exception { Error: AuthError.InteractionRequired or AuthError.AccountChanged } => "Sign in required",
                 Mofta7Exception m => "Authentication: " + m.Error,
                 MsalException msal => "Sign-in failed: " + msal.ErrorCode,
-                OperationCanceledException => "Connection timed out. Check the service, then retry.",
+                OperationCanceledException or TimeoutException when client.SignInChallenge => "The server reported a sign-in challenge. Retest and complete the browser sign-in with your work account.",
+                OperationCanceledException or TimeoutException => client.Client == null
+                    ? "Server startup timed out. Check the command or endpoint and retry."
+                    : $"The server started, but listing tools timed out after {client.Info.CatalogMilliseconds/1000.0:g}s. Check the upstream connection.",
                 ArgumentException or FileNotFoundException => e.Message,
                 UnauthorizedAccessException => "Access denied. Check permissions for the configured command and working folder.",
                 HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden } => "Access denied. Check your account and service permissions.",
@@ -111,10 +120,21 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
         private readonly SemaphoreSlim _gate = new(1);
         public ConnectorInfo Info { get; }
         public McpClient? Client { get; private set; }
+        public int Advertised { get; private set; }
+        private readonly TaskCompletionSource _signInChallenge = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool SignInChallenge => _signInChallenge.Task.IsCompleted;
+        public async Task FinishDiagnosticsAsync(CancellationToken ct)
+        {
+            // stdout (the empty catalog) and stderr (the reason) arrive over
+            // independent pipes. Give the diagnostic reader a bounded chance to catch up.
+            try { await _signInChallenge.Task.WaitAsync(TimeSpan.FromMilliseconds(250), ct); }
+            catch (TimeoutException) { }
+        }
+        private readonly int _startupMs;
         private Dictionary<string, Tool>? _catalog;
         private static readonly Regex Env = new(@"\{env:([A-Za-z0-9_]+)\}");
 
-        public Connection(string name, JsonElement definition, string dataRoot, ServiceTimeouts timeouts)
+        public Connection(string name, JsonElement definition, string dataRoot, ServiceTimeouts timeouts, JsonElement mcp)
         {
             _definition = definition;
             _dataRoot = dataRoot;
@@ -123,8 +143,12 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                 .FirstOrDefault(k => string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(k)));
             var type = definition.Required("type");
             if (type is not ("local" or "remote")) throw new ArgumentException("Unknown transport");
+            int? Delay(JsonElement node, string field) => node.TryGetProperty("timeout",out var t) && t.ValueKind == JsonValueKind.Object &&
+                t.TryGetProperty(field,out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var ms) && ms is > 0 and <= 86400000 ? ms : null;
+            int Milliseconds(string field) => Delay(definition,field) ?? Delay(mcp,field) ?? timeouts.McpCatalogSeconds * 1000;
+            _startupMs = Milliseconds("startup");
             Info = new(name, type, definition.TryGetProperty("disabled", out var d) && d.GetBoolean(),
-                type == "remote" && (!definition.TryGetProperty("oauth", out var auth) || auth.ValueKind != JsonValueKind.False), missing);
+                type == "remote" && (!definition.TryGetProperty("oauth", out var auth) || auth.ValueKind != JsonValueKind.False), missing, Milliseconds("catalog"));
         }
 
         private static string Expand(string value) => Env.Replace(value, m => Environment.GetEnvironmentVariable(m.Groups[1].Value)
@@ -158,7 +182,13 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                 if (!Directory.Exists(cwd))
                     throw new ArgumentException($"Working folder unavailable. Check mcp.servers.{Info.Name}.cwd and its environment variables.");
                 return new StdioClientTransport(new() { Name = Info.Name, Command = LocalMcpCommand.Resolve(argv[0], path), Arguments = argv[1..],
-                    EnvironmentVariables = vars, WorkingDirectory = cwd });
+                    EnvironmentVariables = vars, WorkingDirectory = cwd,
+                    // Never forward server stderr to the UI or the review record.
+                    StandardErrorLines = line => {
+                        if (line.Contains("401", StringComparison.Ordinal) && line.Contains("unauthorized", StringComparison.OrdinalIgnoreCase) ||
+                            line.Contains("interaction_required", StringComparison.OrdinalIgnoreCase) ||
+                            line.Contains("InteractiveBrowserCredential", StringComparison.OrdinalIgnoreCase)) _signInChallenge.TrySetResult();
+                    } });
             }
             var endpoint = new Uri(Expand(_definition.Required("url")));
             if (endpoint.Scheme != "https") throw new ArgumentException("Use HTTPS for connected sources.");
@@ -188,9 +218,15 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
             {
                 if (_catalog != null) return _catalog;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(interactive ? _timeouts.SignInSeconds : _timeouts.McpCatalogSeconds));
-                Client ??= await McpClient.CreateAsync(await Transport(interactive, timeout.Token), cancellationToken: timeout.Token);
+                var startup = interactive ? TimeSpan.FromSeconds(_timeouts.SignInSeconds) : TimeSpan.FromMilliseconds(_startupMs);
+                timeout.CancelAfter(startup);
+                // Let the SDK negotiate older initialize-capable servers. Pinning
+                // an initialize version also sets a minimum and rejects valid peers.
+                Client ??= await McpClient.CreateAsync(await Transport(interactive, timeout.Token),
+                    new McpClientOptions { InitializationTimeout = startup }, cancellationToken: timeout.Token);
+                timeout.CancelAfter(Info.CatalogMilliseconds);
                 var tools = await Client.ListToolsAsync(cancellationToken: timeout.Token);
+                Advertised = tools.Count;
                 return _catalog = tools.Select(t => t.ProtocolTool).Where(t => ResearchTool(Info.Name, t)).ToDictionary(t => t.Name);
             }
             finally { _gate.Release(); }

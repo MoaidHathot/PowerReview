@@ -82,7 +82,10 @@ public sealed partial class StudioDesk
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 deadline.CancelAfter(TimeSpan.FromSeconds(_files.Reviewer.Services.ConnectionCheckSeconds));
                 try { return await sources.ProbeAsync(name, false, deadline.Token); }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new ConnectorStatus(name,false,[],"Connection timed out"); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    return new ConnectorStatus(name, false, [], $"Not verified in the {_files.Reviewer.Services.ConnectionCheckSeconds}s preflight. Use Test in Connections for a full check.");
+                }
             }));
             foreach (var status in checks) _checks[status.Name] = (DateTimeOffset.UtcNow, status);
             warnings.AddRange(names.Select(name => _checks[name].Status).Where(c => !c.Connected).Select(c => $"{c.Name}: {c.Reason}"));

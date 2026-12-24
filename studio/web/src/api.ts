@@ -143,6 +143,7 @@ export type Setup = {
     name: string
     transport: string
     requires_sign_in: boolean
+    catalog_milliseconds?: number
     missing: string
     disabled_in_open_code: boolean
   }[]
