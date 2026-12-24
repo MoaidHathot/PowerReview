@@ -63,7 +63,8 @@ public sealed class InboxRepositories
 public sealed record Visit(string? Source, int? Iteration, string At, bool Saved = false);
 public sealed record Document(string Address, string Path, string Title, string Version, string Updated);
 public sealed record Message(string Id, string Speaker, string Text, DateTimeOffset At, string? Run = null,
-    ConversationAnswer? Answer = null, string? Source = null);
+    ConversationAnswer? Answer = null, string? Source = null, Trial[]? Trials = null, bool CsharpRequested = false);
+public sealed record Trial(string Evidence, string Recipe, bool? Succeeded);
 
 public sealed class StudioFiles
 {
@@ -94,10 +95,10 @@ public sealed class StudioFiles
         Reviewer = ReviewerConfig.Load(Defaults.ReviewerConfig == null ? null : Resolve(Defaults.ReviewerConfig));
         if (Defaults.OpenCodeConfig != null) Reviewer = Reviewer with { OpenCodeConfig = Resolve(Defaults.OpenCodeConfig) };
         var profiles = new Dictionary<string, ReviewerProfile>(Reviewer.Profiles ?? []);
-        profiles.TryAdd("default", new());
         // Old queue entries and checkpoint hashes still refer to the synthetic
         // profiles below. Only real user presets are selectable on new runs.
-        BaseProfiles = profiles.Keys.OrderBy(k=>k!=Reviewer.DefaultProfile).ToArray();
+        BaseProfiles = profiles.Keys.Append(Reviewer.DefaultProfile).Distinct().OrderBy(k=>k!=Reviewer.DefaultProfile).ToArray();
+        profiles.TryAdd("default", new());
         var configured = profiles.GetValueOrDefault(Reviewer.DefaultProfile) ?? profiles["default"];
         string[] roles = ["investigator", "whole", "verifier", "ask", "followup", "tests", "performance", "correctness", "compatibility"];
         profiles.TryAdd("quick", configured with { Strategy = new(PlanningMode.WholeOnly, ArticleReview: false, IntegrationPass: false), Experiments = null });

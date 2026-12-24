@@ -224,6 +224,7 @@ export function ProgressDialog({
             <small>
               {job.profile} · {job.model || a.model || 'Profile model'} · {job.effort || a.effort || 'Default'}{' '}
               reasoning
+              {job.depth && ` · ${pretty(job.depth)} depth`}
               {job.attempt > 1 && ` · Attempt ${job.attempt}`}
             </small>
           </div>

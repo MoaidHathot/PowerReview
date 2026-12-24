@@ -10,8 +10,20 @@ import {
   LoaderCircle,
   Wand2,
   FileCode,
+  FlaskConical,
 } from 'lucide-react'
-import { api, report, pretty, nameOf, external, useLoad, type Chat, type Setup, type View } from './api'
+import {
+  api,
+  report,
+  pretty,
+  nameOf,
+  external,
+  useLoad,
+  type Chat,
+  type Setup,
+  type View,
+  type Profile,
+} from './api'
 import { Avatar, Empty, Loading, Modal } from './ui'
 import { Markdown } from './markdown'
 import { EvidenceCode } from './snippets'
@@ -267,10 +279,15 @@ export function Assistant({
   const threadScope = chat.destination || view.session.iteration.id
   const codeChanged = !!chat.commit && !chat.historical && chat.commit !== view.session.iteration.source_commit
   const original = discussion ? undefined : c
-  const selected = setup.profiles.find(
-    (p) => p.name === (profile || original?.profile || setup.default_profile),
+  const [trial, setTrial] = useState('auto')
+  const base = profile || original?.profile || setup.default_profile
+  const reviewSetup = useLoad(() => api<Profile>('review_setup', { url, profile: base }), [url, base, setup])
+  const selected = reviewSetup.value ?? setup.profiles.find((p) => p.name === base)
+  const roles = Array.from(new Set([...(selected?.agents || []), ...(original?.roles || [])])).filter(
+    (r) => r !== 'default',
   )
-  const roles = Array.from(new Set([...(selected?.agents || []), ...(original?.roles || [])]))
+  const actor = agent === 'origin' ? original?.roles?.[0] || 'ask' : agent || 'ask'
+  const canTest = selected?.scratch_csharp && selected.experiment_roles.includes(actor)
   const topic = chat.topic
   const currentTurn = useRef(0)
   useEffect(() => {
@@ -292,7 +309,26 @@ export function Assistant({
     }
   }, [url, topic])
   useEffect(() => {
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
+    const node = scroller.current
+    if (!node) return
+    let pinned = true
+    const follow = () => {
+      if (pinned) node.scrollTop = node.scrollHeight
+    }
+    const scroll = () => {
+      pinned = node.scrollHeight - node.clientHeight - node.scrollTop < 5
+    }
+    // Markdown and evidence receipts finish rendering after a turn arrives.
+    // Keep the latest answer visible until the reader scrolls back.
+    follow()
+    const observer = new ResizeObserver(follow)
+    observer.observe(node)
+    for (const child of node.children) observer.observe(child)
+    node.addEventListener('scroll', scroll)
+    return () => {
+      observer.disconnect()
+      node.removeEventListener('scroll', scroll)
+    }
   }, [messages, busy])
   async function send() {
     if (!input.trim() || busy || missing || codeChanged) return
@@ -319,12 +355,15 @@ export function Assistant({
         run: discussion ? undefined : c?.run,
         finding: discussion ? undefined : c?.finding,
         focus_comment: discussion ? (focusId ?? 0) : undefined,
+        request_csharp: !!canTest && trial === 'test',
+        disable_csharp: trial === 'off',
         from: chat.basis,
         to: chat.destination,
         source: chat.commit,
         iteration,
       })
       setMessages(result)
+      if (trial === 'test') setTrial('auto')
     } catch (e: any) {
       fail(e.message)
       set(question)
@@ -474,6 +513,25 @@ export function Assistant({
               </small>
             </div>
             <Markdown source={m.text} />
+            {m.trials?.map((check: any) => (
+              <button
+                className="trial-receipt"
+                key={check.evidence}
+                onClick={() => proof({ run: m.run, evidence: check.evidence })}
+              >
+                <FlaskConical />
+                {check.recipe === 'scratch:csharp' ? 'C# check' : check.recipe} ·{' '}
+                {check.succeeded === true
+                  ? 'Ran successfully'
+                  : check.succeeded === false
+                    ? 'Failed'
+                    : 'Inspect output'}{' '}
+                · Evidence
+              </button>
+            ))}
+            {m.csharp_requested && !m.trials?.some((check: any) => check.recipe === 'scratch:csharp') && (
+              <small className="red">No C# experiment was recorded for this answer.</small>
+            )}
             {m.answer?.contributors?.length > 1 && <small>Consulted {m.answer.contributors.join(', ')}</small>}
             {m.answer?.exhibits?.map((ex: any, j: number) => <Exhibit key={j} data={ex} />)}
             <div className="cite-list">
@@ -507,19 +565,21 @@ export function Assistant({
       </div>
       <div className="chat-compose">
         <div className="chat-controls">
-          <select
-            aria-label="Conversation profile"
-            value={profile}
-            onChange={(e) => {
-              profileSet(e.target.value)
-              agentSet('')
-            }}
-          >
-            <option value="">{original?.profile ? `Original · ${original.profile}` : 'Auto profile'}</option>
-            {setup.profiles.map((p) => (
-              <option key={p.name}>{p.name}</option>
-            ))}
-          </select>
+          {setup.profiles.length > 1 && (
+            <select
+              aria-label="Conversation profile"
+              value={base}
+              onChange={(e) => {
+                profileSet(e.target.value)
+                agentSet('')
+                setTrial('auto')
+              }}
+            >
+              {setup.profiles.map((p) => (
+                <option key={p.name}>{p.name}</option>
+              ))}
+            </select>
+          )}
           <select aria-label="Responding agent" value={agent} onChange={(e) => agentSet(e.target.value)}>
             <option value="">PowerReviewer</option>
             {!!original?.roles?.length && <option value="origin">Original · {original.roles[0]}</option>}
@@ -527,8 +587,28 @@ export function Assistant({
               <option key={r}>{r}</option>
             ))}
           </select>
+          {canTest && (
+            <select
+              aria-label="C# checks"
+              disabled={busy}
+              title="Run self-contained C# in a temporary folder as your Windows user"
+              value={trial}
+              onChange={(e) => setTrial(e.target.value)}
+            >
+              <option value="auto">C# · Auto</option>
+              <option value="test">Test with C#</option>
+              <option value="off">C# · Off</option>
+            </select>
+          )}
         </div>
-        {selected?.experiments && <small>Experiments enabled · may execute local code</small>}
+        {canTest && trial !== 'off' && (
+          <small>
+            {trial === 'test'
+              ? 'Request a C# experiment with this question.'
+              : 'The agent can run C# locally when useful.'}
+          </small>
+        )}
+        {!!selected?.rules.length && <small>Rules · {selected.rules.join(' → ')}</small>}
         <div className="prompt">
           <textarea
             ref={box}

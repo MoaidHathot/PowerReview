@@ -11,6 +11,10 @@ import {
   LoaderCircle,
   CircleAlert,
   CheckCircle2,
+  SlidersHorizontal,
+  FlaskConical,
+  ScanSearch,
+  Layers,
 } from 'lucide-react'
 import {
   api,
@@ -22,6 +26,8 @@ import {
   type AzureTraffic,
   type Assignment,
   type Defaults,
+  type Depth,
+  type Profile,
 } from './api'
 import { Modal } from './ui'
 import { ModelPicker } from './model-picker'
@@ -181,14 +187,11 @@ export function OpenDialog({
 }
 
 export type QueueTarget = Pick<Row, 'title' | 'url' | 'local' | 'file'>
-const strategies: Record<string, string> = {
-  adaptive:
-    'An AI planner groups related behavior and can choose specialists. A good starting point for changes across files.',
-  related:
-    'Groups code by shared symbols and references. Skips the AI planner while keeping focused passes across files.',
-  whole_only:
-    'Starts with one overview instead of planned groups. Best for small changes. Large diffs may only be partly covered.',
-}
+const depths = [
+  ['focused', 'Focused', ScanSearch, 'Trace direct risks without extra delegated investigations.'],
+  ['automatic', 'Automatic', Sparkles, 'Follow the evidence. Bring in specialists where they help.'],
+  ['deep', 'Deep', Layers, 'Add an independent pass to challenge risky assumptions.'],
+] as const
 const strategyLabels: Record<string, string> = {
   adaptive: 'Adaptive',
   related: 'Related changes',
@@ -226,7 +229,8 @@ export function ReviewDialog({
   connecting: boolean
 }) {
   const [profile, setProfile] = useState(retry?.profile || ''),
-    [strategy, setStrategy] = useState(retry?.strategy || ''),
+    [depth, setDepth] = useState<Depth | undefined>(retry?.depth),
+    [csharp, allowCsharp] = useState(retry?.allow_csharp !== false),
     [roles, setRoles] = useState<string[]>(retry?.specialists || (retry?.agent ? [retry.agent] : [])),
     [model, setModel] = useState(retry?.model || ''),
     [effort, setEffort] = useState(retry?.model && retry.model !== 'auto' ? retry.effort || '' : ''),
@@ -239,22 +243,32 @@ export function ReviewDialog({
     [busy, wait] = useState(false),
     [again, setAgain] = useState(!!retry?.since_run),
     [error, fail] = useState('')
-  const auto = useLoad(async () => {
-    if (again && previous) return api<string>('profile_preview', { url: targets[0].url, previous })
-    if (!setup.has_bindings) return setup.default_profile
-    if (targets.length !== 1) return ''
-    return api<string>('profile_preview', { url: targets[0].url })
-  }, [again, previous, targets[0].url, setup])
-  const resolved = (!again && profile) || auto.value
-  const chosen = setup.profiles.find((p) => p.name === (resolved || setup.default_profile)) || setup.profiles[0]
-  const agents = chosen.agents.filter((a) => a !== 'default')
-  const planning = strategy || chosen.planning
+  const url = targets.length === 1 ? targets[0].url : undefined
+  const baseName = profile || setup.default_profile
+  const baseProfile = setup.profiles.find((p) => p.name === baseName) || setup.profiles[0]
+  const preview = useLoad(async () => {
+    if (!url || (!setup.has_bindings && !again && !filesOnly)) return baseProfile
+    return api<Profile>('review_setup', {
+      url,
+      profile: profile || undefined,
+      previous: again ? previous : undefined,
+    })
+  }, [again, previous, url, profile, setup])
+  const chosen = preview.value ?? baseProfile
+  const level = depth ?? chosen.depth ?? 'automatic'
+  const agents = chosen.agents.filter(
+    (a) => !['default', 'editor', 'reconciler', 'fidelity', 'planner'].includes(a),
+  )
+  const planning = chosen.planning
+  const rules = chosen.rules ?? []
   const connectionsState = useLoad<string[]>(
-    () => (connecting ? Promise.resolve([]) : api('connection_checks', { profile: chosen.name })),
-    [chosen.name, connecting],
+    () =>
+      connecting || !preview.value
+        ? Promise.resolve([])
+        : api('connection_checks', { profile: chosen.name, url }),
+    [preview.value, connecting, url],
   )
   const issues = connectionsState.error ? [connectionsState.error] : connectionsState.value
-  const long = ['max', 'xhigh'].includes(effort || (!model && chosen.effort) || '')
   const total = seconds ?? chosen.seconds,
     individual = agentSeconds ?? chosen.agent_seconds
   function resetOverrides() {
@@ -278,7 +292,8 @@ export function ReviewDialog({
             profile: profile || undefined,
             agent: roles.length === 1 ? roles[0] : undefined,
             specialists: roles.length > 1 ? roles : undefined,
-            strategy: strategy || undefined,
+            depth,
+            allow_csharp: csharp,
             model: model.trim() || undefined,
             effort: effort || undefined,
             seconds,
@@ -316,122 +331,159 @@ export function ReviewDialog({
             Re-review changes since the selected run
           </label>
         )}
-        <div className="fields setup-pair">
-          <label>
-            Review profile
-            <select
-              aria-label="Review profile"
-              value={again ? auto.value || '' : profile}
-              disabled={again}
-              onChange={(e) => {
-                setProfile(e.target.value)
-                resetOverrides()
-              }}
-            >
-              <option value="">Automatic · {auto.value || 'repository rules'}</option>
-              {setup.profiles.map((p) => (
-                <option value={p.name} key={p.name}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Strategy
-            <select aria-label="Strategy" value={strategy} onChange={(e) => setStrategy(e.target.value)}>
-              <option value="">
-                Profile default · {resolved ? strategyLabels[chosen.planning] : 'Automatic'}
-              </option>
-              {Object.entries(strategyLabels).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+        <div className="depth-heading">
+          <b>Investigation depth</b>
+          <span>{strategyLabels[planning]} planning · independent verification</span>
         </div>
-        <div className="fields setup-guide">
-          <div>
-            <b>{resolved ? chosen.name : 'Repository rules'}</b>
-            <p>
-              {!resolved
-                ? `Resolved when the review opens. Previewing ${chosen.name} defaults.`
-                : chosen.scratch_csharp
-                  ? 'Lets the agent run generated C# in a scratch folder using dotnet. The model still runs through your provider.'
-                  : chosen.experiments
-                    ? 'Includes configured experiment commands.'
-                    : chosen.name === 'quick' && chosen.planning === 'whole_only'
-                      ? 'A leaner review preset. Skips planned groups by default.'
-                      : 'Sets the model, tools, specialists and limits. You can override them for this run.'}
-            </p>
-          </div>
-          <div>
-            <b>{strategyLabels[planning]}</b>
-            <p>{strategies[planning]}</p>
-          </div>
-        </div>
-        <details className="strategy-guide">
-          <summary>Compare strategies</summary>
-          {Object.entries(strategies).map(([key, text]) => (
-            <p key={key}>
-              <b>{strategyLabels[key]}</b> · {text}
-            </p>
+        <div className="review-depth" role="radiogroup" aria-label="Investigation depth">
+          {depths.map(([key, title, Icon, copy]) => (
+            <label key={key}>
+              <input
+                type="radio"
+                name="depth"
+                aria-label={title}
+                value={key}
+                checked={level === key}
+                onChange={() => setDepth(key)}
+              />
+              <b>
+                <Icon />
+                {title}
+              </b>
+              <small>{copy}</small>
+            </label>
           ))}
-          <p>
-            All three include a whole-change pass and independent verification of candidate findings. Additional
-            specialists can run with any strategy.
-          </p>
-        </details>
-        <div className="specialist-controls">
-          <label>
-            Specialist
-            <select
-              aria-label="Specialist"
-              value=""
-              onChange={(e) => {
-                if (e.target.value) setRoles([...roles, e.target.value])
-              }}
-            >
-              <option value="">
-                {roles.length
-                  ? 'Add another specialist…'
-                  : planning === 'adaptive'
-                    ? 'Let the planner choose'
-                    : 'Use profile specialists'}
-              </option>
-              {agents
-                .filter((a) => !roles.includes(a))
-                .map((a) => (
-                  <option key={a}>{a}</option>
-                ))}
-            </select>
-          </label>
-          <div className="role-chips">
-            {roles.map((role) => (
-              <button
-                key={role}
-                title={'Remove ' + role}
-                onClick={() => setRoles(roles.filter((r) => r !== role))}
-              >
-                {role} ×
-              </button>
-            ))}
-          </div>
         </div>
-        <small>
-          {roles.length
-            ? `Request additional passes from ${roles.join(', ')}. The whole-change reviewer still runs.`
-            : `${planning === 'adaptive' ? `The planner can mix roles: ${chosen.automatic.join(', ')}. ` : ''}${chosen.required.length ? 'Required by this profile: ' + chosen.required.join(', ') + '. ' : ''}Up to ${chosen.parallelism} assignments run at once within this review.`}
-        </small>
-        <ModelPicker
-          profile={chosen}
-          model={model}
-          effort={effort}
-          change={(id, value) => {
-            setModel(id)
-            setEffort(value)
-          }}
-        />
+        <div className="review-recipe">
+          <div>
+            <b>{model || chosen.model}</b>
+            {(model ? effort : chosen.effort) && <span> · {model ? effort : chosen.effort} reasoning</span>}
+            <span> · Up to {chosen.parallelism} agents at once</span>
+          </div>
+          {setup.has_bindings || setup.profiles.length > 1 ? (
+            <div>
+              Base: {chosen.name}
+              {rules.length > 0
+                ? ` → Applied: ${rules.join(' → ')}`
+                : setup.has_bindings
+                  ? ' · Repository rules apply when each review opens'
+                  : ' · No repository overrides'}
+            </div>
+          ) : (
+            planning === 'adaptive' &&
+            !!chosen.automatic.length && <div>Specialists as needed · {chosen.automatic.join(', ')}</div>
+          )}
+          <div>
+            {chosen.connections?.length || 0} research {chosen.connections?.length === 1 ? 'source' : 'sources'}{' '}
+            enabled
+            {chosen.project_tests ? ' · Project tests available' : ''}
+          </div>
+          {chosen.scratch_csharp ? (
+            <label className="check">
+              <input type="checkbox" checked={csharp} onChange={(e) => allowCsharp(e.target.checked)} />
+              <FlaskConical /> Let agents test C# claims when evidence matters
+            </label>
+          ) : (
+            <small>
+              {!setup.settings.local_experiments
+                ? 'Local experiments are off in Preferences.'
+                : !chosen.sdk_available
+                  ? 'C# checks need .NET SDK 10 or later.'
+                  : 'C# checks are unavailable under these settings.'}
+            </small>
+          )}
+          {chosen.scratch_csharp && csharp && (
+            <small>
+              Runs generated C# in a temporary folder as your Windows user. Up to {chosen.max_experiments}{' '}
+              experiments.
+            </small>
+          )}
+        </div>
+        {preview.error && <p className="warning">{preview.error}</p>}
+        <details className="review-custom" open={!!retry}>
+          <summary>
+            <SlidersHorizontal /> Customize this run{' '}
+            <span>Model · specialists{setup.profiles.length > 1 ? ' · base settings' : ''}</span>
+          </summary>
+          {setup.profiles.length > 1 && (
+            <>
+              <label>
+                Base settings
+                <select
+                  aria-label="Review profile"
+                  value={again ? chosen.name : baseName}
+                  disabled={again}
+                  onChange={(e) => {
+                    setProfile(e.target.value)
+                    resetOverrides()
+                  }}
+                >
+                  {setup.profiles.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.name}
+                      {p.name === setup.default_profile ? ' · workspace default' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <small>
+                Base settings provide the model, limits and tools. Matching repository rules override individual
+                settings in order.
+              </small>
+            </>
+          )}
+          <div className="specialist-controls">
+            <label>
+              Specialist
+              <select
+                aria-label="Specialist"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) setRoles([...roles, e.target.value])
+                }}
+              >
+                <option value="">
+                  {roles.length
+                    ? 'Add another specialist…'
+                    : planning === 'adaptive'
+                      ? 'Let the planner choose'
+                      : 'Use profile specialists'}
+                </option>
+                {agents
+                  .filter((a) => !roles.includes(a))
+                  .map((a) => (
+                    <option key={a}>{a}</option>
+                  ))}
+              </select>
+            </label>
+            <div className="role-chips">
+              {roles.map((role) => (
+                <button
+                  key={role}
+                  title={'Remove ' + role}
+                  onClick={() => setRoles(roles.filter((r) => r !== role))}
+                >
+                  {role} ×
+                </button>
+              ))}
+            </div>
+          </div>
+          <small>
+            {roles.length
+              ? `Request additional passes from ${roles.join(', ')}. The whole-change reviewer still runs.`
+              : `${planning === 'adaptive' ? `The planner can mix roles: ${chosen.automatic.join(', ')}. ` : ''}${chosen.required.length ? 'Required by this profile: ' + chosen.required.join(', ') + '. ' : ''}Up to ${chosen.parallelism} assignments run at once within this review.`}
+          </small>
+          <ModelPicker
+            url={url}
+            profile={chosen}
+            model={model}
+            effort={effort}
+            change={(id, value) => {
+              setModel(id)
+              setEffort(value)
+            }}
+          />
+        </details>
         {filesOnly ? (
           <div className="summary-box">Private document report · saved in Agent</div>
         ) : (
@@ -459,7 +511,7 @@ export function ReviewDialog({
             </div>
           </div>
         )}
-        <details className="time-budget" open={!!retry || long}>
+        <details className="time-budget" open={!!retry}>
           <summary>
             Time limits · {total / 60} min total · {individual / 60} min per assignment
           </summary>
@@ -554,12 +606,11 @@ export function ReviewDialog({
             </button>
           </div>
         ) : null}
-        {chosen.experiments && (
-          <p className="warning">
-            {chosen.scratch_csharp
-              ? 'Runs C# as your Windows user, outside a sandbox. Use only with trusted input.'
-              : 'This profile permits experiments, including configured local commands.'}
-          </p>
+        {mode === 'drafts' && !filesOnly && (
+          <small>
+            New drafts require a verified, shareable finding at {chosen.minimum_severity} severity or higher.
+            Lower-priority observations stay in Agent.
+          </small>
         )}
         {error && <p className="warning">{error}</p>}
         <p className="hint">
@@ -582,6 +633,7 @@ export function ReviewDialog({
           className="primary"
           disabled={
             busy ||
+            !preview.value ||
             (again && mode === 'independent') ||
             total < 1 ||
             individual < 1 ||
@@ -883,7 +935,7 @@ export function SettingsDialog({
               to disable either check.
             </small>
             <label>
-              Azure DevOps projects · one organization/project per line
+              <span>Azure DevOps projects · one organization/project per line</span>
               <textarea
                 rows={4}
                 placeholder={setup.projects.join('\n') || 'contoso/Commerce'}
@@ -892,6 +944,18 @@ export function SettingsDialog({
               />
             </label>
             <small>Leave empty to discover using PowerReview profiles and saved sessions.</small>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={config.local_experiments !== false}
+                onChange={(e) => edit({ local_experiments: e.target.checked })}
+              />
+              Allow local experiments in reviews and Ask
+            </label>
+            <small>
+              Agents may run a generated C# check or an explicitly configured test command under your Windows
+              account. A temporary folder does not sandbox code.
+            </small>
             {traffic && (
               <div className="summary-box">
                 Azure DevOps · {traffic.requests} requests since launch
@@ -975,9 +1039,7 @@ export function SettingsDialog({
                       title={state?.tools?.join(' · ')}
                       className="outline"
                       disabled={!enabled || state?.loading || !!s.missing}
-                      onClick={() =>
-                        connect(s.name, s.requires_sign_in && !!state?.reason && !state?.connected)
-                      }
+                      onClick={() => connect(s.name, s.requires_sign_in && !!state?.needs_sign_in)}
                     >
                       {state?.loading ? (
                         <LoaderCircle className="spin" />
@@ -990,7 +1052,7 @@ export function SettingsDialog({
                         ? 'Checking'
                         : state?.connected
                           ? 'Retest'
-                          : s.requires_sign_in && state?.reason
+                          : s.requires_sign_in && state?.needs_sign_in
                             ? 'Sign in'
                             : 'Test'}
                     </button>

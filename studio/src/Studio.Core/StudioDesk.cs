@@ -83,7 +83,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
     {
         if (url != null && previous != null) return _api.SettingsFor(RunFor(url,previous).Header.Request);
         if (url != null && IsDocument(url)) return _api.ProfileFor(null,profile);
-        if (url != null && _files.Reviewer.Bindings is {Length:>0} && Reviews.GetSession(url)?.Session is { } saved)
+        if (url != null && _files.Reviewer.Bindings is {Length:>0} && UrlParser.Parse(url) != null && Reviews.GetSession(url)?.Session is { } saved)
             return _api.ProfileFor(saved,profile);
         return _files.Reviewer.Layer(new(),profile);
     }
@@ -94,13 +94,14 @@ public sealed partial class StudioDesk : IAsyncDisposable
         var agent = DefaultAgent(p);
         var budget = p.Budget ?? new();
         var experiments = p.Experiments;
-        var scratch = experiments?.ScratchRecipes?.ContainsKey("csharp")==true;
+        var roles = (experiments?.Roles ?? ["investigator", "verifier", "whole", "ask", "followup"])
+            .Where(role => (p.Agents?.GetValueOrDefault(role) ?? agent).Tools is not { } tools || tools.Contains("experiment")).ToArray();
+        var scratch = roles.Length > 0 && experiments?.ScratchRecipes?.ContainsKey("csharp")==true;
         var connections = (p.OpenCodeServers ?? Settings.Connections).Intersect(Settings.Connections).ToArray();
         return new { settings.Name, settings.Rules, agents = (p.Agents ?? []).Keys.ToArray(),
             planning = p.Strategy!.Planning, p.Strategy.Depth, p.Strategy.MinimumSeverity, p.Strategy.MinimumConfidence,
             experiments = experiments != null, scratchCsharp = scratch, sdkAvailable = ReviewPolicy.HasCsharpSdk,
-            experimentRoles = experiments?.Roles ?? ["investigator", "verifier", "whole", "ask", "followup"],
-            restrictedRoles = (p.Agents ?? []).Where(pair=>pair.Value.Tools is { } tools && !tools.Contains("experiment")).Select(pair=>pair.Key),
+            experimentRoles = roles,
             projectTests = !article && experiments?.Recipes?.Count>0, connections,
             agent.Model, agent.Effort, agent.Runtime, budget.Seconds, budget.AgentSeconds, budget.Parallelism,budget.MaxAgents,budget.MaxTools,budget.MaxExperiments,
             automatic = p.Strategy.PlannerSpecialists?.Select(s=>s.Role).ToArray() ?? [],

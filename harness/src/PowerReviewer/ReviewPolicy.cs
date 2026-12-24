@@ -17,6 +17,7 @@ public static class ReviewPolicy
     };
 
     private static readonly Lazy<bool> Sdk = new(FindSdk);
+    private static string[] ScratchCommand() => ["dotnet", "run", "--file", "Program.cs"];
     public static bool HasCsharpSdk => Sdk.Value;
     private static bool FindSdk()
     {
@@ -67,9 +68,16 @@ public static class ReviewPolicy
             var tests = !article && platform.TestCommand.Count > 0;
             if (scratch || tests)
                 experiments = new ExperimentSettings(Runner:"local", Seconds:timeouts.ExperimentSeconds,
-                    Roles:["investigator", "whole", "verifier", "ask", "followup", "tests", "performance", "correctness", "compatibility", "coverage", "integrator", "article"],
+                    Roles:new[] {"investigator", "whole", "verifier", "ask", "followup", "tests", "performance", "correctness", "compatibility", "coverage", "integrator", "article"}
+                        .Concat((strategy.PlannerSpecialists ?? []).Concat(strategy.Specialists ?? []).Select(s=>s.Role)).Distinct().ToArray(),
                     Recipes:tests ? new() { ["test"] = platform.TestCommand.ToArray() } : null,
-                    ScratchRecipes:scratch ? new() { ["csharp"] = ["dotnet", "run", "--file", "Program.cs"] } : null);
+                    ScratchRecipes:scratch ? new() { ["csharp"] = ScratchCommand() } : null);
+        }
+        else if (enabled && HasCsharpSdk && experiments.Runner is "local" or "trusted-local" &&
+            experiments.Recipes?.ContainsKey("csharp") != true && experiments.ScratchRecipes?.ContainsKey("csharp") != true)
+        {
+            var scratch = new Dictionary<string,string[]>(experiments.ScratchRecipes ?? []) { ["csharp"] = ScratchCommand() };
+            experiments = experiments with { ScratchRecipes = scratch };
         }
         else if (!enabled && experiments.ScratchRecipes?.ContainsKey("csharp") == true)
         {

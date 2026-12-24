@@ -83,6 +83,7 @@ export type Settings = {
   refresh_minutes: number
   discussion_seconds: number
   metadata_seconds: number
+  local_experiments: boolean
   theme: string
   connections: string[]
 }
@@ -95,7 +96,17 @@ export type Defaults = Partial<Settings> & {
   open_code_config?: string
   repositories?: Record<string, string>
 }
+export type Depth = 'focused' | 'automatic' | 'deep'
 export type Profile = {
+  depth: Depth
+  rules: string[]
+  connections: string[]
+  minimum_severity: string
+  minimum_confidence: number
+  sdk_available: boolean
+  project_tests: boolean
+  experiment_roles: string[]
+  max_experiments: number
   scratch_csharp?: boolean
   name: string
   agents: string[]
@@ -223,6 +234,8 @@ export type Row = {
   latestVote?: { id?: string; name: string; vote: number; at: string }
 }
 export type Assignment = {
+  depth?: Depth
+  allow_csharp?: boolean
   address: string
   title: string
   profile?: string
@@ -261,6 +274,7 @@ export type Progress = {
   slices: { id: string; topic: string; role: string; state: string; parts?: string[] }[]
 }
 export type Job = {
+  depth?: Depth
   id: string
   incomplete: boolean
   max_agents?: number

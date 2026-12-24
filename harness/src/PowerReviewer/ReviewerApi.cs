@@ -111,6 +111,7 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
         if (request.Target.Workspace != platform.Workspace) throw new InvalidOperationException("Select the original workspace.");
         var profile = ReviewPolicy.Compose(SettingsFor(request).Profile,platform,config.Services,request.Depth,article:request.Target.Module=="article");
         var budget = profile.Budget ?? new();
+        if (resume == null) request = request with { Depth = profile.Strategy?.Depth?.ToString().ToLowerInvariant() };
         if (resume != null)
             profile = ReviewerHost.MatchForResume(profile, Store.Open(resume).Header, interactiveAgent)
                 ?? (config.Bindings is not {Length:>0} ? ReviewerHost.MatchForResume(config.Resolve(request.Profile),Store.Open(resume).Header,interactiveAgent) : null)

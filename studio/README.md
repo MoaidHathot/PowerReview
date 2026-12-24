@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Settings** show the running version. From a local checkout with the published 0.8.0 payload, close any previous Studio window and run:
+The title bar and **Settings** show the running version. From a local checkout with the published 0.9.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.8.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.9.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -20,7 +20,7 @@ The title bar and **Settings** show the running version. From a local checkout w
 | Git comparisons and repository search | Install Git. Select a repository folder or configure a checkout in PowerReview. |
 | Azure Repos | Use the same identity and `powerreview.json` as PowerReview. The usual setup is [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-windows) and `az login`. Server collections require an explicit Azure profile. |
 | PowerReviewer | Install and sign into [Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) (`copilot login`), or configure a trusted agent process. `COPILOT_CLI_PATH` or a profile's `copilot_path` can specify an executable outside PATH. |
-| Optional research sources | Configure the sources in your global OpenCode settings and open **Connections**. Local servers also need their commands and dependencies on this machine. |
+| Optional research sources | Open **Connections**. Studio reads `PowerReview/connections.json` or imports global MCP definitions. Microsoft sources support silent renewal via Mofta7. |
 
 ## Your first review
 
@@ -83,7 +83,7 @@ The open, active Azure PR has its own schedule: discussions every 60 seconds, vo
 
 ## Working with PowerReviewer
 
-Choose **Run review** or the sparkle button in a list. Use repository rules or select a profile, planning mode, specialist, model, reasoning effort and delivery mode. A collaborative review can produce local drafts or just an assessment. Report-only and independent reviews appear under **Agent**. Independent reviews skip reconciliation with other reviewers. A completed collaborative baseline can be used to re-review subsequent changes. The **Review queue** processes different subjects concurrently and serializes work on the same subject within the workspace. Cancel, retry or open a review while other work proceeds. Keep Studio open for background work. Waiting jobs are persisted. Review interrupted work before retrying it.
+Choose **Run review** or the sparkle button in a list. With **Automatic**, the adaptive planner chooses investigations and specialists based on the change. You can also select an investigation depth, customize the run, and choose what Studio saves. A completed collaborative baseline can be used to re-review subsequent changes. The **Review queue** processes different subjects concurrently and serializes work on the same subject within the workspace. Cancel, retry or open a review while other work proceeds. Keep Studio open for background work. Waiting jobs are persisted. Review interrupted work before retrying it.
 
 ### Finding finished reviews
 
@@ -105,7 +105,15 @@ Keep the CLI process running until it finishes. Open Studio during the run or af
 
 ### Choosing a review
 
-**Profile** chooses a set of defaults and capabilities. **Automatic** matches repository rules, falling back to your default profile. The built-in **quick** profile uses a whole-subject pass by default. **local-csharp** allows generated C# experiments via `dotnet run --file` in a scratch folder under your Windows account. It uses your configured model provider. **Strategy** changes how the work is divided; **Profile default** uses the profile's strategy.
+**Investigation depth** controls extra investigation. All three settings retain coverage checks, a whole-change pass and verification. Depth does not set a comment quota or increase the time or call limits.
+
+| Depth | What changes |
+| --- | --- |
+| Focused | Prioritize direct risks. Keep planned specialists and skip additional delegated branches. |
+| Automatic (default) | Adapt the work to the risk and let agents request targeted help. |
+| Deep | Add an independent pass looking for counterexamples, failure paths and incorrect assumptions. |
+
+**Customize this run** exposes model, effort, specialists and any additional named base settings you have configured. A base supplies defaults for tools, model, limits and planning. All matching repository rules apply on top, in order, including when you choose a different base. The run dialog shows the effective settings and matched rule names for a known subject. For unopened PRs and multi-selection, Studio resolves the rules individually when each review opens. Explicit run overrides apply last, subject to tool permissions. See [configuration and rules](../harness/README.md#profiles-context-and-capabilities) and [the example](../harness/examples/powerreviewer.json).
 
 | What to save | Use prior feedback | Report in Agent | PowerReview assessment | Editable drafts |
 | --- | --- | --- | --- | --- |
@@ -118,11 +126,11 @@ An assessment records the verdict, coverage and counts for that comparison. Only
 
 - **My discussions**: during a collaborative PR review, PowerReviewer compares your published feedback and the subsequent conversation to the current snapshot. Check the verdicts under **Agent**. A resolved thread can still be flagged as unresolved in code. **Assessment and drafts** stages eligible replies, reopen/resolve/close actions and likes as separate suggestions. Review their evidence and approve or discard each one. Only explicitly selected, approved actions are applied by **Submit review**. If the discussion or revision changes, reassess it. Independent reviews skip discussions.
 - **Time limits** also lets you set agent and tool call allowances separately. New reviews default to 256 agent calls and 512 tool calls across all attempts. The optional **Large review** preset raises these to at least 512/1024. Resuming a run retains its original cumulative allowances. More calls can increase costs. Report limitations include the reason a stage stopped; partial coverage is flagged even if confirmed findings exist. Documented Azure delay and backoff time is credited to the overall clock up to 25% of the budget or 15 minutes, whichever is smaller.
-- **Adaptive** uses a planner to group related changes and can choose multiple roles. **Related changes** groups by shared symbols without a model planning step. **Whole subject** omits planned groups. A whole-change pass and independent verification are part of normal reviews; coverage can be incomplete if a change exceeds input limits.
+- **Adaptive** is the default strategy. It groups related behavior across files and selects useful specialties. A single-part change can skip the planner. The configuration still accepts `related` for deterministic grouping and `whole_only` for a bounded overview. Earlier queue entries retain their choices.
 - **Specialist** can request multiple additional focused passes. Automatic planning can choose correctness, performance, compatibility and tests without running every specialist. Each investigation (a “slice”) is a focused question about one or more parts of a change. A single file can have several investigations and a single investigation can span several files.
 - **Model** searches the model catalog from your configured Copilot CLI. The default is `gpt-6.3-astra`. The picker displays context, output and reasoning capabilities when the runtime advertises them. The profile can set a default `effort`, such as `xhigh`. Selecting Auto explicitly lets Copilot decide its own reasoning. Context size is separate from execution time and the harness input budget.
 - **Time limits** starts with the selected profile's `budget` in `powerreviewer.json`. Standard defaults are `seconds: 7200` (two hours overall), `agent_seconds: 2400` (40 minutes per agent attempt), and `parallelism: 3`. The assignment clock starts when a slot opens. Independent work can overlap; queued work, retries and dependent stages still share the overall deadline. Override the times in minutes for one run or reset them to the profile limits. Set simultaneous PRs separately in Preferences. See [review timing and service timeouts](../harness/README.md#review-timing-and-concurrency).
-- **Assessment and drafts** records the outcome and creates local drafts for eligible findings. **Assessment only** records just the outcome. **Report only** retains a report in Agent and can reconcile with discussions. **Independent** excludes prior feedback. None of these posts comments or casts a vote.
+- **Assessment and drafts** records the outcome and creates local drafts for verified, shareable findings. By default new finding drafts require at least medium severity and 75% confidence. Duplicate recommendations are consolidated and lower-priority details stay in Agent. Discussion follow-ups have their own evidence checks. None of the output options posts comments or casts a vote.
 
 Click **Details** in the progress strip in a review or the queue to see the current stage, elapsed time, budget, investigation topics and locations, agent and tool counts, retries and connection issues. An explicit cancellation, a timeout and an interrupted run have separate labels. The progress count describes investigations, not verification or delivery. A run without a report does not establish that the code has no issues.
 
@@ -138,7 +146,7 @@ Open **Agent** to select a run, inspect findings and evidence, and rate individu
 
 Use **Ask PowerReviewer**, **Ask** on a comment, or **Ask** on selected text. Each has a private conversation. Try “Check this against the caller, then ask the tests specialist for an independent opinion” or “Rewrite this as a short question without dropping the failure case.” For a PowerReviewer finding or linked draft, **Original** uses its captured subject and originating role in a new assignment. External authors without a matching PowerReviewer run can be discussed with a configured agent. Preview a proposed rewrite and apply it explicitly. The conversation itself is never a public Azure reply.
 
-Studio provides `quick` (whole-subject pass), `local-csharp` (scratch `Program.cs` via `dotnet run --file`, requires .NET SDK 10+) and, when `test_command` is set, `project-tests`. Named profiles in `powerreviewer.json` take precedence. Choose an experiment-enabled profile in review or chat before asking for a measurement. **Local experiment profiles execute code as your user**, in a temporary directory, not a security sandbox. Use them only with trusted inputs. Container-backed recipes can be configured in PowerReviewer.
+**C# checks** are available automatically with the .NET 10+ SDK. Reviewers can test a claim when a measurement could change the outcome. Ask offers **C# · Auto**, **Test with C#** for the next question, or **C# · Off**. A recorded trial links to its evidence, even if the answer omits a citation. A requested trial without a recorded experiment is labeled explicitly. PowerReview's configured `test_command` can also be used with a local Git snapshot. **Local experiments run as your Windows user in a temporary directory, not a sandbox.** Disable them in **Preferences → Workspace**. Configured containers retain their own recipes and role restrictions.
 
 ## Configuration and connections
 
@@ -148,7 +156,7 @@ Studio looks for `studio.json` beside `powerreview.json` and `powerreviewer.json
 .\PowerReviewer.Studio.exe --workspace posture-quality-1222
 ```
 
-All `studio.json` fields can be set from **Preferences**. The **Startup & paths** tab manages the default workspace, reviewer and OpenCode config files and repository mappings. Select **Save all tabs as startup defaults in studio.json** to write the complete file as formatted JSON. Paths and startup workspace apply at the next launch. Ordinary preferences apply to this workspace without writing dotfiles.
+All `studio.json` fields can be set from **Preferences**. The **Startup & paths** tab manages the default workspace, reviewer configuration, research connection catalog and repository mappings. Select **Save all tabs as startup defaults in studio.json** to write the complete file as formatted JSON. Paths and startup workspace apply at the next launch. Ordinary preferences apply to this workspace without writing dotfiles.
 
 - `projects`: Azure `organization/project` strings or `https://server/collection/project`. Empty uses PowerReview profiles, subscriptions and existing sessions. Add a project in Preferences if your inbox is empty on a new machine.
 - `inbox_repositories`: Use `{"exclude": ["contoso/Commerce/Inventory"]}` to hide listed repositories, or `{"include": ["contoso/Commerce/Orders"]}` to show only those listed. Keys are case-insensitive `organization/project/repository` names (or `https://server/collection/project/repository`). Default: `{"exclude": []}`. A `policies` map overrides the list for individual repositories. For example, `{"include": [], "policies": {"contoso/Commerce/Orders": "personal", "contoso/Commerce/Inventory": "mentions"}, "include_unknown": false}` hides all other repositories.
@@ -157,11 +165,12 @@ All `studio.json` fields can be set from **Preferences**. The **Startup & paths*
 - `discussion_seconds` (30–86400) and `metadata_seconds` (60–86400): independent open-PR intervals. Set either to 0 to disable it. Existing manual-only workspaces (`refresh_minutes: 0`) inherit 0 for both unless explicitly configured. Set all three intervals to 0 for fully manual refresh.
 - `comment_layout`: `mixed`, `sidebar`, `inline`, `floating` or `markers`. `current_file_only`: `true` to start filtered to the current file. Choose defaults in **Startup & paths**. Saved workspace arrangements take precedence.
 - `continuous_changes`: `true` to start PR and Git comparisons in **All changes**. The default is `false` (**One file**).
-- `connections`: allowed OpenCode sources. The global `opencode/opencode.json` (or `.jsonc`) is read under `XDG_CONFIG_HOME` or `~/.config`; `POWERREVIEWER_OPENCODE_CONFIG` can override it. Studio reads the V2 `mcp.servers` definitions, supports `{env:NAME}`, and does not load a PR checkout's connector configuration. A reviewer's `open_code_servers` can further limit the selection. `[]` disables imported tools.
+- `local_experiments`: `true` by default. Set to `false` to turn off local recipes for Studio reviews and Ask. The CLI reads `powerreviewer.json` independently.
+- `connections`: enabled research sources. Studio reads `mcp.servers` definitions from `PowerReview/connections.json` next to the other dotfiles, falling back to global `opencode/opencode.json` (or `.jsonc`). Explicit `open_code_config` or `POWERREVIEWER_OPENCODE_CONFIG` paths take precedence. OpenCode need not be installed or running. Studio supports `{env:NAME}` and does not load a PR checkout's connector configuration. A reviewer's `open_code_servers` can further limit the selection. `[]` disables imported tools.
 
 Studio has its own enablement and sign-in. In **Connections** choose sources, use **Sign in** to authorize the Microsoft services (calendar, enghub, m365-copilot, mail, me, teams, workiq-remote), and **Test** for zakira-recall and zakira-replay. This works independently of OpenCode's `disabled` flag and credential store. The Entra definitions need a public client, loopback redirect, scope, authority metadata URL and the tenant environment variables in your global configuration. Mofta7.Core coordinates account-bound silent renewals between jobs on the same target. PowerReviewer CLI and Studio retain their existing OS-protected MSAL persistence. Only explicit sign-in opens a browser. Review setup checks enabled research catalogs and flags missing definitions, failed probes and required sign-ins. Warnings stay attached to the queue entry. The configured Zakira commands may require `dnx`, their own media/browser dependencies, and a Node executable on PATH if their Playwright driver has no embedded Node.
 
-**Connections → Test** runs a full catalog check. A short preflight that runs out of time leaves a source unverified. For a local proxy such as EngHub, the process can start successfully while the upstream service still needs a work-account sign-in. Complete any browser prompt and retest. Local working folders support `{env:NAME}`. Studio honors `timeout.startup` and `timeout.catalog` in milliseconds on the server definition, then the global `mcp.timeout` settings, then PowerReviewer's catalog timeout. The preflight and review deadlines still apply.
+**Connections → Test** runs a full catalog check. A short preflight that runs out of time leaves a source unverified. For a compatible single-backend EngHub proxy registration, Studio reads the public client configuration and connects directly to `mcp.eng.ms` through Mofta7. Custom proxies keep their original transport. Configured programs manage their own sign-in. Studio honors `timeout.startup` and `timeout.catalog` in milliseconds on the server definition, then the global `mcp.timeout` settings, then PowerReviewer's catalog timeout. The preflight and review deadlines still apply.
 
 Agents see a filtered research catalog. Tool observations from imported sources are marked private and findings based on them are withheld from automatic draft delivery. **Private** means excluded from automatic publication, not offline: requests can send review context to your configured model and selected services. Check proposed wording before posting. Session files, private chats, snapshots, and run evidence may include sensitive content. They use the PowerReview data directory (`data_dir`, `%XDG_DATA_HOME%\PowerReview`, or `%LOCALAPPDATA%\PowerReview`). Studio preferences, queue, visits and conversations are under `studio` inside the selected workspace. Run data is under `powerreviewer\runs`.
 
@@ -179,6 +188,7 @@ python tests/studio_navigation.py
 python tests/studio_activity.py
 python tests/studio_thread.py
 python tests/studio_stream.py
+python tests/studio_policy.py --browser
 pwsh -NoProfile -File tests/studio_publish.ps1
 pwsh -File studio/Publish.ps1 -SmokeTest
 ```

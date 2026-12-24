@@ -7,11 +7,13 @@ function tokens(n?: number) {
 }
 
 export function ModelPicker({
+  url,
   profile,
   model,
   effort,
   change,
 }: {
+  url?: string
   profile: Profile
   model: string
   effort: string
@@ -24,8 +26,8 @@ export function ModelPicker({
   const list = useId(),
     box = useRef<HTMLInputElement>(null)
   const { value: catalog, error } = useLoad(
-    () => api<Model[]>('models', { profile: profile.name, reload: !!reload }),
-    [profile.name, reload],
+    () => api<Model[]>('models', { profile: profile.name, url, reload: !!reload }),
+    [profile.name, url, reload],
   )
   const id = model || profile.model || 'auto'
   const chosen = catalog?.find((m) => m.id === id)

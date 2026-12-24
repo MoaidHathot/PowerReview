@@ -14,15 +14,18 @@
     {
       "match": { "module": "pr", "organization": "contoso", "project": "Commerce", "repository": "Orders" },
       "profile": "orders"
+    },
+    {
+      "name": "Orders main branch",
+      "match": { "organization": "contoso", "project": "Commerce", "repository": "Orders", "target_branch": "main" },
+      "overrides": { "strategy": { "depth": "deep" } }
     }
   ],
   "profiles": {
     "standard": {
+      "strategy": { "planning": "adaptive", "depth": "automatic", "minimum_severity": "medium" },
+      "csharp_experiments": true,
       "budget": { "seconds": 7200, "agent_seconds": 2400, "parallelism": 3 }
-    },
-    "quick": {
-      "strategy": { "planning": "whole_only", "article_review": false },
-      "budget": { "max_agents": 10, "max_tools": 30, "seconds": 300 }
     },
     "orders": {
       "reviewer": "PowerReviewer/Orders",

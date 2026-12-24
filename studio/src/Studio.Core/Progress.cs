@@ -176,6 +176,7 @@ public sealed partial class StudioDesk
         var agentSeconds = job.Assignment.AgentSeconds ?? limits.AgentSeconds;
         var model = job.Assignment.Model;
         var effort = job.Assignment.Effort;
+        var depth = job.Assignment.Depth;
         if (job.Run is { } id)
         {
             try
@@ -186,6 +187,7 @@ public sealed partial class StudioDesk
                 maxAgents ??= header.Execution?.MaxAgents ?? 64;
                 maxTools ??= header.Execution?.MaxTools ?? 128;
                 profile = header.Request.Profile;
+                depth = header.Request.Depth ?? depth;
                 if (job.Attempt == 1) started = header.Started;
                 seconds = job.ResumeSeconds ?? header.Execution?.Seconds ?? job.Assignment.Seconds ?? PreviousReviewSeconds;
                 agentSeconds = job.ResumeAgentSeconds ?? header.Execution?.AgentSeconds ?? job.Assignment.AgentSeconds ?? PreviousAgentSeconds;
@@ -223,7 +225,7 @@ public sealed partial class StudioDesk
         if (OperatingSystem.IsWindows() && job.Attempt > 1 && error == "Azure CLI (az) is not installed or not in PATH.")
             error = "The previous attempt could not locate Azure CLI. Resume review will check Azure DevOps again.";
         return new { job.Id, job.Assignment, job.Run, job.Created, ended, job.Activity, job.Warnings, job.Outcome, state, error, started,
-            attempt, profile, seconds, agentSeconds, model, effort, progress, hasReport, incomplete, maxAgents, maxTools, estimatedLimits,
+            attempt, profile, depth, seconds, agentSeconds, model, effort, progress, hasReport, incomplete, maxAgents, maxTools, estimatedLimits,
             ready = hasReport && job.Run != null && !seen.Contains(job.Run), external = linked != null,
             documentPath = linked?.Header.Request.Target.Module == "article" ? linked.Header.Request.Target.Address : null };
     }

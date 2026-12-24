@@ -24,7 +24,7 @@ public sealed partial class StudioDesk
             if (_title == null && run.HasSubject) _title = run.Subject.Title;
             var assignment = new Assignment(address, _title ?? request.Target.Address, request.Profile,
                 Model: header.Execution?.Model, Effort: header.Execution?.Effort,
-                Mode: request.Independent ? "independent" : request.Delivery.ToString().ToLowerInvariant());
+                Mode: request.Independent ? "independent" : request.Delivery.ToString().ToLowerInvariant(), Depth:request.Depth);
             var job = new QueueItem("external:" + header.Id, assignment, header.Started,
                 running ? "running" : report != null ? "complete" : "interrupted", header.Id,
                 Activity: report?.Summary, Outcome: report?.Conclusion, Started: header.Started);

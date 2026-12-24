@@ -6,7 +6,7 @@ import json
 import tempfile
 import subprocess
 
-from studio_contract import Desk, DLL, wait_job
+from studio_contract import browser, CAPTURES, Desk, DLL, wait_job
 
 
 def agent():
@@ -45,9 +45,32 @@ Console.WriteLine($"Any={any} Count={inspected}");'''
         if job['id']=='whole':
             p=data['parts'][0]
             for n,level in [(1,'medium'),(2,'medium'),(3,'low')]:
-                result['concerns'].append(dict(title='Same impact',condition='Large input',claim='Repeated enumeration',impact='Extra work',
+                result['concerns'].append(dict(title='Same impact',condition='Large input',claim='Repeated enumeration' if n<3 else 'Minor cost elsewhere',impact='Extra work',
                     recommendation='Check once',severity=level,category='performance',location=dict(resource=p['location']['resource'],start=n,end=n,aspect='right'),evidence=[p['id']]))
     print(json.dumps(dict(result=result)),flush=True)
+
+
+def exercise(page,click,screen):
+    click('Local files')
+    page.locator('.subject',has_text='Orders').first.click()
+    click('Ask PowerReviewer')
+    page.get_by_text('Any=1 Count=100',exact=True).wait_for()
+    page.locator('.trial-receipt',has_text='Ran successfully').wait_for()
+    screen('measured-answer')
+    page.locator('.trial-receipt').first.click()
+    page.locator('dialog .proof-card').first.wait_for()
+    page.get_by_title('Close dialog').click()
+    page.get_by_title('Back to discussions').click()
+    page.locator('.review-head button',has_text='Run review').click()
+    page.locator('.review-custom summary').click()
+    page.get_by_label('Review profile').select_option('custom')
+    active=page.locator('.review-recipe')
+    active.get_by_text('Base: custom → Applied: team → Orders',exact=True).wait_for()
+    assert 'team-model' in active.inner_text() and 'xhigh' in active.inner_text()
+    page.locator('.review-custom summary').click()
+    screen('applied-rules')
+    click('Cancel')
+    page.get_by_title('Close PR view').click()
 
 
 def main():
@@ -85,7 +108,13 @@ def main():
             assert ask('No trial needed')['text']=='Allowed'
             assert ask('No trial needed',profile='no-tools')['text']=='Disabled'
             assert ask('No trial needed',disable_csharp=True)['text']=='Disabled'
-            assert ask('Measure Any versus Count on a lazy sequence')['text']=='Any=1 Count=100'
+            measured=ask('Measure Any versus Count on a lazy sequence',request_csharp=True)
+            assert measured['text']=='Any=1 Count=100'
+            assert measured['csharp_requested'] and measured['trials'][0]['succeeded'] and measured['trials'][0]['recipe']=='scratch:csharp'
+            assert 'lazy source' in d.request('evidence',url=url,id=measured['run'],evidence=measured['trials'][0]['evidence'])['evidence'][0]['result']['content']
+            if '--browser' in sys.argv:
+                CAPTURES.mkdir(exist_ok=True,parents=True)
+                browser(d,url,None,CAPTURES,scenario=exercise)
             print('C# trial on a 100-element lazy sequence: Any=1, Count=100 elements visited.')
             for depth in ('focused','automatic','deep'):
                 log.write_text('')
@@ -104,6 +133,8 @@ def main():
             settings=init['settings'];d.request('settings',settings=dict(settings,local_experiments=False))
             assert not d.request('review_setup',url=url)['scratch_csharp']
             assert ask('No trial needed')['text']=='Disabled'
+            try:ask('Measure without permission',request_csharp=True);assert False
+            except ValueError as e:assert 'unavailable' in str(e)
             assert not d.request('traffic')['requests']
         finally:d.close()
         log.write_text('')

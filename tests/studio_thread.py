@@ -31,9 +31,12 @@ def exercise(page, click, screen):
     panel.get_by_role('button',name='Reply 1').click()
     assert 'Confirm permissions too.' in panel.locator('blockquote').inner_text()
     panel.locator('summary').click()
+    page.get_by_label('C# checks').select_option('test')
     page.locator('.prompt textarea').fill('Check discussion with a reply in focus')
     page.locator('.prompt textarea').press('Enter')
     page.get_by_text('Checked the reply and the original concern on v10',exact=True).wait_for(timeout=20000)
+    page.get_by_text('No C# experiment was recorded for this answer.',exact=True).wait_for()
+    assert page.get_by_label('C# checks').input_value()=='auto'
     page.get_by_title('Back to discussions').click()
     card.get_by_role('button',name='Ask about reply').first.click()
     panel.get_by_text('Reply in focus',exact=True).wait_for()

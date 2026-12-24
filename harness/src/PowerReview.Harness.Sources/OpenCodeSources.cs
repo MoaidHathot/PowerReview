@@ -9,7 +9,7 @@ namespace PowerReview.Harness.Sources;
 
 public sealed record ConnectorInfo(string Name, string Transport, bool DisabledInOpenCode, bool RequiresSignIn, string? Missing,
     int CatalogMilliseconds = 40000);
-public sealed record ConnectorStatus(string Name, bool Connected, string[] Tools, string? Reason = null);
+public sealed record ConnectorStatus(string Name, bool Connected, string[] Tools, string? Reason = null, bool NeedsSignIn = false);
 
 /// <summary>Reads a trusted MCP catalog. Only connection definitions are imported.</summary>
 public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
@@ -73,7 +73,9 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                 IOException or System.ComponentModel.Win32Exception when client.Info.Transport == "local" =>
                     "The local server could not start or closed its connection. Check its command, working folder and dependencies.",
                 _ => "The server did not finish setup. Check its definition and retry."
-            });
+            }, NeedsSignIn: client.Info.RequiresSignIn && e is (MsalUiRequiredException or
+                Mofta7Exception { Error: AuthError.InteractionRequired or AuthError.AccountChanged } or
+                HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized }));
         }
     }
 

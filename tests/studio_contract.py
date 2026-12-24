@@ -104,6 +104,9 @@ def fixture_agent():
         assert 'removed message' not in data['question'] and len(data['question'])<17000
         if context.get('selected_comment_id'):
             assert next(m for m in messages if m['id']==context['selected_comment_id'])['body']=='Confirm permissions too.'
+        if data['question'].startswith('Check discussion with a reply in focus'):
+            assert 'Use the experiment tool with the csharp scratch recipe' in data['question']
+            assert 'experiment' in [t['name'] for t in job['tools']]
         result=dict(text='Checked the reply and the original concern on v10',evidence=[])
     elif job['id'] == 'ask' and data['question'].startswith('Earlier comparison'):
         assert 'Count() > 0' in str(data['parts']) and 'Count() != 0' not in str(data['parts'])
@@ -270,16 +273,18 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 click('Open review');page.get_by_placeholder('Paste a link or type #12345').fill('#4242')
                 click('Queue instead');page.get_by_text('Run PowerReviewer',exact=True).wait_for()
                 page.get_by_text('calendar: Set STUDIO_FAKE_TENANT first.',exact=False).first.wait_for()
-                assert 'gpt-6.3-astra' in page.get_by_label('Review model').input_value()
-                page.get_by_label('Review profile').select_option('local-csharp')
-                page.get_by_text('Lets the agent run generated C#',exact=False).wait_for()
-                page.get_by_label('Strategy',exact=True).select_option('related')
-                page.locator('.setup-guide',has_text='Skips the AI planner').wait_for()
+                assert page.get_by_role('radio',name='Automatic',exact=True).is_checked()
+                assert page.get_by_label('Let agents test C#',exact=False).is_checked()
+                assert not page.get_by_label('Strategy',exact=True).count()
+                page.get_by_role('radio',name='Deep',exact=True).check()
+                assert not page.locator('.review-custom').evaluate('e=>e.open')
                 screen('strategies')
                 page.locator('.delivery-grid input[value="independent"]').check()
                 screen('review-output')
                 page.locator('.delivery-grid input[value="drafts"]').check()
-                page.get_by_label('Strategy',exact=True).select_option('')
+                page.locator('.review-custom summary').click()
+                assert 'gpt-6.3-astra' in page.get_by_label('Review model').input_value()
+                assert page.get_by_label('Review profile').locator('option').count()==2
                 page.get_by_label('Review profile').select_option('short')
                 page.locator('details.time-budget summary').click()
                 assert page.get_by_label('Review limit · minutes').input_value()=='75'
@@ -309,6 +314,8 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 assert page.get_by_label('Review limit · minutes').input_value()=='150'
                 screen('options');click('Cancel')
                 click('Local files');page.locator('.pr-row').filter(has_text=doc.name).get_by_title('Queue AI review').click()
+                page.locator('.review-custom summary').click()
+                page.get_by_role('radio',name='Deep',exact=True).check()
                 page.get_by_label('Specialist').select_option('performance');click('Queue review')
                 page.get_by_text('Run PowerReviewer',exact=True).wait_for(state='detached')
                 page.locator('.sidebar button',has_text='Review queue').click();page.locator('.job').first.wait_for();screen('queue')
@@ -970,7 +977,7 @@ def main():
                     assert latest['state'] not in ['cancelled','failed'],latest
                     time.sleep(.15)
                 else:raise AssertionError(latest)
-                assert latest['assignment']['agent']=='performance'
+                assert latest['assignment']['agent']=='performance' and latest['assignment']['depth']=='deep'
             settings=d.request('init')['settings']
             d.request('settings', settings={**settings,'concurrency':2})
             jobs=[d.request('enqueue',assignment=dict(address=a,title='Concurrent',mode='report')) for a in (url,doc['address'])]
