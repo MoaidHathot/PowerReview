@@ -3,11 +3,22 @@ using System.Collections.Concurrent;
 namespace PowerReviewer.Strategies;
 
 public sealed record ThreadCheck(int ThreadId, FollowUpOutcome Outcome, ThreadAction Action,
-    string Reason, double Confidence, string[] Evidence, string? Reply = null);
+    string Reason, double Confidence, string[] Evidence, string? Reply = null, ThreadCitation[]? Citations = null)
+{
+    public IEnumerable<ThreadCitation> References() => Evidence.Select(id => new ThreadCitation(id)).Concat(Citations ?? []);
+}
 public sealed record ThreadChecks(ThreadCheck[] Checks);
+internal sealed record CitationRepair(int ThreadId, ThreadCitation[] Citations);
+internal sealed record CitationRepairs(CitationRepair[] Repairs);
 
 public sealed partial class VerifiedReview
 {
+    private static ReviewPart[] DiscussionParts(Subject subject, Location[] locations, int maxInputChars) =>
+        Limited(subject.Parts.Where(p => p.Unavailable == null && p.Excluded == null &&
+            locations.Any(t => t.Resource == p.Location.Resource || string.IsNullOrEmpty(t.Resource)))
+            .OrderBy(p => locations.Min(t => p.Location.Resource != t.Resource ? long.MaxValue :
+                Math.Abs((long)(p.Location.Start ?? 0) - (t.Start ?? 0)))), maxInputChars / 3);
+
     private async Task<ThreadJudgment[]> ReviewThreadsAsync(ReviewContext context, PersonalThread[] threads,
         ConcurrentQueue<string> limits, CancellationToken ct)
     {
@@ -17,13 +28,9 @@ public sealed partial class VerifiedReview
         {
             ct.ThrowIfCancellationRequested();
             var key = "my-threads:" + ReviewJson.Hash(batch)[..16];
-            var fileParts = context.Subject.Parts.Where(p => p.Unavailable == null && p.Excluded == null &&
-                batch.Any(t => t.Location.Resource == p.Location.Resource || string.IsNullOrEmpty(t.Location.Resource)))
-                .OrderBy(p => batch.Min(t => p.Location.Resource != t.Location.Resource ? long.MaxValue :
-                    Math.Abs((long)(p.Location.Start ?? 0) - (t.Location.Start ?? 0))));
-            var parts = Limited(fileParts, context.Budget.MaxInputChars / 3);
-            var valid = parts.Select(p => p.Id).ToHashSet();
+            var parts = DiscussionParts(context.Subject, batch.Select(t => t.Location).ToArray(), context.Budget.MaxInputChars);
             var checks = new Dictionary<int, ThreadCheck>();
+            var proofs = new Dictionary<int, CheckedCitations>();
             bool restricted = false;
             try
             {
@@ -33,28 +40,66 @@ public sealed partial class VerifiedReview
                     Compare my request, the author's response and the actual implementation. Read pinned code where necessary.
                     A status change or author assurance is not proof. Identify partial fixes, regressions, bad tradeoffs,
                     unanswered objections and new issues caused by the fix. Cite current part or source evidence IDs.
+                    In evidence use exact IDs only, for example ["p6"]. Put locations ONLY in citations, for example
+                    [{"id":"p6","file":"src/App.cs","lines":"105,139-147","side":"right"}]. Do not cite a part_list.
+                    Include a source for the discussion's file. If proof is unavailable, explain what is missing.
                     Choose addressed, partially_addressed, still_applies, regressed, obsolete, or needs_human.
                     Request reopen on a resolved issue that remains, reply for an incorrect or incomplete answer,
                     resolve on a verified fix, close for an obsolete request, like only for a helpful correct response,
                     or none. Include a concise respectful proposed reply for reply or reopen. Omit redundant responses.
                     For ambiguous or missing proof use needs_human and none. Do not issue commands or publish anything.
-                    """, new {
-                    iteration = context.Subject.Metadata.GetValueOrDefault("iteration"), parts,
-                    threads = batch.Select(t => new { threadId = t.Id, t.Location, t.OriginalIteration, t.State,
-                        messages = t.Messages.Take(1).Concat(t.Messages.Where(m => m.Mine).TakeLast(1)).Concat(t.Messages.TakeLast(6))
-                            .DistinctBy(m => m.Id).OrderBy(m => m.Id).Select(m => m with { Body = ChangeMap.Clip(m.Body, 900) }) })
-                }, ct, validate: x => x.Checks.Length == batch.Length && x.Checks.All(v => v != null &&
-                    v.Confidence is >= 0 and <= 1 && !string.IsNullOrWhiteSpace(v.Reason) && v.Evidence.All(e=>e!=null)) &&
-                    x.Checks.Select(v=>v.ThreadId).ToHashSet().SetEquals(batch.Select(t=>t.Id)), toolLimit: 4,
-                    reserveAgents: context.Budget.MaxAgents > 4 ? 1 : 0);
-                restricted = response.Private;
-                foreach (var id in response.Evidence)
+                    """, new
                 {
-                    var e = context.Run.GetEvidence(id);
-                    if (e.Tool is "source_read" or "source_search" or "part_read" or "experiment") valid.Add(id);
-                    if (e.Tool == "part_read" && e.Result.Version == context.Subject.Snapshot) valid.Add(e.Result.Source);
+                    iteration = context.Subject.Metadata.GetValueOrDefault("iteration"),
+                    parts,
+                    threads = batch.Select(t => new
+                    {
+                        threadId = t.Id,
+                        t.Location,
+                        t.OriginalIteration,
+                        t.State,
+                        messages = t.Messages.Take(1).Concat(t.Messages.Where(m => m.Mine).TakeLast(1)).Concat(t.Messages.TakeLast(6))
+                            .DistinctBy(m => m.Id).OrderBy(m => m.Id).Select(m => m with { Body = ChangeMap.Clip(m.Body, 900) })
+                    })
+                }, ct, validate: x => x.Checks.Length == batch.Length && x.Checks.All(v => v != null &&
+                    v.Confidence is >= 0 and <= 1 && !string.IsNullOrWhiteSpace(v.Reason) && v.Evidence.All(e => e != null)) &&
+                    x.Checks.Select(v => v.ThreadId).ToHashSet().SetEquals(batch.Select(t => t.Id)), toolLimit: 4,
+                    reserveAgents: context.Budget.MaxAgents > 4 ? 1 : 0);
+                var reads = response.Evidence.Select(context.Run.GetEvidence).ToArray();
+                var sources = new ThreadEvidence(context.Subject, parts, reads);
+                restricted = response.Private || sources.Restricted;
+                checks = response.Value.Checks.ToDictionary(c => c.ThreadId);
+                foreach (var thread in batch)
+                    proofs[thread.Id] = sources.Check(thread.Location, checks[thread.Id].References());
+                var invalid = batch.Where(t => proofs[t.Id].Issue is not (null or "missing") &&
+                    checks[t.Id].Confidence >= _settings.MinimumConfidence).ToArray();
+                if (invalid.Length > 0 && context.Options.Retries > 0)
+                {
+                    // One bounded repair, scoped to malformed references. It cannot
+                    // substitute a new verdict or introduce another source.
+                    try
+                    {
+                        var repair = await context.AskAsync<CitationRepairs>("citations:" + key, "followup", Boundary + "\n" +
+                            "Repair only the citations of these checks. Cite exact supplied IDs, with file, side and absolute lines separately. " +
+                            "Use an empty citations list if no supplied source supports the stated reason. Never invent supporting evidence.",
+                            new
+                            {
+                                parts,
+                                reads = reads.Where(e => e.Tool is "source_read" or "part_read" or "source_search")
+                                .Select(e => new { e.Id, e.Result.Source, text = ChangeMap.Clip(e.Result.Content, 3000) }),
+                                threads = invalid.Select(t => new { threadId = t.Id, t.Location, checks[t.Id].Reason, error = proofs[t.Id].Issue })
+                            },
+                            ct, tools: false, validate: r => r.Repairs.All(c => c != null && invalid.Any(t => t.Id == c.ThreadId)) &&
+                                r.Repairs.DistinctBy(c => c.ThreadId).Count() == r.Repairs.Length, reserveAgents: 1);
+                        foreach (var item in repair.Value.Repairs)
+                        {
+                            var corrected = sources.Check(invalid.Single(t => t.Id == item.ThreadId).Location, item.Citations);
+                            if (corrected.Issue == null) proofs[item.ThreadId] = corrected;
+                        }
+                    }
+                    catch (Exception e) when (!ct.IsCancellationRequested && (Recoverable(e) || e is IOException))
+                    { context.Emit("citation_repair_unavailable", key); }
                 }
-                checks = response.Value.Checks.ToDictionary(c=>c.ThreadId);
             }
             catch (Exception ex) when (Recoverable(ex)) { limits.Enqueue($"{key}: {Limitation(ex)}"); }
 
@@ -63,14 +108,12 @@ public sealed partial class VerifiedReview
                 var check = checks.GetValueOrDefault(thread.Id);
                 var last = thread.Messages.Last();
                 var subject = ChangeMap.Clip(thread.Messages.Last(m => m.Mine).Body, 220);
-                var cited = check?.Evidence.Where(valid.Contains).Distinct().ToArray() ?? [];
-                var reliable = check != null && check.Confidence >= _settings.MinimumConfidence && cited.Length > 0 &&
-                    check.Evidence.All(valid.Contains) && (string.IsNullOrEmpty(thread.Location.Resource) ||
-                    cited.Any(id => parts.Any(p => p.Id == id && p.Location.Resource == thread.Location.Resource) || responseId(id)));
-                bool responseId(string id) => id.Length == 64 && id.All(char.IsAsciiHexDigit);
+                var proof = proofs.GetValueOrDefault(thread.Id);
+                var issue = check == null || proof == null ? "incomplete" : proof.Issue ??
+                    (check.Confidence < _settings.MinimumConfidence ? "low_confidence" : null);
+                var reliable = issue == null;
                 var outcome = reliable ? check!.Outcome : FollowUpOutcome.NeedsHuman;
-                var reason = check == null ? "Reassessment could not finish. Check this thread manually." :
-                    reliable ? check.Reason : "Insufficient current evidence. " + check.Reason;
+                var reason = check?.Reason ?? "The review stopped before this discussion could be assessed.";
                 var unresolved = outcome is FollowUpOutcome.StillApplies or FollowUpOutcome.Regressed or FollowUpOutcome.PartiallyAddressed;
                 var reply = check?.Reply is { Length: > 0 and <= 4000 } text && Plain(text) && !text.Contains("@<") ? text : null;
                 var action = restricted || thread.Pending || !reliable ? ThreadAction.None : check!.Action switch
@@ -82,9 +125,9 @@ public sealed partial class VerifiedReview
                     ThreadAction.Like when outcome == FollowUpOutcome.Addressed && !last.Mine && !last.Liked => ThreadAction.Like,
                     _ => ThreadAction.None
                 };
-                results.Add(new(thread.Id,thread.Version,thread.State,thread.Location,thread.OriginalIteration,subject,outcome,
-                    reason,check?.Confidence ?? 0,cited,action,action is ThreadAction.Reply or ThreadAction.Reopen ? reply : null,
-                    last.Mine ? null : last.Id, restricted));
+                results.Add(new(thread.Id, thread.Version, thread.State, thread.Location, thread.OriginalIteration, subject, outcome,
+                    reason, check?.Confidence ?? 0, proof?.Ids ?? [], action, action is ThreadAction.Reply or ThreadAction.Reopen ? reply : null,
+                    last.Mine ? null : last.Id, restricted, proof?.Citations, issue));
             }
         }
         return results.ToArray();
@@ -92,7 +135,7 @@ public sealed partial class VerifiedReview
 
     private static IEnumerable<Draft> ThreadDrafts(ThreadJudgment[] judgments)
     {
-        foreach (var j in judgments.Where(j => j.Action != ThreadAction.None && !j.Private))
+        foreach (var j in judgments.Where(j => j.Action != ThreadAction.None && !j.Private && j.EvidenceIssue == null && !j.Revalidated))
         {
             var key = "thread:" + j.ThreadId;
             if (j.Action != ThreadAction.Reply)

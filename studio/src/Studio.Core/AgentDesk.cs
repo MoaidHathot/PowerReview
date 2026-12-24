@@ -129,11 +129,18 @@ public sealed partial class StudioDesk
 
     private object Runs(string url)
     {
+        var current = ReviewService.ComparisonId(Session(url));
+        var assessed = new HashSet<int>();
         return StoredReviews().Where(r => SameSubject(r.Address, url)).Select(review =>
         {
             var run = review.Run;
             var h = review.Header;
             var report = run.Completed ? run.Report : null;
+            // Discuss follows the newest assessment per thread, regardless of
+            // which older or independent report is being inspected in Agent.
+            ThreadJudgment[]? judgments = null;
+            if (report?.Version == current && report.ThreadReviews is {Length:>0} checks && checks.Any(c=>!assessed.Contains(c.ThreadId)))
+                judgments = _api.DisplayReport(run,report).ThreadReviews?.Where(t=>assessed.Add(t.ThreadId)).ToArray();
             var origins = new Dictionary<string, object>();
             if (report != null)
             {
@@ -147,7 +154,7 @@ public sealed partial class StudioDesk
             }
             return new { h.Id, h.Reviewer, h.Started, h.Request.Independent, h.Request.Profile, h.Request.Parent,
                 iteration = run.HasSubject ? run.Subject.Metadata.GetValueOrDefault("iteration") : null,
-                completed = report != null, running = report == null && run.Running, origins, report?.Summary };
+                completed = report != null, running = report == null && run.Running, origins, report?.Summary, report?.Version, judgments };
         }).ToArray();
     }
 

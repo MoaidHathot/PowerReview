@@ -61,7 +61,7 @@ internal static class Protocol
                     case "list": result = api.Store.List().Select(h => new { h.Id, h.Started, h.Reviewer, h.Request.Target }); break;
                     case "status": result = api.Store.Open(Run()).Status; break;
                     case "events": result = api.Store.Open(Run()).Events(args.TryGetProperty("after", out var after) ? after.GetInt32() : 0).Take(250).ToArray(); break;
-                    case "report": result = api.Store.Open(Run()).Report; break;
+                    case "report": result = api.DisplayReport(api.Store.Open(Run())); break;
                     case "workbench": result = api.Workbench(Run()); break;
                     case "baseline": result = api.Baseline(args.Optional("profile"), args.Optional("url")); break;
                     case "ratings": result = api.Store.Open(Run()).Ratings; break;

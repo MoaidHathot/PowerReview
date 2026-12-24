@@ -83,7 +83,7 @@ internal static class Program
             case "serve": await Protocol.ServeAsync(api, ct); return null;
             case "list": return store.List().Where(h => cli["url"] == null || h.Request.Target.Address == cli["url"])
                 .Select(h => new { h.Id, h.Request.Target, h.Started, h.Reviewer, h.Request.Profile, follow_up = h.Request.Question != null }).ToArray();
-            case "show": return store.Open(Run()).Report;
+            case "show": return api.DisplayReport(store.Open(Run()));
             case "workbench": return api.Workbench(Run());
             case "baseline": return api.Baseline(cli["profile"], cli["url"]);
             case "rate": return store.Open(Run()).Rate(cli.Require("finding"),

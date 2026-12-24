@@ -17,6 +17,8 @@ public sealed class PersonalThreadTests : IReviewPublisher, IReviewModule, IAgen
     private ReviewSession _session = null!;
     private PullRequestModule _publisher = null!;
     private bool _missing;
+    private bool _repair;
+    private int _repairs;
     private bool _large;
     private Action<TimeSpan>? _wait;
     public IDisposable ObserveWaits(Action<TimeSpan> credit)
@@ -54,6 +56,13 @@ public sealed class PersonalThreadTests : IReviewPublisher, IReviewModule, IAgen
                 "Guard " + i,"Negative",new string('x',1800) + i,"Failure","Check",Severity.High,"guard",_where,["p1"])).ToArray() : [];
             return Task.FromResult(new AgentResponse(ReviewJson.Write(new Inspection("Checked", ["p1"], issues))));
         }
+        if (assignment.Id.StartsWith("citations:", StringComparison.Ordinal))
+        {
+            _repairs++;
+            Assert.Empty(assignment.Tools);
+            return Task.FromResult(new AgentResponse(ReviewJson.Write(new CitationRepairs(_repair ?
+                [new CitationRepair(1,[new("p1", "Order.cs", "3", "right")])] : []))));
+        }
         Assert.Contains("Changed it.", assignment.Input);
         using var doc = JsonDocument.Parse(assignment.Input);
         var answers = doc.RootElement.GetProperty("threads").EnumerateArray().Select(t =>
@@ -68,18 +77,20 @@ public sealed class PersonalThreadTests : IReviewPublisher, IReviewModule, IAgen
                 _ => (FollowUpOutcome.StillApplies, ThreadAction.Reply)
             };
             return new ThreadCheck(id, outcome, action, "Compared the updated guard.",.99,
-                [_missing ? "other-snapshot" : "p1"], "Negative quantities still pass.");
+                [_missing || _repair && id == 1 ? "other-snapshot" : "p1: Order.cs:3"], "Negative quantities still pass.");
         });
         return Task.FromResult(new AgentResponse(ReviewJson.Write(new ThreadChecks(answers.ToArray()))));
     }
 
     [Theory]
-    [InlineData(false,false)]
-    [InlineData(true,false)]
-    [InlineData(false,true)]
-    public async Task ManualFeedbackIsReassessedAndOnlySupportedDecisionsBecomeUnapprovedDrafts(bool missing, bool large)
+    [InlineData(false,false,false)]
+    [InlineData(true,false,false)]
+    [InlineData(false,false,true)]
+    [InlineData(false,true,false)]
+    public async Task ManualFeedbackIsReassessedAndOnlySupportedDecisionsBecomeUnapprovedDrafts(bool missing, bool large, bool repair)
     {
         _missing = missing;
+        _repair = repair;
         _large = large;
         var config = new PowerReviewConfig { DataDir = _root };
         var sessions = new SessionStore(config);
@@ -113,10 +124,17 @@ public sealed class PersonalThreadTests : IReviewPublisher, IReviewModule, IAgen
         Assert.Equal(ThreadStatus.Fixed,state.Threads.Items[0].Status);
         if (missing)
         {
-            Assert.All(report.ThreadReviews,t=>Assert.Equal(FollowUpOutcome.NeedsHuman,t.Outcome));
+            Assert.Equal(2,_repairs);
+            Assert.All(report.ThreadReviews,t=>{
+                Assert.Equal(FollowUpOutcome.NeedsHuman,t.Outcome);
+                Assert.Equal("invalid_citation", t.EvidenceIssue);
+                Assert.Equal(ThreadAction.None,t.Action);
+            });
             Assert.Empty(state.DraftOperations);
             return;
         }
+        Assert.Equal(repair ? 1 : 0,_repairs);
+        Assert.All(report.ThreadReviews,t=>Assert.Equal(["p1"],t.Evidence));
         Assert.Equal(6,state.DraftOperations.Count);
         Assert.All(state.DraftOperations.Values, d=>{ Assert.Equal(DraftStatus.Draft,d.Status); Assert.True(d.IsAiAuthored); Assert.NotNull(d.DiscussionVersion); });
         Assert.Contains(state.DraftOperations.Values,d=>d.ThreadId==1 && d.ToThreadStatus==ThreadStatus.Active);

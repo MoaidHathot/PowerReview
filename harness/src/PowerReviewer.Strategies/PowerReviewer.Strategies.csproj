@@ -7,5 +7,6 @@
     <ProjectReference Include="../PowerReview.Harness/PowerReview.Harness.csproj" />
     <ProjectReference Include="../PowerReview.Harness.Articles/PowerReview.Harness.Articles.csproj" />
     <Using Include="PowerReview.Harness" />
+    <InternalsVisibleTo Include="PowerReviewer.Tests" />
   </ItemGroup>
 </Project>

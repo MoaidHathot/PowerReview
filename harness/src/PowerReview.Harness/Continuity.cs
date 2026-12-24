@@ -4,9 +4,11 @@ public sealed record ThreadMessage(int Id, string Author, bool Mine, string Body
 public sealed record PersonalThread(int Id, Location Location, int? OriginalIteration, string State, bool Active,
     string Version, ThreadMessage[] Messages, bool Pending);
 public enum ThreadAction { None, Reply, Reopen, Resolve, Close, Like }
+public sealed record ThreadCitation(string Id, string? File = null, string? Lines = null, string? Side = null);
 public sealed record ThreadJudgment(int ThreadId, string ThreadVersion, string ThreadState, Location Location,
     int? OriginalIteration, string Subject, FollowUpOutcome Outcome, string Reason, double Confidence,
-    string[] Evidence, ThreadAction Action, string? Reply, int? TargetComment, bool Private = false);
+    string[] Evidence, ThreadAction Action, string? Reply, int? TargetComment, bool Private = false,
+    ThreadCitation[]? Citations = null, string? EvidenceIssue = null, bool Revalidated = false);
 
 // Observed state and reviewer judgments deliberately use different contracts.
 public sealed record PriorReview(string RunId, string Version, string Snapshot, string Conclusion,

@@ -17,6 +17,14 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
             r.Request.Question == null && (profile == null || r.Request.Profile == profile) &&
             (address == null || r.Request.Target.Address == address)).Select(r => Store.Open(r.Id)));
 
+    public ReviewReport DisplayReport(ReviewRun run, ReviewReport? report = null)
+    {
+        var stored = report ?? run.Report;
+        if (stored.ThreadReviews is not {Length:>0}) return stored;
+        var profile = config.Profiles?.GetValueOrDefault(run.Header.Request.Profile);
+        return VerifiedReview.RecheckSaved(run, stored, profile?.Strategy, (profile?.Budget ?? new()).MaxInputChars);
+    }
+
     public object Workbench(string id)
     {
         var run = Store.Open(id);
@@ -26,7 +34,7 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
         return new
         {
             status = run.Status, subject.Title, subject.Metadata, subject.Version, subject.Snapshot,
-            report = run.Completed ? run.Report : null, run.Ratings,
+            report = run.Completed ? DisplayReport(run) : null, run.Ratings,
             locations = subject.Parts.ToDictionary(p => p.Id, p => p.Location),
             activity = run.Events().Where(e => e.Kind is "role" or "interrupted" or "retry" or "retry_without_tools" or "recovered_without_tools" or "tool_limit").ToArray(),
             history = run.History?.Reviews,

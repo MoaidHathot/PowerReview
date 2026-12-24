@@ -73,7 +73,8 @@ public sealed partial class PullRequestModule
             if (draft.ThreadAction is { } action)
             {
                 var judgment = report.ThreadReviews?.SingleOrDefault(t=>t.ThreadId==thread);
-                if (judgment == null || judgment.Private || judgment.Evidence.Length == 0 || judgment.Action == ThreadAction.None ||
+                if (judgment == null || judgment.Private || judgment.Revalidated || judgment.EvidenceIssue != null ||
+                    judgment.Evidence.Length == 0 || judgment.Action == ThreadAction.None ||
                     judgment.Outcome == FollowUpOutcome.NeedsHuman || string.IsNullOrEmpty(judgment.ThreadVersion) ||
                     !(action == judgment.Action || action == ThreadAction.Reply && judgment.Action == ThreadAction.Reopen) ||
                     (action == ThreadAction.Reply ? judgment.Reply : judgment.Reason) != draft.Body ||

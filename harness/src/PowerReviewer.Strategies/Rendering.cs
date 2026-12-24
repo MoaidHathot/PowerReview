@@ -98,8 +98,13 @@ public static class ReportRenderer
             foreach (var thread in report.ThreadReviews)
             {
                 body.AppendLine($"### Thread #{thread.ThreadId} · {thread.ThreadState} → {thread.Outcome}")
-                    .AppendLine(thread.Subject).AppendLine(thread.Reason)
+                    .AppendLine(thread.Subject);
+                if (thread.EvidenceIssue != null) body.AppendLine("Assessment issue: " + thread.EvidenceIssue.Replace('_',' '));
+                else if (thread.Revalidated) body.AppendLine("Citations rechecked against the saved snapshot.");
+                body.AppendLine(thread.Reason)
                     .AppendLine($"Recommendation: {thread.Action} · Evidence: {string.Join(", ", thread.Evidence)}");
+                foreach (var cite in thread.Citations ?? [])
+                    if (cite.Lines != null) body.AppendLine($"- {cite.Id}: {cite.File}:{cite.Lines}");
                 if (thread.Reply != null) body.AppendLine(thread.Reply);
             }
         }
