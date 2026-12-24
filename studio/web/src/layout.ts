@@ -1,0 +1,135 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { api, report, type Mode, type View } from './api'
+import type { Surface } from './annotations'
+
+export const layouts = {
+  mixed: 'Mixed',
+  sidebar: 'Sidebar',
+  inline: 'Inline',
+  floating: 'Floating',
+  markers: 'Markers only',
+}
+export type Placement = { surface: Surface | 'panel'; group?: string[] }
+export type Point = [number, number]
+export type BookmarkPosition = { line: number; bottom: boolean; left?: number }
+type Deck = {
+  inline?: Record<string, Placement>
+  floats?: Record<string, Point>
+  stack?: string[]
+  stackPosition?: Point
+  minimized?: string[]
+  replies?: Record<string, boolean>
+}
+type Reader = { mode?: Mode; wrap?: boolean; hidden?: boolean }
+type Panes = {
+  layout?: keyof typeof layouts
+  fileOnly?: boolean
+  left?: boolean
+  right?: boolean
+  width?: number
+  treeWidth?: number
+}
+type Review = {
+  file?: string
+  files?: Record<string, string>
+  readers?: Record<string, Reader>
+  decks?: Record<string, Deck>
+  positions?: Record<string, BookmarkPosition>
+}
+export type Layout = { panes: Panes; review: Review }
+
+declare global {
+  interface Window {
+    studioArrangement?: () => Layout & { url: string }
+  }
+}
+
+// Presentation is separate from the revisioned review session. Only identifiers,
+// preferences and coordinates are stored; never source, draft or comment bodies.
+export function useReviewLayout(url: string, view: View, from?: number, to?: number) {
+  const [panes, setPanes] = useState<Panes>(view.layout?.panes ?? {})
+  const [review, setReview] = useState<Review>(view.layout?.review ?? {})
+  const positions = useRef<Record<string, BookmarkPosition>>({ ...review.positions })
+  const latest = useRef({ review, panes })
+  const timer = useRef<number | undefined>(undefined)
+  const snapshot = useCallback(() => {
+    const { panes, review } = latest.current
+    return { url, panes, review: { ...review, positions: positions.current } }
+  }, [url])
+  const save = useCallback(() => {
+    if (timer.current === undefined) return
+    window.clearTimeout(timer.current)
+    timer.current = undefined
+    api('arrange', snapshot()).catch(report)
+  }, [snapshot])
+  const schedule = useCallback(() => {
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(save, 200)
+  }, [save])
+  useLayoutEffect(() => {
+    if (latest.current.review !== review || latest.current.panes !== panes) {
+      latest.current = { review, panes }
+      schedule()
+    }
+  }, [review, panes, schedule])
+  useLayoutEffect(() => {
+    // WebView2 can be disposed before pagehide on Alt+F4. The native host reads
+    // the last snapshot before disposing the web view and workspace.
+    window.studioArrangement = snapshot
+    window.addEventListener('pagehide', save)
+    window.addEventListener('blur', save)
+    return () => {
+      delete window.studioArrangement
+      window.removeEventListener('pagehide', save)
+      window.removeEventListener('blur', save)
+      save()
+    }
+  }, [save, snapshot])
+  const destination = to || (view.capabilities?.remote && view.session.iteration.id) || view.comparison
+  const comparison = JSON.stringify([from || 0, destination])
+  const file = review.files?.[comparison] ?? review.file ?? ''
+  const layout = panes.layout ?? 'mixed'
+  const keyFor = (path: string) => JSON.stringify([from || 0, destination, path])
+  const key = keyFor(file)
+  const reader = review.readers?.[key] ?? {}
+  function updateReader(patch: Reader, path = file) {
+    const k = keyFor(path)
+    setReview((old) => ({ ...old, readers: { ...old.readers, [k]: { ...old.readers?.[k], ...patch } } }))
+  }
+  function cards(panel: string, runId?: string) {
+    const scope = JSON.stringify([key, panel === 'Agent' ? runId || 'agent' : 'discuss', layout])
+    const deck = review.decks?.[scope] ?? {}
+    const update = (change: Partial<Deck> | ((old: Deck) => Deck)) =>
+      setReview((prev) => {
+        const old = prev.decks?.[scope] ?? {}
+        const next = typeof change === 'function' ? change(old) : { ...old, ...change }
+        return { ...prev, decks: { ...prev.decks, [scope]: next } }
+      })
+    return { deck, update }
+  }
+  const remember = useCallback(
+    (position: BookmarkPosition) => {
+      positions.current[key] = position
+      schedule()
+    },
+    [key, schedule],
+  )
+  return {
+    panes,
+    layout,
+    options: (change: Panes) => setPanes((old) => ({ ...old, ...change })),
+    cards,
+    reader,
+    updateReader,
+    file,
+    choose: (file: string) =>
+      setReview((old) => ({
+        ...old,
+        file: from || to ? old.file : file,
+        files: { ...old.files, [comparison]: file },
+      })),
+    key,
+    initialPosition: positions.current[key],
+    remember,
+  }
+}

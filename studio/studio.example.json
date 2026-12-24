@@ -5,6 +5,8 @@
   "refresh_minutes": 5,
   "discussion_seconds": 60,
   "metadata_seconds": 180,
+  "comment_layout": "mixed",
+  "current_file_only": false,
   "concurrency": 2,
   "theme": "light",
   "repositories": {},

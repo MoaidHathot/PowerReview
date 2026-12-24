@@ -88,6 +88,8 @@ export type Settings = {
 }
 export type Defaults = Partial<Settings> & {
   workspace?: string
+  comment_layout?: keyof typeof import('./layout').layouts
+  current_file_only?: boolean
   reviewer_config?: string
   open_code_config?: string
   repositories?: Record<string, string>
@@ -315,6 +317,7 @@ export type Diff = { path: string; left: Side; right: Side; iteration?: number; 
 type Side = { text: string | null; missing: boolean; binary: boolean; revision: string; path: string }
 export type Comment = {
   id: string
+  atOrigin?: boolean
   authorKind?: 'you' | 'person' | 'reviewer' | 'external_ai' | 'automation' | 'system' | 'unknown'
   ordinal?: number
   kind: 'thread' | 'draft' | 'finding'
@@ -357,6 +360,7 @@ export type Chat = {
 }
 export type View = {
   session: any
+  layout?: import('./layout').Layout
   reportId?: string
   document: boolean
   capabilities?: any

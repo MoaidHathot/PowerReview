@@ -41,6 +41,7 @@ import {
 } from './annotations'
 import { useReadingPosition } from './reading-position'
 import { FileFind } from './file-find'
+import type { BookmarkPosition } from './layout'
 import { languageOf } from './snippets'
 ;(globalThis as any).MonacoEnvironment = { getWorker: () => new Worker('./worker.js', { type: 'module' }) }
 export const bytes = (s: string) => new TextEncoder().encode(s).length
@@ -61,11 +62,13 @@ type Props = {
   mode: Mode
   comments: Comment[]
   onSelect: (s?: Anchor) => void
-  onMarker: (id: string, surface: Surface) => void
+  onMarker: (id: string, surface: Surface, group?: string[]) => void
   onCreate?: (anchor: Anchor) => void
   onHover: (ids: string[]) => void
   hovered: string[]
-  thread?: InlineThread
+  threads: InlineThread[]
+  initialPosition?: BookmarkPosition
+  remember: (value: BookmarkPosition) => void
   jump: boolean
   jumped: () => void
   tools?: ReactNode
@@ -87,7 +90,9 @@ export function Editor({
   onCreate,
   onHover,
   hovered,
-  thread,
+  threads,
+  initialPosition,
+  remember,
   jump,
   jumped,
   tools,
@@ -134,11 +139,17 @@ export function Editor({
     }
   }, [mode])
   const source = useMemo(() => text(diff.right.text), [diff.right.text])
-  const markdown = /\.(md|markdown|mdown|mkd)$/i.test(diff.path)
-  const raw = markdown && !combined && code ? edit.current.right : undefined
-  useReadingPosition(markdown ? source : '', raw, mode === 'both' || mode === 'preview' ? paper : null)
-  const surface =
-    mode === 'preview' || (mode === 'both' && thread?.surface === 'preview') ? 'preview' : 'source'
+  const originalSource = useMemo(() => text(diff.left.text), [diff.left.text])
+  const raw = code ? (edit.current.right ?? edit.current.left) : undefined
+  useReadingPosition(
+    diff.right.missing && !combined ? originalSource : source,
+    raw,
+    mode === 'both' || mode === 'preview' ? paper : null,
+    initialPosition,
+    remember,
+  )
+  const inPreview = (thread: InlineThread) =>
+    mode === 'preview' || (mode === 'both' && thread.surface === 'preview')
   const layout = combined ? mode : code ? 'single' : 'paper'
   useEffect(() => {
     if (!box.current || !code) return
@@ -163,7 +174,7 @@ export function Editor({
     monaco.editor.setTheme('studio')
     const language = languageOf(diff.path)
     const right = monaco.editor.createModel(source, language)
-    const left = monaco.editor.createModel(text(diff.left.text), language)
+    const left = monaco.editor.createModel(originalSource, language)
     const common: monaco.editor.IStandaloneEditorConstructionOptions = {
       automaticLayout: true,
       readOnly: true,
@@ -366,7 +377,12 @@ export function Editor({
           e.preventDefault()
           e.stopPropagation()
         }
-        button.onclick = () => latest.current.onMarker(first.id, 'source')
+        button.onclick = () =>
+          latest.current.onMarker(
+            first.id,
+            'source',
+            group.map((c) => c.id),
+          )
         button.onmouseenter = () => latest.current.onHover(group.map((c) => c.id))
         const marker = glyph(button, first.id, () => line)
         pane.addGlyphMarginWidget(marker)
@@ -382,7 +398,7 @@ export function Editor({
     const groups = Object.entries(edit.current).map(([side, pane]) => {
       const m = pane.getModel()!
       const marked = comments.filter(
-        (c) => !c.stale && c.side === side && c.start && c.start <= m.getLineCount(),
+        (c) => (!c.stale || c.atOrigin) && c.side === side && c.start && c.start <= m.getLineCount(),
       )
       return pane.createDecorationsCollection(
         marked.map((c) => {
@@ -410,12 +426,36 @@ export function Editor({
     return () => groups.forEach((d) => d.clear())
   }, [comments, focus, hovered, epoch])
   useEffect(() => {
-    if (jump && focus?.start && !focus.stale && !thread && code) {
-      const e = edit.current[focus.side]
-      e?.revealLineInCenterIfOutsideViewport(focus.start)
-      if (e) jumped()
-    }
-  }, [jump, focus?.id, epoch])
+    if (
+      !epoch ||
+      !jump ||
+      !focus?.start ||
+      (focus.stale && !focus.atOrigin) ||
+      !code ||
+      focus.file !== diff.path
+    )
+      return
+    const pane = edit.current[focus.side],
+      model = pane?.getModel(),
+      line = focus.start
+    if (!model || line > model.getLineCount()) return
+    const end = Math.min(model.getLineCount(), focus.end || line)
+    const range = new monaco.Range(
+      line,
+      focus.col_start ? utf16(model.getLineContent(line), focus.col_start) + 1 : 1,
+      end,
+      focus.col_end ? utf16(model.getLineContent(end), focus.col_end) + 1 : model.getLineMaxColumn(end),
+    )
+    // Wait for the target model, its diff alignment and restored view zones.
+    const frame = requestAnimationFrame(() => {
+      if (pane.getModel() !== model) return
+      if (end - line > pane.getLayoutInfo().height / 24)
+        pane.revealLineNearTop(line, monaco.editor.ScrollType.Immediate)
+      else pane.revealRangeInCenter(range, monaco.editor.ScrollType.Immediate)
+      jumped()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [jump, focus?.id, epoch, diff, code])
   useEffect(() => {
     if (!selection || (selection.origin !== 'preview' && selection.col_start)) return
     const pane = edit.current[selection.side],
@@ -478,14 +518,14 @@ export function Editor({
           onCreate={onCreate}
           hovered={hovered}
           onHover={onHover}
-          thread={surface === 'preview' ? thread : undefined}
+          threads={threads.filter(inPreview)}
           focus={focus}
           onMarker={onMarker}
         />
       )}
-      {surface === 'source' && thread && edit.current[thread.side] && (
-        <CodeThread pane={edit.current[thread.side]} thread={thread} />
-      )}
+      {threads
+        .filter((t) => !inPreview(t))
+        .map((t) => edit.current[t.side] && <CodeThread key={t.id} pane={edit.current[t.side]} thread={t} />)}
       {selection && tools && (
         <SelectionTools
           locate={location.current}

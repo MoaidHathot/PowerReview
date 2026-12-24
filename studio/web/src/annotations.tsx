@@ -1,10 +1,35 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 import type { Anchor, Comment } from './api'
 import { Bot, Cog, Info, UserRound, UserRoundCheck, Sparkles, CircleHelp } from 'lucide-react'
 
 export type Surface = 'source' | 'preview'
-export type InlineThread = { id: string; side: string; line: number; surface: Surface; body: ReactNode }
+export type InlineThread = {
+  id: string
+  side: string
+  line: number
+  surface: Surface
+  body: ReactNode
+  reveal?: boolean
+}
+// Allocate space for every anchor, but defer expensive Markdown/Monaco content
+// until the card approaches the viewport. Never evict an in-progress editor.
+export function InlineBody({ thread }: { thread: InlineThread }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [ready, render] = useState(!!thread.reveal)
+  useLayoutEffect(() => {
+    if (!ref.current || ready) return
+    const observer = new IntersectionObserver(
+      (rows) => {
+        if (rows.some((r) => r.isIntersecting)) render(true)
+      },
+      { rootMargin: '620px' },
+    )
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [ready])
+  return ready || thread.reveal ? <>{thread.body}</> : <div ref={ref} className="thread-placeholder" />
+}
 export type Locate = () => { x: number; top: number; bottom: number; above?: boolean } | undefined
 export const lines = (c: Pick<Comment, 'start' | 'end'>) =>
   c.start ? `L${c.start}${c.end && c.end !== c.start ? `–${c.end}` : ''}` : ''
@@ -140,7 +165,7 @@ export function CodeThread({ pane, thread }: { pane: editor.ICodeEditor; thread:
     if (!model) return
     const line = Math.min(model.getLineCount(), thread.line)
     let zoneId = '',
-      reveal = true,
+      reveal = thread.reveal,
       frame = 0
     function layout() {
       const bounds = parent.getBoundingClientRect(),
@@ -213,7 +238,7 @@ export function CodeThread({ pane, thread }: { pane: editor.ICodeEditor; thread:
         pane.setScrollTop(pane.getScrollTop() + event.deltaY)
       }}
     >
-      {thread.body}
+      <InlineBody thread={thread} />
     </div>
   )
 }

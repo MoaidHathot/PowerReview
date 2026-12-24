@@ -61,7 +61,8 @@ import { Avatar, Modal, Empty, Loading } from './ui'
 import { Confirm, type QueueTarget } from './dialogs'
 import { Editor } from './editor'
 import { Card, Composer, commentsFor, type CardActions, type CardMemory, type Write } from './discussions'
-import { annotationTitle, lines, tone, type InlineThread, type Surface } from './annotations'
+import { annotationTitle, lines, tone, authorKind, type InlineThread, type Surface } from './annotations'
+import { layouts, useReviewLayout, type Point } from './layout'
 import { Markdown } from './markdown'
 import { Assistant, ProofDialog, type Proof } from './assistant'
 import { Submission } from './publication'
@@ -113,6 +114,9 @@ function of(md: string) {
   return /\.(md|markdown|mdown|mdx)$/i.test(md)
 }
 const fileDir = (path: string) => path.substring(0, path.lastIndexOf('/')) || '/'
+const normalized = (path?: string) => path?.replaceAll('\\', '/').replace(/^(?:\.\/|\/)+/, '')
+const compareLines = (a: Comment, b: Comment) =>
+  (a.start || 0) - (b.start || 0) || a.side.localeCompare(b.side) || a.id.localeCompare(b.id)
 
 export default function Cockpit({
   url,
@@ -129,37 +133,39 @@ export default function Cockpit({
 }: Props) {
   const [view, setView] = useState<View>(initial),
     [error, fail] = useState(''),
-    [file, fileSet] = useState(''),
-    [diff, pair] = useState<Diff>(),
+    [loaded, pair] = useState<{ key: string; diff: Diff }>(),
     [diffError, broke] = useState('')
   const [history, iterations] = useState<any[]>([]),
     [from, base] = useState<number>(),
     [to, dest] = useState<number>(),
     [historicalFiles, setChanges] = useState<any[]>()
-  const [positions, setPositions] = useState<any[]>(),
-    [width, setWidth] = useState<number>(),
-    [treeWidth, setTreeWidth] = useState<number>()
-  const [mode, display] = useState<Mode>('split'),
-    [wrap, wrapping] = useState(false),
-    [hidden, fold] = useState(false),
-    [left, tree] = useState(true),
-    [right, inspect] = useState(true)
+  const [positions, setPositions] = useState<any[]>()
+  const presentation = useReviewLayout(url, view, from, to)
+  const diff = loaded?.key === presentation.key ? loaded.diff : undefined
+  const { file, layout, panes, reader, options, updateReader } = presentation
+  const { width, treeWidth, left = true, right = true, fileOnly = false } = panes
+  const {
+    mode = of(file) ? 'both' : initial.document ? 'code' : 'split',
+    wrap = of(file) || initial.document,
+    hidden = false,
+  } = reader
+  const inspect = (right: boolean) => options({ right }),
+    tree = (left: boolean) => options({ left }),
+    only = (fileOnly: boolean) => options({ fileOnly })
+  const [authors, showAuthors] = useState('Everyone')
   const [panel, tab] = useState(initial.reportId ? 'Agent' : 'Discuss'),
     [filter, filterBy] = useState('All'),
-    [fileOnly, only] = useState(false),
     [selection, select] = useState<Anchor>(),
     [creating, compose] = useState(false)
   const [chosen, focus] = useState(''),
-    [floats, position] = useState<Record<string, [number, number]>>({}),
     [text, search] = useState(''),
     [collapsed, toggle] = useState<string[]>([])
   const [fileFilter, filterFiles] = useState('All')
-  const [inline, expand] = useState<{ id: string; surface: Surface; group?: string[] }>()
+  const [reveal, showInline] = useState<string>()
   const [hovered, highlight] = useState<string[]>([])
-  const [minimized, minimize] = useState<Set<string>>(new Set())
-  const [stack, stackCards] = useState<string[]>([])
   const directory = useDirectory(view)
   const [jump, requestJump] = useState<string>()
+  const [original, openOriginal] = useState<{ id: string; iteration: number; file: string }>()
   const sourceHover = useRef(false)
   const hoverTimer = useRef<number | undefined>(undefined)
   const edits = useRef(new Map<string, CardMemory>())
@@ -189,16 +195,34 @@ export default function Cockpit({
     pickRun(initial.reportId)
     tab('Agent')
     inspect(true)
-    position({})
     focus('')
   }, [initial])
   const historic = !!to && to !== s?.iteration.id,
     compare = !!from || historic
   const files: any[] = compare ? historicalFiles || [] : s?.files || []
+  const paths = useMemo(() => {
+    const aliases = new Map<string, string>()
+    const order = new Map<string, number>()
+    for (const f of files) {
+      const old = normalized(f.original_path)
+      if (old) aliases.set(old, f.path)
+    }
+    // A new file at a previous name takes precedence over a rename alias.
+    for (const f of files) {
+      aliases.set(normalized(f.path)!, f.path)
+      order.set(f.path, order.size)
+    }
+    return {
+      resolve: (path?: string) => aliases.get(normalized(path) || ''),
+      index: (path?: string) => order.get(path || '') ?? Infinity,
+    }
+  }, [files])
   const selectedRun = chosenRun
     ? runs.find((r) => r.id === chosenRun)
     : runs.find((r) => r.completed) || runs[0]
   const runId = selectedRun?.id
+  const { deck, update } = presentation.cards(panel, runId)
+  const minimized = new Set(deck.minimized ?? [])
   const progressJob = (panel === 'Agent' && runId && jobs.find((job) => job.run === runId)) || latest
   const acknowledged = useRef<string>('')
   useEffect(() => {
@@ -289,9 +313,9 @@ export default function Cockpit({
   useEffect(() => {
     setPositions(undefined)
     setChanges(undefined)
-    position({})
+    requestJump(undefined)
     focus('')
-    expand(undefined)
+    showInline(undefined)
     highlight([])
     select(undefined)
     compose(false)
@@ -321,8 +345,19 @@ export default function Cockpit({
   }, [from, to, s?.iteration.source_commit, s?.iteration.target_commit])
   useEffect(() => {
     if (!s || (compare && !historicalFiles)) return
+    if (original && original.iteration === to && historicalFiles) {
+      const target = paths.resolve(original.file)
+      if (target) {
+        choose(target)
+        updateReader({ mode: 'split', hidden: false }, target)
+        focus(original.id)
+        requestJump(original.id)
+      } else notify('The original path is unavailable in this comparison.')
+      openOriginal(undefined)
+      return
+    }
     if (!files.some((f) => f.path === file)) choose(files[0]?.path || '')
-  }, [s?.iteration.source_commit, historicalFiles, compare])
+  }, [s?.iteration.source_commit, historicalFiles, compare, original, to, file])
   const available = files.some((f) => f.path === file)
   useEffect(() => {
     pair(undefined)
@@ -333,7 +368,7 @@ export default function Cockpit({
     compose(false)
     api<Diff>('diff', { url, file, from, to })
       .then((d) => {
-        if (live) pair(d)
+        if (live) pair({ key: presentation.key, diff: d })
       })
       .catch((e) => {
         if (live) broke(e.message)
@@ -341,18 +376,17 @@ export default function Cockpit({
     return () => {
       live = false
     }
-  }, [url, file, from, to, available, s?.iteration.source_commit, s?.iteration.target_commit])
+  }, [url, file, from, to, available, presentation.key, s?.iteration.source_commit, s?.iteration.target_commit])
   function choose(path: string) {
-    stackCards([])
-    fileSet(path)
+    if (path === file) return
+    presentation.choose(path)
+    pair(undefined)
     focus('')
-    expand(undefined)
+    showInline(undefined)
+    requestJump(undefined)
     highlight([])
     select(undefined)
     compose(false)
-    position({})
-    display(of(path) ? 'both' : doc ? 'code' : 'split')
-    wrapping(of(path) || doc)
   }
   const comments = useMemo<Comment[]>(() => {
     const all = commentsFor(view, compare ? positions : undefined, to)
@@ -363,6 +397,14 @@ export default function Cockpit({
           links.set(origin.draft, { finding, run: r.id, roles: origin.roles, profile: r.profile })
       }
     for (const item of all) {
+      if (item.kind === 'draft' && item.raw.thread_id && !item.file) {
+        // Reply/status drafts point at an existing thread, not a new Azure anchor.
+        const thread = all.find((c) => c.id === `thread:${item.raw.thread_id}`)
+        if (thread && !thread.stale) {
+          const { file, side, start, end, col_start, col_end } = thread
+          Object.assign(item, { file, side, start, end, col_start, col_end })
+        }
+      }
       const key = item.kind === 'draft' ? item.id : item.draftId
       if (!key) continue
       const op = s.draft_operations[key]
@@ -402,56 +444,168 @@ export default function Cockpit({
   )
   const drafts = comments.filter((c) => c.kind === 'draft'),
     pending = drafts.filter((c) => c.status === 'pending')
-  const toDisplay = panel === 'Agent' ? findings : comments
+  function originalIteration(c: Comment): number | undefined {
+    if (doc) return
+    const n =
+      c.kind === 'finding'
+        ? Number(selectedRun?.iteration)
+        : c.kind === 'thread'
+          ? c.raw.tracking?.original_iteration
+          : c.raw.anchor?.iteration ||
+            history.find((i) => i.source_commit && i.source_commit === c.raw.reviewed_commit)?.id
+    return n > 0 && n < s.iteration.id && history.some((i) => i.id === n) ? n : undefined
+  }
+  const toDisplay = useMemo(
+    () =>
+      (panel === 'Agent' ? findings : comments).map((c) => {
+        const path =
+          c.kind === 'draft' && historic && originalIteration(c) === to ? c.raw.anchor?.file || c.file : c.file
+        const atOrigin = c.kind !== 'thread' && historic && !from && originalIteration(c) === to
+        return { ...c, file: paths.resolve(path) || normalized(path), atOrigin }
+      }),
+    [panel, findings, comments, paths, historic, from, to, history, selectedRun?.iteration],
+  )
   const inFile = useMemo(
     () =>
       toDisplay
         .filter((c) => {
-          if (c.file !== file || c.stale || !c.start) return false
+          if (c.file !== file || !c.start) return false
+          if (c.atOrigin) return true
+          if (c.stale) return false
           if (c.kind === 'thread') return !compare || !!positions
           if (historic) return false
           return c.side !== 'left' || (c.raw.base_iteration || undefined) === from
         })
-        .sort(
-          (a, b) => (a.start || 0) - (b.start || 0) || a.side.localeCompare(b.side) || a.id.localeCompare(b.id),
-        )
+        .sort(compareLines)
         .map((c, i) => ({ ...c, ordinal: i + 1 })),
     [toDisplay, file, historic, from, positions, compare],
   )
   const byId = useMemo(() => new Map(inFile.map((c) => [c.id, c])), [inFile])
-  const focused = byId.get(chosen)
-  const expanded = inline && byId.get(inline.id)
-  const visible = toDisplay.filter(
-    (c) =>
-      (!fileOnly || c.file === file) &&
-      (filter === 'All' ||
-        (filter === 'Drafts' && c.kind === 'draft') ||
-        (filter === 'To me' && c.toMe) ||
-        (filter === 'Other replies' && c.unread && !c.toMe) ||
-        (filter === 'Resolved' && closed.includes(c.status)) ||
-        (filter === 'My threads' && c.kind === 'thread' && c.mine) ||
-        (filter === 'My comments' &&
-          (c.kind === 'draft'
-            ? !c.ai && ['comment', 'reply'].includes(c.raw.operation_type)
-            : c.kind === 'thread' &&
-              c.raw.comments.some(
-                (m: any) =>
-                  !m.is_deleted &&
-                  s.local_identity?.id &&
-                  m.author.id?.toLowerCase() === s.local_identity.id.toLowerCase(),
-              ))) ||
-        (filter === 'My resolved' && c.mine && closed.includes(c.status)) ||
-        (filter === 'Won’t fix' && c.status === 'wont_fix') ||
-        (filter === 'Unresolved' && ['active', 'pending'].includes(c.status) && c.kind === 'thread') ||
-        (filter === 'Approved' && c.status === 'pending' && c.kind === 'draft')),
+  const matchesAuthor = (c: Comment) => {
+    const kind = authorKind(c)
+    if (authors === 'People') return kind === 'you' || kind === 'person'
+    if (authors === 'AI') return kind === 'reviewer' || kind === 'external_ai'
+    if (authors === 'PowerReviewer') return kind === 'reviewer'
+    if (authors === 'External AI') return kind === 'external_ai'
+    if (authors === 'You') return kind === 'you'
+    if (authors === 'Automation') return kind === 'automation' || kind === 'system'
+    return authors === 'Everyone' || kind === 'unknown'
+  }
+  const filtered = useMemo(
+    () =>
+      toDisplay
+        .filter(
+          (c) =>
+            matchesAuthor(c) &&
+            (filter === 'All' ||
+              (filter === 'Drafts' && c.kind === 'draft') ||
+              (filter === 'To me' && c.toMe) ||
+              (filter === 'Other replies' && c.unread && !c.toMe) ||
+              (filter === 'Resolved' && closed.includes(c.status)) ||
+              (filter === 'My threads' && c.kind === 'thread' && c.mine) ||
+              (filter === 'My comments' &&
+                (c.kind === 'draft'
+                  ? !c.ai && ['comment', 'reply'].includes(c.raw.operation_type)
+                  : c.kind === 'thread' &&
+                    c.raw.comments.some(
+                      (m: any) =>
+                        !m.is_deleted &&
+                        s.local_identity?.id &&
+                        m.author.id?.toLowerCase() === s.local_identity.id.toLowerCase(),
+                    ))) ||
+              (filter === 'My resolved' && c.mine && closed.includes(c.status)) ||
+              (filter === 'Won’t fix' && c.status === 'wont_fix') ||
+              (filter === 'Unresolved' && ['active', 'pending'].includes(c.status) && c.kind === 'thread') ||
+              (filter === 'Approved' && c.status === 'pending' && c.kind === 'draft')),
+          // Navigation must keep the same order after a jump changes the selected file.
+          // Otherwise Next can loop over the first two files and strand later comments.
+        )
+        .sort(
+          (a, b) =>
+            paths.index(a.file) - paths.index(b.file) || (a.file && a.file === b.file ? compareLines(a, b) : 0),
+        ),
+    [toDisplay, paths, authors, filter, s.local_identity?.id],
   )
-  // Keep current-file cards in the same order as their numbered line anchors.
-  visible.sort((a, b) => (byId.get(a.id)?.ordinal ?? Infinity) - (byId.get(b.id)?.ordinal ?? Infinity))
+  const currentFile = filtered.filter((c) => c.file === file)
+  const visible = fileOnly ? currentFile : filtered
+  const visibleIds = new Set(visible.map((c) => c.id))
+  const eligible = useMemo(() => {
+    const ids = new Set(filtered.map((c) => c.id))
+    return inFile.filter((c) => ids.has(c.id))
+  }, [inFile, filtered])
+  const counts = useMemo(() => {
+    const all = new Map<string, number>()
+    for (const c of filtered) if (c.file) all.set(c.file, (all.get(c.file) ?? 0) + 1)
+    return all
+  }, [filtered])
+  const agentNotes = panel === 'Agent' && ['Everyone', 'AI', 'PowerReviewer'].includes(authors)
+  const fileThreads =
+    fileOnly && agentNotes
+      ? new Set(
+          comments.filter((c) => c.kind === 'thread' && paths.resolve(c.file) === file).map((c) => c.raw.id),
+        )
+      : undefined
+  const showDecisions =
+    agentNotes && board?.report?.thread_reviews?.some((r: any) => !fileThreads || fileThreads.has(r.thread_id))
+  const focused = visibleIds.has(chosen) ? byId.get(chosen) : undefined
+  const reviewed = new Set<string>(s.review.reviewed_files)
+  const changed = new Set<string>(s.review.changed_since_review)
+  const floats = Object.fromEntries(Object.entries(deck.floats || {}).filter(([id]) => visibleIds.has(id)))
+  const stacked = deck.stack ?? (layout === 'floating' ? toDisplay.map((c) => c.id) : [])
+  const stack = stacked.filter((id) => visibleIds.has(id) && !floats[id])
+  const onPage = eligible.filter((c) => {
+    if (floats[c.id] || stack.includes(c.id) || (c.side === 'left' && mode !== 'split' && !diff?.right.missing))
+      return false
+    const choice = deck.inline?.[c.id]?.surface
+    return choice ? choice !== 'panel' : layout === 'inline'
+  })
+  const expandedIds = new Set(onPage.map((c) => c.id))
+  function minimize(id: string, value: boolean) {
+    const next = new Set(minimized)
+    if (value) next.add(id)
+    else next.delete(id)
+    update({ minimized: [...next] })
+  }
+  function placeAll(inline: boolean) {
+    const targets = inline ? eligible : visible
+    if (inline && targets.some((c) => c.side === 'left') && !diff?.right.missing)
+      updateReader({ mode: 'split' })
+    showInline(undefined)
+    const ids = new Set(targets.map((c) => c.id))
+    update((old) => {
+      const floats = { ...old.floats },
+        places = { ...old.inline }
+      for (const id of ids) {
+        delete floats[id]
+        if (inline) places[id] = { surface: mode === 'preview' ? 'preview' : 'source' }
+        else delete places[id]
+      }
+      const rest = stacked.filter((id) => !ids.has(id))
+      return {
+        ...old,
+        floats,
+        inline: places,
+        stack: inline ? rest : [...rest, ...ids],
+        minimized: inline ? old.minimized?.filter((id) => !ids.has(id)) : old.minimized,
+      }
+    })
+  }
+  function dock(id: string) {
+    update((old) => {
+      const locations = { ...old.floats }
+      delete locations[id]
+      return {
+        ...old,
+        floats: locations,
+        stack: stacked.filter((k) => k !== id),
+        inline: { ...old.inline, [id]: { surface: 'panel' } },
+      }
+    })
+  }
   function selectPanel(name: string) {
     if (name !== panel) {
-      stackCards([])
-      expand(undefined)
-      position({})
+      showInline(undefined)
+      showAuthors('Everyone')
       highlight([])
       focus('')
     }
@@ -472,23 +626,82 @@ export default function Cockpit({
     })
   }
   function navigate(c: Comment) {
-    expand(undefined)
-    if (c.file && !files.some((f) => f.path === c.file))
-      notify('This path is not part of the selected comparison.')
-    else if (c.file && c.file !== file) choose(c.file)
-    if (c.side === 'left' && mode !== 'split' && !diff?.right.missing) display('split')
-    focus(c.id)
-    requestJump(c.id)
-    inspect(true)
-    requestAnimationFrame(() =>
-      document.querySelector(`[data-comment="${CSS.escape(c.id)}"]`)?.scrollIntoView({ block: 'nearest' }),
-    )
+    // Selecting an old or file-level card must still advance traversal, even if
+    // this comparison has no line to reveal for it.
+    const selectCard = (jumpToSource: boolean) => {
+      focus(c.id)
+      highlight([])
+      requestJump(jumpToSource && c.start ? c.id : undefined)
+      inspect(true)
+      requestAnimationFrame(() => {
+        const card = document.querySelector(`[data-comment="${CSS.escape(c.id)}"]`)
+        if (!card?.closest('.inline-thread')) card?.scrollIntoView({ block: 'nearest' })
+        document.querySelector('.file.chosen')?.scrollIntoView({ block: 'nearest' })
+      })
+    }
+    if (c.file) {
+      const target = paths.resolve(c.file)
+      if (c.stale && !c.atOrigin) {
+        selectCard(false)
+        notify(
+          originalIteration(c)
+            ? 'Use Open original iteration to see the earlier source.'
+            : 'The original comparison for this annotation is unavailable.',
+        )
+        return
+      }
+      if (!target) {
+        selectCard(false)
+        notify('This path is not part of the selected comparison.')
+        return
+      }
+      choose(target)
+      if (c.side === 'left') updateReader({ mode: 'split', hidden: false }, target)
+      else if (c.start) updateReader({ hidden: false }, target)
+      if (text && !target.toLowerCase().includes(text.toLowerCase())) search('')
+      if (
+        (fileFilter === 'Unreviewed' && reviewed.has(target)) ||
+        (fileFilter === 'Changed' && !changed.has(target))
+      )
+        filterFiles('All')
+      if (collapsed.includes(fileDir(target))) toggle((old) => old.filter((dir) => dir !== fileDir(target)))
+    }
+    selectCard(true)
   }
   function next(direction: number) {
     if (!visible.length) return
     const i = visible.findIndex((c) => c.id === chosen)
-    navigate(visible[i < 0 ? 0 : (i + direction + visible.length) % visible.length])
+    const start = currentFile.length ? currentFile : visible
+    navigate(
+      i < 0
+        ? direction > 0
+          ? start[0]
+          : start[start.length - 1]
+        : visible[(i + direction + visible.length) % visible.length],
+    )
   }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (
+        !e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        creating ||
+        chat ||
+        panel === 'Details' ||
+        !['ArrowUp', 'ArrowDown'].includes(e.key) ||
+        document.querySelector('dialog[open]') ||
+        (e.target as HTMLElement).closest?.('textarea:not(.inputarea),input,select')
+      )
+        return
+      e.preventDefault()
+      e.stopPropagation()
+      next(e.key === 'ArrowUp' ? -1 : 1)
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  })
   function hover(ids: string[], scroll = true) {
     // Monaco dispatches its leave event after React may already have entered
     // the other pane. Only the surface that set a highlight can clear it.
@@ -507,28 +720,48 @@ export default function Cockpit({
       if (row.top < bounds.top || row.top >= bounds.bottom - 38) list.scrollTop += row.top - bounds.top - 8
     }, 120)
   }
-  function marker(id: string, surface: Surface = mode === 'preview' ? 'preview' : 'source', group?: string[]) {
+  function marker(
+    id: string,
+    surface: Surface = mode === 'preview' ? 'preview' : 'source',
+    group?: string[],
+    replace?: string,
+  ) {
     if (creating) return
     const c = inFile.find((c) => c.id === id)
     if (!c?.start) return
-    if (inline?.id === id) {
-      expand(undefined)
+    if (layout === 'sidebar' && !expandedIds.has(id) && !replace && group !== undefined) {
+      if (panel === 'Details') tab('Discuss')
+      ask(undefined)
+      minimize(id, false)
+      navigate(c)
+      return
+    }
+    if (expandedIds.has(id)) {
+      dock(id)
       highlight([])
       return
     }
-    if (c.side === 'left' && mode !== 'split' && !diff?.right.missing) display('split')
+    if (c.side === 'left' && mode !== 'split' && !diff?.right.missing) updateReader({ mode: 'split' })
     if (panel === 'Details') tab('Discuss')
-    if (floats[id] || stack.includes(id)) detach(c, -1, -1)
-    minimize((old) => {
-      const updated = new Set(old)
-      updated.delete(id)
-      return updated
+    update((old) => {
+      const locations = { ...old.floats }
+      delete locations[id]
+      const places = { ...old.inline, [id]: { surface, group } }
+      if (replace) places[replace] = { surface: 'panel' }
+      return {
+        ...old,
+        floats: locations,
+        stack: stacked.filter((k) => k !== id),
+        minimized: (old.minimized ?? []).filter((k) => k !== id),
+        inline: places,
+      }
     })
     ask(undefined)
     select(undefined)
-    filterBy('All')
+    if (!visibleIds.has(c.id)) filterBy('All')
+    if (!matchesAuthor(c)) showAuthors('Everyone')
     focus(id)
-    expand({ id, surface, group })
+    showInline(id)
     hover([id])
   }
   async function refresh() {
@@ -559,7 +792,8 @@ export default function Cockpit({
       if (['create', 'reply', 'state', 'reaction', 'reanchor', 'restore'].includes(action)) {
         selectPanel('Discuss')
         if (action !== 'create') filterBy('Drafts')
-        only(false)
+        showAuthors('Everyone')
+        if (action !== 'create' || !args.file) only(false)
         focus(result.id)
         if (action === 'state' || action === 'reaction')
           notify('Saved as a draft. Approve and submit to apply on Azure.')
@@ -571,11 +805,7 @@ export default function Cockpit({
       }
       if (action === 'delete') {
         notify('Draft discarded')
-        position((old) => {
-          const next = { ...old }
-          delete next[result.id]
-          return next
-        })
+        dock(result.id)
       }
       return true
     } catch (e) {
@@ -600,17 +830,23 @@ export default function Cockpit({
     if (c.run) showProof({ run: c.run, finding: id })
   }
   function detach(c: Comment, x: number, y: number) {
-    stackCards((old) => old.filter((id) => id !== c.id))
-    if (inline?.id === c.id) expand(undefined)
-    position((old) => {
-      const v = { ...old }
+    if (x === -1 && y === -1) {
+      dock(c.id)
+      return
+    }
+    update((old) => {
+      const v = { ...old.floats }
       delete v[c.id]
-      if (x !== -1 || y !== -1)
-        v[c.id] = [
-          Math.min(window.innerWidth - 348, Math.max(6, x)),
-          Math.min(window.innerHeight - 145, Math.max(98, y)),
-        ]
-      return v
+      v[c.id] = [
+        Math.max(0, Math.min(1, x / Math.max(1, window.innerWidth - 348))),
+        Math.max(0, Math.min(1, (y - 98) / Math.max(1, window.innerHeight - 243))),
+      ]
+      return {
+        ...old,
+        floats: v,
+        stack: stacked.filter((id) => id !== c.id),
+        inline: { ...old.inline, [c.id]: { surface: 'panel' } },
+      }
     })
   }
   async function markRead(thread: number, through: number) {
@@ -619,14 +855,26 @@ export default function Cockpit({
   }
   const [grading, grade] = useState<Comment>()
   const actions: CardActions = {
+    historic: (c) => {
+      const iteration = originalIteration(c)
+      if (!iteration || !c.file) {
+        notify('Original iteration unavailable.')
+        return
+      }
+      openOriginal({
+        id: c.id,
+        iteration,
+        file: c.raw.tracking?.original_path || c.raw.anchor?.file || c.raw.file_path || c.file,
+      })
+      if (to !== iteration || from) setChanges(undefined)
+      base(undefined)
+      dest(iteration)
+    },
+    originalIteration,
     collapsed: minimized,
-    minimize: (id, value) =>
-      minimize((old) => {
-        const updated = new Set(old)
-        if (value) updated.add(id)
-        else updated.delete(id)
-        return updated
-      }),
+    minimize,
+    replies: deck.replies ?? {},
+    setReplies: (id, value) => update((old) => ({ ...old, replies: { ...old.replies, [id]: value } })),
     mineOnly: filter === 'My comments',
     memory: edits.current,
     inline: (c) => marker(c.id),
@@ -662,9 +910,7 @@ export default function Cockpit({
       </Empty>
     )
   if (!s || !view) return <Loading text="Reading workspace…" />
-  const reviewed = new Set<string>(s.review.reviewed_files),
-    changed = new Set<string>(s.review.changed_since_review),
-    title = pr.title,
+  const title = pr.title,
     repository = s.provider.repository
   const done = s.files.filter((f: any) => reviewed.has(f.path)).length
   const previousReview = changed.has(file) && s.review.checkpoints?.[file]?.iteration
@@ -712,12 +958,11 @@ export default function Cockpit({
   function create(current?: Anchor) {
     if (creating) return
     composing.current = {}
-    expand(undefined)
     focus('')
     select(current)
     compose(true)
     if (!current?.start) selectPanel('Discuss')
-    only(false)
+    if (!current?.file) only(false)
   }
   const composer = creating && (
     <Composer
@@ -733,27 +978,32 @@ export default function Cockpit({
       local={doc}
     />
   )
-  let thread: InlineThread | undefined
+  const threads: InlineThread[] = []
   if (creating && selection) {
-    thread = {
+    threads.push({
       id: 'compose',
       line: selection.end,
       side: selection.side,
       surface: selection.origin || 'source',
       body: composer,
-    }
-  } else if (expanded?.start && inline) {
-    const same = inFile.filter(
-      (c) => inline.group?.includes(c.id) || (c.start === expanded.start && c.side === expanded.side),
+      reveal: true,
+    })
+  }
+  for (const expanded of onPage) {
+    const inline = deck.inline?.[expanded.id]
+    const surface = inline?.surface === 'preview' || mode === 'preview' ? 'preview' : 'source'
+    const same = eligible.filter(
+      (c) => inline?.group?.includes(c.id) || (c.start === expanded.start && c.side === expanded.side),
     )
-    thread = {
+    threads.push({
       id: expanded.id,
       side: expanded.side,
-      line: expanded.end || expanded.start,
-      surface: inline.surface,
+      line: expanded.end || expanded.start!,
+      surface,
+      reveal: reveal === expanded.id,
       body: (
         <>
-          {same.length > 1 && (
+          {same.length > 1 && same.filter((c) => expandedIds.has(c.id)).length === 1 && (
             <div className="thread-switch">
               On this line{' '}
               {same.map((c) => (
@@ -761,17 +1011,23 @@ export default function Cockpit({
                   key={c.id}
                   className={c.id === expanded.id ? 'on' : ''}
                   title={annotationTitle(c)}
-                  onClick={() => marker(c.id, inline.surface, inline.group)}
+                  onClick={() => marker(c.id, surface, inline?.group, expanded.id)}
                 >
                   {c.ordinal}
                 </button>
               ))}
             </div>
           )}
-          <Card key={expanded.id} comment={expanded} actions={actions} selected inline />
+          <Card
+            key={expanded.id}
+            comment={expanded}
+            actions={actions}
+            selected={chosen === expanded.id}
+            inline
+          />
         </>
       ),
-    }
+    })
   }
   const grouped = new Map<string, any[]>()
   for (const f of files.filter((x) => x.path.toLowerCase().includes(text.toLowerCase()))) {
@@ -803,6 +1059,26 @@ export default function Cockpit({
         <Sparkles />
       </button>
     </div>
+  )
+  const arrows = (
+    <>
+      <button
+        className="icon"
+        disabled={!visible.length}
+        title="Previous comment · Alt+Up"
+        onClick={() => next(-1)}
+      >
+        <ArrowUp />
+      </button>
+      <button
+        className="icon"
+        disabled={!visible.length}
+        title="Next comment · Alt+Down"
+        onClick={() => next(1)}
+      >
+        <ArrowDown />
+      </button>
+    </>
   )
   const cockpit = (
     <main className="cockpit">
@@ -922,6 +1198,7 @@ export default function Cockpit({
             const target = comments.find((c) => c.id === `thread:${id}`)
             if (target) {
               selectPanel('Discuss')
+              showAuthors('Everyone')
               only(false)
               navigate(target)
             } else notify('Return to the latest comparison to view this discussion.')
@@ -932,7 +1209,7 @@ export default function Cockpit({
       <div className={'workspace ' + (!left ? 'no-left ' : '') + (!right ? 'no-right' : '')}>
         {left && (
           <aside className="explorer" style={{ width: treeWidth }}>
-            <ResizeBar side="left" resize={setTreeWidth} />
+            <ResizeBar side="left" resize={(treeWidth) => options({ treeWidth })} />
             <div className="section-heading">
               <b>{doc ? 'Document' : 'Changes'}</b>
               <span className="count">{files.length}</span>
@@ -1035,7 +1312,7 @@ export default function Cockpit({
                   )}
                   {!collapsed.includes(dir) &&
                     items.map((f) => {
-                      const count = toDisplay.filter((c) => c.file === f.path).length
+                      const count = counts.get(f.path) ?? 0
                       return (
                         <div key={f.path} className={'file ' + (file === f.path ? 'chosen' : '')}>
                           {!doc && checkbox(f.path)}
@@ -1119,9 +1396,8 @@ export default function Cockpit({
                       title={label}
                       onClick={() => {
                         if (!creating) select(undefined)
-                        if (expanded?.side === 'left' && k !== 'split' && !diff?.right.missing)
-                          expand(undefined)
-                        display(k)
+                        showInline(undefined)
+                        updateReader({ mode: k })
                       }}
                     >
                       <Icon />
@@ -1134,7 +1410,7 @@ export default function Cockpit({
               <button
                 title="Fold unchanged lines"
                 className={'icon ' + (hidden ? 'purple' : '')}
-                onClick={() => fold(!hidden)}
+                onClick={() => updateReader({ hidden: !hidden })}
               >
                 <ChevronsUpDown />
               </button>
@@ -1142,7 +1418,7 @@ export default function Cockpit({
             <button
               title="Wrap lines"
               className={'icon ' + (wrap ? 'purple' : '')}
-              onClick={() => wrapping(!wrap)}
+              onClick={() => updateReader({ wrap: !wrap })}
             >
               <WrapText />
             </button>
@@ -1193,12 +1469,15 @@ export default function Cockpit({
               <Empty icon={FileText} title="No file selected">
                 Open a file from Changes.
               </Empty>
-            ) : diff ? (
+            ) : diff && diff.path === file ? (
               <Editor
+                key={presentation.key}
+                initialPosition={presentation.initialPosition}
+                remember={presentation.remember}
                 url={url}
                 diff={diff}
                 mode={mode}
-                comments={inFile}
+                comments={eligible}
                 selection={selection}
                 onSelect={(s) => {
                   if (!creating) select(s)
@@ -1207,7 +1486,7 @@ export default function Cockpit({
                 onCreate={historic || creating ? undefined : create}
                 onHover={hover}
                 hovered={hovered}
-                thread={thread}
+                threads={threads}
                 focus={focused}
                 jump={!!jump && jump === focused?.id}
                 jumped={() => requestJump(undefined)}
@@ -1287,7 +1566,7 @@ export default function Cockpit({
         </section>
         {right && (
           <aside className="inspector" style={{ width }}>
-            <ResizeBar side="right" resize={setWidth} />
+            <ResizeBar side="right" resize={(width) => options({ width })} />
             {menu}
             {chat ? (
               <Assistant
@@ -1429,27 +1708,30 @@ export default function Cockpit({
                         </div>
                       )}
                     {!!runs.length && (
-                      <select
-                        value={runId}
-                        aria-label="Review run"
-                        onChange={(e) => {
-                          pickRun(e.target.value)
-                          position({})
-                          focus('')
-                        }}
-                      >
-                        {runs.map((r) => (
-                          <option value={r.id} key={r.id}>
-                            {r.iteration ? `v${r.iteration} · ` : ''}
-                            {when(r.started)} · {r.reviewer} · {short(r.id)}
-                            {r.completed
-                              ? ''
-                              : r.running
-                                ? ' (running)'
-                                : ` (${pretty(jobs.find((j) => j.run === r.id)?.state || 'interrupted')})`}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="run-picker">
+                        <select
+                          value={runId}
+                          aria-label="Review run"
+                          onChange={(e) => {
+                            pickRun(e.target.value)
+                            showInline(undefined)
+                            focus('')
+                          }}
+                        >
+                          {runs.map((r) => (
+                            <option value={r.id} key={r.id}>
+                              {r.iteration ? `v${r.iteration} · ` : ''}
+                              {when(r.started)} · {r.reviewer} · {short(r.id)}
+                              {r.completed
+                                ? ''
+                                : r.running
+                                  ? ' (running)'
+                                  : ` (${pretty(jobs.find((j) => j.run === r.id)?.state || 'interrupted')})`}
+                            </option>
+                          ))}
+                        </select>
+                        {arrows}
+                      </div>
                     )}
                     {board?.report && (
                       <>
@@ -1507,17 +1789,8 @@ export default function Cockpit({
                         <option key={f}>{f}</option>
                       ))}
                     </select>
-                    <label className="check">
-                      <input type="checkbox" checked={fileOnly} onChange={(e) => only(e.target.checked)} />
-                      File
-                    </label>
                     <span className="grow" />
-                    <button className="icon" title="Previous comment" onClick={() => next(-1)}>
-                      <ArrowUp />
-                    </button>
-                    <button className="icon" title="Next comment" onClick={() => next(1)}>
-                      <ArrowDown />
-                    </button>
+                    {arrows}
                     <button
                       className="icon"
                       title="Add draft"
@@ -1528,38 +1801,102 @@ export default function Cockpit({
                     </button>
                   </div>
                 )}
-                {creating && !selection && composer}
-                {!!visible.length && (
-                  <div className="layout-buttons">
-                    <button onClick={() => minimize(new Set(visible.map((c) => c.id)))}>Minimize all</button>
-                    <button onClick={() => minimize(new Set())}>Expand all</button>
+                <div className="comment-scope">
+                  <div className="segmented">
                     <button
-                      title="Float all filtered comments in a movable stack"
-                      onClick={() => {
-                        position({})
-                        expand(undefined)
-                        stackCards(visible.map((c) => c.id))
-                      }}
+                      aria-pressed={!fileOnly}
+                      className={!fileOnly ? 'on' : ''}
+                      onClick={() => only(false)}
                     >
-                      Float all
+                      All files · {filtered.length}
                     </button>
-                    {!!(Object.keys(floats).length || stack.length) && (
-                      <button
-                        className="text-btn"
-                        onClick={() => {
-                          position({})
-                          stackCards([])
-                        }}
-                      >
-                        <RotateCcw />
-                        Reset layout
-                      </button>
-                    )}
+                    <button aria-pressed={fileOnly} className={fileOnly ? 'on' : ''} onClick={() => only(true)}>
+                      Current file · {currentFile.length}
+                    </button>
                   </div>
-                )}
+                  <select
+                    aria-label="Filter by author"
+                    value={authors}
+                    onChange={(e) => showAuthors(e.target.value)}
+                  >
+                    {[
+                      'Everyone',
+                      'People',
+                      'You',
+                      'AI',
+                      'PowerReviewer',
+                      'External AI',
+                      'Automation',
+                      'Unknown',
+                    ].map((name) => (
+                      <option key={name}>{name}</option>
+                    ))}
+                  </select>
+                </div>
+                {creating && !selection && composer}
+                <div className="layout-buttons">
+                  <select
+                    aria-label="Comment layout"
+                    title="Preferred comment layout"
+                    value={layout}
+                    onChange={(e) => {
+                      showInline(undefined)
+                      options({ layout: e.target.value as keyof typeof layouts })
+                    }}
+                  >
+                    {Object.entries(layouts).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  {!!visible.length && (
+                    <>
+                      <button
+                        onClick={() => update({ minimized: [...new Set([...minimized, ...visibleIds])] })}
+                      >
+                        Minimize all
+                      </button>
+                      <button
+                        onClick={() =>
+                          update({ minimized: [...minimized].filter((id) => !visibleIds.has(id)) })
+                        }
+                      >
+                        Expand all
+                      </button>
+                      <button
+                        title="Show all matching comments inline for the current file"
+                        disabled={!eligible.length}
+                        onClick={() => placeAll(true)}
+                      >
+                        Inline all
+                      </button>
+                      <button
+                        title="Float all filtered comments in a movable stack"
+                        onClick={() => placeAll(false)}
+                      >
+                        Float all
+                      </button>
+                      {!!Object.keys(deck).length && (
+                        <button
+                          className="text-btn"
+                          title="Restore the selected layout for this file and panel"
+                          onClick={() => {
+                            showInline(undefined)
+                            update(() => ({}))
+                          }}
+                        >
+                          <RotateCcw />
+                          Reset layout
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
                 <div className="scroll comments">
-                  {panel === 'Agent' && (
+                  {showDecisions && (
                     <ThreadDecisions
+                      fileThreads={fileThreads}
                       evidence={(evidence) => runId && showProof({ run: runId, evidence })}
                       report={board?.report}
                       comments={comments}
@@ -1571,15 +1908,19 @@ export default function Cockpit({
                       }}
                     />
                   )}
+                  {layout === 'markers' && (
+                    <p className="hint">Click a numbered marker to read its discussion.</p>
+                  )}
                   {visible.map((item) => {
                     const c = byId.get(item.id) ?? item
                     const away = floats[c.id] || stack.includes(c.id)
-                    return away || expanded?.id === c.id ? (
+                    if (layout === 'markers' && c.ordinal && !away && !expandedIds.has(c.id)) return null
+                    return away || expandedIds.has(c.id) ? (
                       <button
                         className={'pin-trail' + (hovered.includes(c.id) ? ' linked' : '')}
                         key={c.id}
                         data-tone={tone(c)}
-                        onClick={() => (away ? detach(c, -1, -1) : expand(undefined))}
+                        onClick={() => dock(c.id)}
                       >
                         <Grip />
                         {c.ordinal && `${c.ordinal} · `}
@@ -1589,7 +1930,8 @@ export default function Cockpit({
                       <Card key={c.id} comment={c} actions={actions} selected={c.id === chosen} />
                     )
                   })}
-                  {panel === 'Agent' &&
+                  {agentNotes &&
+                    !fileOnly &&
                     board?.report?.follow_ups?.map((f: any) => (
                       <div className="comment" key={f.previous}>
                         <small>
@@ -1602,7 +1944,21 @@ export default function Cockpit({
                     ))}
                   {!visible.length &&
                     !creating &&
-                    !(panel === 'Agent' && board?.report?.thread_reviews?.length) && (
+                    !showDecisions &&
+                    (toDisplay.length || (panel === 'Agent' && board?.report?.thread_reviews?.length) ? (
+                      <Empty icon={MessageSquare} title="No matches in this view">
+                        <button
+                          className="text-btn"
+                          onClick={() => {
+                            filterBy('All')
+                            showAuthors('Everyone')
+                            only(false)
+                          }}
+                        >
+                          Show all files and authors
+                        </button>
+                      </Empty>
+                    ) : (
                       <Empty
                         icon={panel === 'Agent' ? Bot : MessageSquare}
                         title={
@@ -1642,7 +1998,7 @@ export default function Cockpit({
                           'Select text or click a line number to start a conversation.'
                         )}
                       </Empty>
-                    )}
+                    ))}
                 </div>
                 <div className="inspector-footer">
                   <button className="outline fill" onClick={() => talk({ topic: 'review', title })}>
@@ -1655,14 +2011,20 @@ export default function Cockpit({
         )}
       </div>
       {!!stack.length && (
-        <FloatingStack close={() => stackCards([])}>
+        <FloatingStack
+          at={deck.stackPosition}
+          moved={(stackPosition) => update({ stackPosition })}
+          close={() => update({ stack: stacked.filter((id) => !visibleIds.has(id)) })}
+        >
           {stack.map((id) => {
             const c = byId.get(id) ?? toDisplay.find((c) => c.id === id)
             return c && <Card key={id} comment={c} actions={actions} selected={chosen === id} detached />
           })}
         </FloatingStack>
       )}
-      {Object.entries(floats).map(([id, [x, y]]) => {
+      {Object.entries(floats).map(([id, [rx, ry]]) => {
+        const x = Math.max(6, rx * (window.innerWidth - 348)),
+          y = 98 + ry * (window.innerHeight - 243)
         const c = byId.get(id) ?? toDisplay.find((c) => c.id === id)
         return (
           c && (
@@ -1672,7 +2034,8 @@ export default function Cockpit({
               style={{
                 left: `min(${x}px, 100vw - 350px)`,
                 top: `min(${y}px, 100vh - 135px)`,
-                maxHeight: `min(62vh, 100vh - ${Math.min(y, window.innerHeight - 135) + 8}px)`,
+                maxHeight: `min(62vh, max(127px, 100vh - ${y + 8}px))`,
+                maxWidth: `min(610px, max(340px, 100vw - ${x + 8}px))`,
               }}
             >
               <Trail id={id} x={x} y={y} color={tone(c)} />
@@ -1787,24 +2150,45 @@ function ResizeBar({ side, resize }: { side: 'left' | 'right'; resize: (w: numbe
   )
 }
 
-function FloatingStack({ close, children }: { close: () => void; children: React.ReactNode }) {
-  const [pos, move] = useState({ left: Math.max(6, window.innerWidth * 0.5 - 185), top: 145 })
+function FloatingStack({
+  close,
+  children,
+  at,
+  moved,
+}: {
+  close: () => void
+  children: React.ReactNode
+  at?: Point
+  moved: (point: Point) => void
+}) {
+  const pos = {
+    left: Math.min(window.innerWidth - 360, at?.[0] ?? Math.max(6, window.innerWidth * 0.5 - 185)),
+    top: Math.min(window.innerHeight - 120, at?.[1] ?? 145),
+  }
   const offset = useRef({ x: 0, y: 0 })
   return (
-    <section className="float-stack" style={pos}>
+    <section
+      className="float-stack"
+      style={{
+        left: `min(${pos.left}px, 100vw - 360px)`,
+        top: `min(${pos.top}px, 100vh - 155px)`,
+        maxHeight: `min(71vh, max(148px, 100vh - ${pos.top + 7}px))`,
+      }}
+    >
       <div
         className="stack-head"
         onPointerDown={(e) => {
           if ((e.target as HTMLElement).closest('button')) return
           e.currentTarget.setPointerCapture(e.pointerId)
-          offset.current = { x: e.clientX - pos.left, y: e.clientY - pos.top }
+          const bounds = e.currentTarget.parentElement!.getBoundingClientRect()
+          offset.current = { x: e.clientX - bounds.left, y: e.clientY - bounds.top }
         }}
         onPointerMove={(e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId))
-            move({
-              left: Math.min(window.innerWidth - 360, Math.max(0, e.clientX - offset.current.x)),
-              top: Math.min(window.innerHeight - 120, Math.max(46, e.clientY - offset.current.y)),
-            })
+            moved([
+              Math.min(window.innerWidth - 360, Math.max(0, e.clientX - offset.current.x)),
+              Math.min(window.innerHeight - 120, Math.max(46, e.clientY - offset.current.y)),
+            ])
         }}
       >
         <Grip /> Floating comments <span className="grow" />

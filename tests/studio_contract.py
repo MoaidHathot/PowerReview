@@ -233,6 +233,16 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 page.get_by_text('Responding as whole').wait_for()
                 page.locator('.inspector-tabs button',has_text='Agent').click()
                 page.get_by_text('Avoid the second pass',exact=True).wait_for()
+                page.get_by_role('button',name='Current file',exact=False).first.click()
+                page.locator('.comments .comment .card-title').first.click()
+                page.locator('.canvas.code .ai.focus-strip').first.wait_for()
+                click('Inline all');page.locator('.code-thread .card-title').first.wait_for()
+                screen('agent-current-file')
+                page.locator('.inspector-tabs button',has_text='Discuss').click()
+                assert not page.locator('.code-thread').count()
+                page.locator('.inspector-tabs button',has_text='Agent').click()
+                page.locator('.code-thread .card-title').first.wait_for()
+                click('Reset layout');page.get_by_role('button',name='All files',exact=False).first.click()
                 page.get_by_title('Close PR view').click()
                 click('Open review');page.get_by_placeholder('Paste a link or type #12345').fill('#4242')
                 click('Queue instead');page.get_by_text('Run PowerReviewer',exact=True).wait_for()
@@ -246,6 +256,10 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 page.get_by_text('Reset to profile limits',exact=False).click()
                 assert page.get_by_label('Per assignment · minutes').input_value()=='12'
                 page.get_by_label('Review profile').select_option('default')
+                assert page.get_by_label('Tool calls · whole run').input_value()=='512'
+                page.get_by_role('button',name='Large review',exact=False).click()
+                assert page.get_by_label('Tool calls · whole run').input_value()=='1024'
+                page.get_by_text('Reset to profile limits',exact=False).click()
                 page.get_by_label('Review model').fill('auto')
                 page.locator('.model-list').get_by_role('option',name='Auto',exact=False).first.click()
                 assert page.get_by_label('Reasoning',exact=True).is_disabled()
@@ -363,12 +377,16 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             page.get_by_text('Missing STUDIO_FAKE_TENANT').wait_for();click('Test');page.get_by_text('2 tools available').wait_for();click('Cancel')
             click('Preferences');click('Startup & paths')
             page.get_by_label('Startup workspace',exact=True).fill('default')
+            page.get_by_label('Default comment layout').select_option('sidebar')
+            page.get_by_label('Start with current file only').check()
             page.get_by_label('Reviewer configuration',exact=True).fill('powerreviewer.json')
             page.get_by_label('OpenCode configuration',exact=True).fill('../opencode/opencode.jsonc')
             click('+ Add repository');page.get_by_label('Repository key').fill('Commerce');page.get_by_label('Checkout path').fill('../Orders')
             screen('settings');click('Save preferences & studio.json')
             page.locator('dialog').wait_for(state='detached')
             assert json.loads((doc.parent/'PowerReview/studio.json').read_text())['repositories']['Commerce']=='../Orders'
+            saved_layout=json.loads((doc.parent/'PowerReview/studio.json').read_text())
+            assert saved_layout['comment_layout']=='sidebar' and saved_layout['current_file_only']
             assert not errors,errors
         except Exception:
             print('Errors:',errors); print(ascii(page.locator('body').inner_text()[-1100:]));screen('failure');raise
@@ -381,6 +399,11 @@ def progress_ui(page,click,screen):
     assert not page.get_by_label('Current file reviewed').is_checked()
     page.get_by_label('Review progress filter').select_option('Changed')
     screen('changed-file')
+    page.get_by_role('button',name='Open original iteration · v1').first.click()
+    page.locator('.history-strip',has_text='Base → v1').wait_for()
+    page.locator('.modified .focus-strip').first.wait_for()
+    assert page.get_by_label('Current file reviewed').is_disabled()
+    screen('original-iteration');click('Return to latest')
     click('Compare v1 → v2')
     assert page.get_by_label('Current file reviewed').is_disabled()
     click('Return to latest')

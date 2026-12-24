@@ -6,19 +6,23 @@ import type { CardActions } from './discussions'
 
 export function ThreadDecisions({
   report,
+  fileThreads,
   comments,
   actions,
   open,
   evidence,
 }: {
   report: any
+  fileThreads?: Set<number>
   comments: Comment[]
   actions: CardActions
   open: (c: Comment) => void
   evidence: (key: string) => void
 }) {
   const [all, showAll] = useState(false)
-  const rows: any[] = report?.thread_reviews ?? []
+  const rows: any[] = (report?.thread_reviews ?? []).filter(
+    (r: any) => !fileThreads || fileThreads.has(r.thread_id),
+  )
   if (!rows.length) return null
   const current = report.version === actions.view.comparison
   const decisions = rows.filter(

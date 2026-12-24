@@ -45,8 +45,71 @@
 .layout-buttons {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 3px;
   padding: 0 10px 8px;
+}
+.comment-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 4px 10px 8px;
+}
+.comment-scope .segmented {
+  flex: 1;
+}
+.comment-scope .segmented button {
+  flex: 1;
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 5px 6px;
+}
+.layout-buttons select,
+.comment-scope select {
+  font-size: 11px;
+  padding: 5px 4px;
+  line-height: 1.25;
+}
+.comment-scope select {
+  max-width: 105px;
+}
+.thread-placeholder {
+  height: 160px;
+  background: var(--wash);
+  border-radius: 10px;
+}
+.comment[data-anchored='true'] {
+  cursor: pointer;
+}
+.comment[data-anchored='true']:hover {
+  border-color: var(--pin);
+}
+.comment[data-anchored='true']:focus-visible {
+  outline: 2px solid var(--pin);
+  outline-offset: 1px;
+}
+.comment pre {
+  cursor: text;
+}
+.inspector .layout-buttons {
+  padding-bottom: 10px;
+}
+.inspector .layout-buttons button {
+  font-size: 11px;
+  padding-inline: 5px;
+}
+@container (max-width:358px) {
+  .comment-scope .segmented button {
+    font-size: 10.5px;
+    padding-inline: 4px;
+  }
+  .comment-scope select {
+    max-width: 85px;
+  }
+  .layout-buttons select {
+    max-width: 90px;
+  }
 }
 .layout-buttons button {
   padding: 4px 7px;
@@ -168,6 +231,18 @@
 .agent-header {
   max-height: 34%;
   overflow: auto;
+}
+.run-picker {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.run-picker select {
+  min-width: 0;
+  flex: 1;
+}
+.run-picker .icon {
+  padding: 5px;
 }
 .agent-header small {
   line-height: 1.6;

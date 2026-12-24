@@ -329,6 +329,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
         if (visit) _files.Change<Dictionary<string, Visit>>("visits", [], visits => visits[url] = new(s.Iteration.SourceCommit,
             s.Iteration.Id, DateTimeOffset.UtcNow.ToString("O"), visits.GetValueOrDefault(url)?.Saved ?? false));
         return new { session = s, document = IsDocument(url), capabilities = IsDocument(url) ? null : ReviewService.Capabilities(s),
+            layout = visit || warning != null ? _files.Layout(url) : null,
             warning, comparison = ReviewService.ComparisonId(s), saved = _files.Visits.GetValueOrDefault(url)?.Saved == true };
     }
 

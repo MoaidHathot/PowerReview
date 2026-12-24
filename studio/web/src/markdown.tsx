@@ -7,6 +7,7 @@ import DOMPurify from 'dompurify'
 import { api, external, useLoad, type Anchor, type Comment } from './api'
 import {
   fullLine,
+  InlineBody,
   markerTitle,
   Marker,
   tone,
@@ -78,7 +79,48 @@ type Props = {
   onJump?: () => void
   onHover?: (ids: string[]) => void
   hovered?: string[]
-  thread?: InlineThread
+  threads?: InlineThread[]
+}
+function PaperThread({ box, last, thread }: { box: HTMLElement; last: number; thread: InlineThread }) {
+  const [host] = useState(() => document.createElement('div'))
+  useLayoutEffect(() => {
+    let block: HTMLElement | null = null
+    for (const candidate of box.querySelectorAll<HTMLElement>('[data-pr-start]')) {
+      if (Number(candidate.dataset.prStart) > last) continue
+      const parent = candidate.closest<HTMLElement>('table, pre, li, p, h1, h2, h3, h4, h5, h6, blockquote')
+      if (parent) block = parent
+    }
+    host.className = 'inline-thread paper-thread'
+    host.dataset.afterLine = String(thread.line)
+    if (!block) box.append(host)
+    else if (block.tagName === 'LI') block.append(host)
+    else {
+      // Several anchors can finish inside one rendered paragraph or table.
+      // Inserting blindly after the block reverses their order.
+      while (
+        block.nextElementSibling instanceof HTMLElement &&
+        block.nextElementSibling.classList.contains('paper-thread') &&
+        Number(block.nextElementSibling.dataset.afterLine) <= thread.line
+      )
+        block = block.nextElementSibling
+      block.after(host)
+    }
+    const frame = thread.reveal
+      ? requestAnimationFrame(() => {
+          const scroller = box.closest<HTMLElement>('.preview-pane')!
+          const rect = host.getBoundingClientRect(),
+            viewport = scroller.getBoundingClientRect()
+          if (rect.bottom > viewport.bottom || rect.top < viewport.top)
+            scroller.scrollTop += rect.top - viewport.top - 54
+          host.querySelector('textarea')?.focus({ preventScroll: true })
+        })
+      : 0
+    return () => {
+      cancelAnimationFrame(frame)
+      host.remove()
+    }
+  }, [box, last, thread.id, thread.line, host])
+  return createPortal(<InlineBody thread={thread} />, host)
 }
 export function Markdown({
   suggestion,
@@ -96,12 +138,11 @@ export function Markdown({
   onHover,
   hovered,
   onCreate,
-  thread,
+  threads,
   selection,
 }: Props) {
   const root = useRef<HTMLDivElement>(null),
     [ticks, save] = useState<{ items: Comment[]; top: number }[]>([])
-  const [mount, setMount] = useState<HTMLDivElement>()
   const directory = useContext(Mentions)
   const people = discussion && source.includes('@') ? directory?.people : undefined
   const starts = useMemo(() => lineStarts(source), [source])
@@ -228,37 +269,6 @@ export function Markdown({
     onReady(root.current?.closest<HTMLElement>('.preview-pane') ?? null)
     return () => onReady(null)
   }, [onReady, html])
-  useLayoutEffect(() => {
-    const box = root.current
-    if (!box || !html || !thread) return
-    const last = offset(source, starts, thread.line)
-    let block: HTMLElement | null = null
-    for (const candidate of box.querySelectorAll<HTMLElement>('[data-pr-start]')) {
-      if (Number(candidate.dataset.prStart) > last) continue
-      const parent = candidate.closest<HTMLElement>('table, pre, li, p, h1, h2, h3, h4, h5, h6, blockquote')
-      if (parent) block = parent
-    }
-    const host = document.createElement('div')
-    host.className = 'inline-thread paper-thread'
-    host.dataset.afterLine = String(thread.line)
-    if (!block) box.append(host)
-    else if (block.tagName === 'LI') block.append(host)
-    else block.after(host)
-    setMount(host)
-    const frame = requestAnimationFrame(() => {
-      const scroller = box.closest<HTMLElement>('.preview-pane')!
-      const rect = host.getBoundingClientRect(),
-        viewport = scroller.getBoundingClientRect()
-      if (rect.bottom > viewport.bottom || rect.top < viewport.top)
-        scroller.scrollTop += rect.top - viewport.top - 54
-      host.querySelector('textarea')?.focus({ preventScroll: true })
-    })
-    return () => {
-      cancelAnimationFrame(frame)
-      host.remove()
-      setMount(undefined)
-    }
-  }, [html, source, thread?.id, thread?.line])
   function select() {
     const s = document.getSelection(),
       box = root.current
@@ -311,7 +321,7 @@ export function Markdown({
         else pins.set(top, { items: [c], top })
       }
       for (const c of marks) {
-        if (!c.start || ('stale' in c && c.stale) || c.side !== 'right') continue
+        if (!c.start || ('stale' in c && c.stale && !c.atOrigin) || c.side !== 'right') continue
         const from = offset(source, starts, c.start, c.col_start || 1),
           to = offset(source, starts, c.end || c.start, c.col_end)
         let first = true
@@ -366,12 +376,12 @@ export function Markdown({
       ;(CSS as any).highlights?.delete('ai-comments')
       ;(CSS as any).highlights?.delete('current-comment')
     }
-  }, [html, source, comments, focus, selection, hovered, mount])
+  }, [html, source, comments, focus, selection, hovered, threads?.length])
   useEffect(() => {
-    if (!focus || thread || !html || !onJump) return
+    if (!focus || !html || !onJump) return
     const el = root.current?.parentElement?.querySelector<HTMLElement>(`.paper-pin.${traceClass(focus.id)}`)
     if (!el) return
-    el.scrollIntoView({ block: 'nearest' })
+    el.scrollIntoView({ block: 'center' })
     onJump()
   }, [focus?.id, html, ticks, onJump])
   function hover(e: React.MouseEvent) {
@@ -463,7 +473,16 @@ export function Markdown({
           dangerouslySetInnerHTML={markup}
         />
         <Snippets root={root} html={html} file={file} target={suggestion} />
-        {thread && mount && createPortal(thread.body, mount)}
+        {html &&
+          root.current &&
+          threads?.map((thread) => (
+            <PaperThread
+              key={thread.id}
+              thread={thread}
+              last={offset(source, starts, thread.line)}
+              box={root.current!}
+            />
+          ))}
         {plus && onCreate && (
           <button
             className="paper-add"

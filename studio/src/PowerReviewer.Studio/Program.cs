@@ -18,6 +18,7 @@ public sealed class Program : Window
     private readonly CancellationTokenSource _stop = new();
     private readonly Dictionary<string, StudioDesk> _desks = [];
     private readonly HashSet<Task<string>> _active = [];
+    private Task _arrangements = Task.CompletedTask;
     private StudioDesk _desk = null!;
     private bool _closing;
     private readonly string? _capture;
@@ -84,6 +85,18 @@ public sealed class Program : Window
             await _stop.CancelAsync();
             await Task.WhenAll(_active.ToArray());
             _active.Clear();
+            if (_web.CoreWebView2?.Source == Origin + "/index.html")
+            {
+                try
+                {
+                    var snapshot = await _web.ExecuteScriptAsync("window.studioArrangement?.()")
+                        .WaitAsync(TimeSpan.FromSeconds(1));
+                    using var layout = JsonDocument.Parse(snapshot);
+                    if (layout.RootElement.ValueKind == JsonValueKind.Object)
+                        await _desk.DispatchAsync("arrange", layout.RootElement);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { Trace.TraceWarning("Saving layout: {0}", ex.Message); }
+            }
             foreach (var d in _desks.Values) await d.DisposeAsync();
             _web.Dispose();
             _ = Dispatcher.BeginInvoke(Close);
@@ -188,7 +201,15 @@ public sealed class Program : Window
                 default:
                     bool publishing = method is "vote" or "submit";
                     if (publishing) _publishing++;
-                    var task = Task.Run(() => Bridge.DispatchAsync(desk, message, _stop.Token));
+                    // Preserve WebView message order across asynchronous disk writes,
+                    // including when a review is reopened or discarded immediately.
+                    var prior = _arrangements;
+                    var task = Task.Run(async () =>
+                    {
+                        if (method is "arrange" or "open" or "discard") await prior;
+                        return await Bridge.DispatchAsync(desk, message, _stop.Token);
+                    });
+                    if (method == "arrange") _arrangements = task;
                     _active.Add(task);
                     try
                     {

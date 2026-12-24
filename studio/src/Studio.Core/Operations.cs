@@ -51,6 +51,7 @@ public sealed partial class StudioDesk
                 var mode = p.Required("mode");
                 return (await Reviews.OpenLocalAsync(p.Required("path"), new(mode, p.Optional("base"), p.Optional("head"), Flag(p, "untracked")), ct)).Session.PullRequest.Url;
             case "open": return await OpenViewAsync(Url(), Flag(p, "refresh"), ct);
+            case "arrange": return _files.Arrange(Url(),p.GetProperty("panes"),p.GetProperty("review"));
             case "session":
                 if (!IsDocument(Url()) && p.TryGetProperty("revision", out _) && Reviews.SessionSince(Url(), Revision(p))?.Unchanged == true)
                     return new { unchanged = true };

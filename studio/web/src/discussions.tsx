@@ -198,6 +198,10 @@ export function Composer({
 }
 
 export type CardActions = {
+  replies: Record<string, boolean>
+  setReplies: (id: string, open: boolean) => void
+  historic?: (c: Comment) => void
+  originalIteration: (c: Comment) => number | undefined
   collapsed: Set<string>
   minimize: (id: string, value: boolean) => void
   mineOnly: boolean
@@ -232,9 +236,8 @@ export function Card({
   const memory = a.memory.get(c.id) ?? {}
   a.memory.set(c.id, memory)
   const minimized = a.collapsed.has(c.id)
-  const [mode, setMode] = useState(memory.mode || ''),
-    [expanded, expand] = useState<boolean>()
-  const showReplies = expanded ?? (inline || selected || !!c.unread)
+  const [mode, setMode] = useState(memory.mode || '')
+  const showReplies = a.replies[c.id] ?? (inline || selected || !!c.unread)
   function set(next: string) {
     if (next !== memory.mode) memory.text = undefined
     memory.mode = next
@@ -328,6 +331,26 @@ export function Card({
       }
       data-comment={c.id}
       data-tone={tone(c)}
+      data-anchored={!!c.file}
+      tabIndex={c.file ? 0 : undefined}
+      onClick={(e) => {
+        if (
+          !c.file ||
+          (e.target as Element).closest(
+            'button, a, input, label, textarea, select, summary, dialog, .snippet-head, .composer',
+          )
+        )
+          return
+        const s = document.getSelection()
+        if (s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return
+        a.focus(c)
+      }}
+      onKeyDown={(e) => {
+        if (c.file && e.currentTarget === e.target && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault()
+          a.focus(c)
+        }
+      }}
       onMouseEnter={() => a.hover(c.id)}
       onMouseLeave={() => a.hover()}
     >
@@ -362,15 +385,13 @@ export function Card({
         <span className={'badge ' + (ready ? 'teal' : c.stale ? 'coral' : c.ai ? 'violet' : '')}>
           {c.stale ? 'Outdated' : ready ? 'Approved' : local && draft ? 'Note' : pretty(c.status)}
         </span>
-        {!inline && (
-          <button
-            className="icon"
-            title={minimized ? 'Expand comment' : 'Minimize comment'}
-            onClick={() => a.minimize(c.id, !minimized)}
-          >
-            {minimized ? <Plus /> : <Minus />}
-          </button>
-        )}
+        <button
+          className="icon"
+          title={minimized ? 'Expand comment' : 'Minimize comment'}
+          onClick={() => a.minimize(c.id, !minimized)}
+        >
+          {minimized ? <Plus /> : <Minus />}
+        </button>
         {detached ? (
           <button className="icon" title="Return to panel" onClick={() => a.detach(c, -1, -1)}>
             <PanelRightOpen />
@@ -403,9 +424,11 @@ export function Card({
           <div className="byline">
             <AuthorIcon kind={kind} />
             <b className="crop">{root?.author.name || c.author}</b>
-            {kind !== 'person' && kind !== 'unknown' && (
-              <span className="ai-label">{authorKinds[kind][0]}</span>
-            )}
+            {kind !== 'person' &&
+              kind !== 'unknown' &&
+              !(root?.author.name || c.author).startsWith(authorKinds[kind][0]) && (
+                <span className="ai-label">{authorKinds[kind][0]}</span>
+              )}
             {c.private && <span className="badge">Private</span>}
             <span className="grow" />
             <time title={new Date(root?.created_at || c.when || '').toLocaleString()}>
@@ -435,6 +458,11 @@ export function Card({
           )}
           {!!c.roles?.length && <small>Investigated by {c.roles.join(' · ')}</small>}
           {c.title && <strong className="card-title">{c.title}</strong>}
+          {c.stale && !c.atOrigin && a.historic && a.originalIteration(c) && (
+            <button className="text-btn" onClick={() => a.historic?.(c)}>
+              Open original iteration · v{a.originalIteration(c)}
+            </button>
+          )}
           {thread && c.stale && (
             <small className="red">
               Original v{d.tracking?.original_iteration} position · refresh to track the latest lines
@@ -455,20 +483,22 @@ export function Card({
           {mode === 'history' && (
             <div className="revisions">
               <b>Original</b>
-              <Markdown source={history.original_body} discussion />
+              <Markdown source={history.original_body} file={c.file} discussion />
               {history.edits?.map((rev: any, i: number) => (
                 <div key={i}>
                   <b>
                     {pretty(rev.actor)} · {ago(rev.at)}
                   </b>
-                  <Markdown source={rev.body} discussion />
+                  <Markdown source={rev.body} file={c.file} discussion />
                 </div>
               ))}
             </div>
           )}
           {draft && c.stale && d.operation_type === 'comment' && (
             <div className="warning">
-              {a.reanchor ? (
+              {c.atOrigin ? (
+                'Viewing the original passage. Return to latest to re-anchor this draft.'
+              ) : a.reanchor ? (
                 <button onClick={() => a.reanchor?.(c)}>Anchor to selected text · reset approval</button>
               ) : (
                 'Select the current passage to re-anchor this draft.'
@@ -476,7 +506,7 @@ export function Card({
             </div>
           )}
           {thread && messages.length > 1 && (
-            <button className="text-btn" onClick={() => expand(!showReplies)}>
+            <button className="text-btn" onClick={() => a.setReplies(c.id, !showReplies)}>
               {showReplies
                 ? 'Hide replies'
                 : `Show ${messages.length - 1} ${messages.length === 2 ? 'reply' : 'replies'}`}

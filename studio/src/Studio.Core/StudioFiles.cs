@@ -6,7 +6,8 @@ namespace PowerReviewer.Studio;
 public sealed record Defaults(string? Workspace = null, string[]? Projects = null, int Concurrency = 2,
     int RefreshMinutes = 5, string? ReviewerConfig = null, string? OpenCodeConfig = null, string[]? Connections = null,
     Dictionary<string, string>? Repositories = null, string? Theme = null, InboxRepositories? InboxRepositories = null,
-    int? DiscussionSeconds = null, int? MetadataSeconds = null);
+    int? DiscussionSeconds = null, int? MetadataSeconds = null, CommentLayout? CommentLayout = null, bool? CurrentFileOnly = null);
+public enum CommentLayout { Mixed, Sidebar, Inline, Floating, Markers }
 public sealed record Preferences(string[] Projects, int Concurrency, int RefreshMinutes, string[] Connections, string Theme,
     InboxRepositories? InboxRepositories = null, int? DiscussionSeconds = null, int? MetadataSeconds = null);
 
@@ -198,11 +199,48 @@ public sealed class StudioFiles
     }
     internal Dictionary<string, Visit> Visits => Read<Dictionary<string, Visit>>("visits", []);
     internal Dictionary<string, Document> Documents => Read<Dictionary<string, Document>>("documents", []);
+    private static string LayoutKey(string url) => "layout-" + ReviewJson.Hash(url);
+    private string? _lastPanes;
+    internal object Layout(string url)
+    {
+        // Presentation files can be discarded independently of the session. A
+        // damaged file must not prevent opening the review or a saved draft.
+        Dictionary<string, JsonElement> ReadLayout(string key)
+        {
+            try { return Read<Dictionary<string, JsonElement>>(key, []); }
+            catch (JsonException) { return []; }
+        }
+        lock (_gate)
+        {
+            var panes = ReadLayout("review-panes");
+            if (Defaults.CommentLayout is { } mode) panes.TryAdd("layout", JsonSerializer.SerializeToElement(mode, ReviewJson.Options));
+            if (Defaults.CurrentFileOnly is { } scope) panes.TryAdd("fileOnly", JsonSerializer.SerializeToElement(scope));
+            return new { panes, review = ReadLayout(LayoutKey(url)) };
+        }
+    }
+    internal bool Arrange(string url, JsonElement panes, JsonElement review)
+    {
+        var paneText = panes.GetRawText();
+        if (panes.ValueKind != JsonValueKind.Object || review.ValueKind != JsonValueKind.Object ||
+            paneText.Length > 4096 || review.GetRawText().Length > 2_000_000)
+            throw new ArgumentException("Invalid review layout.");
+        lock (_gate)
+        {
+            if (_lastPanes != paneText)
+            {
+                Write("review-panes", panes);
+                _lastPanes = paneText;
+            }
+            Write(LayoutKey(url), review);
+        }
+        return true;
+    }
     public void Forget(string url)
     {
         lock (_gate)
         {
             File.Delete(FilePath("notes-" + ReviewJson.Hash(url)));
+            File.Delete(FilePath(LayoutKey(url)));
             foreach (var file in Directory.EnumerateFiles(DirectoryPath, ChatPrefix(url) + "*.json")) File.Delete(file);
         }
     }

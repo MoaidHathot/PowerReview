@@ -203,9 +203,11 @@ function SnippetBar({ pre, path, target }: { pre: HTMLElement; path: string; tar
     hint = code.className.match(/^language-([\w+#.-]+)$/i)?.[1]?.toLowerCase() || ''
   const language = languageOf(path, hint),
     lines = text.trimEnd().split('\n').length
+  // Folding a source document would hide its line anchors and search hits.
+  const sourceBlock = pre.hasAttribute('data-pr-start')
   const [large, open] = useState<{ before?: string }>(),
     [wrap, toggle] = useState(false),
-    [fold, collapse] = useState(lines > 14)
+    [fold, collapse] = useState(!sourceBlock && lines > 14)
   useSyntax(code, text, language)
   useLayoutEffect(() => {
     pre.classList.add('snippet-block')
@@ -223,7 +225,7 @@ function SnippetBar({ pre, path, target }: { pre: HTMLElement; path: string; tar
   return (
     <div className="snippet-tools" onClick={(e) => e.stopPropagation()}>
       <b>{language === 'csharp' ? 'C#' : language === 'plaintext' ? 'Text' : language}</b>
-      {lines > 6 && (
+      {!sourceBlock && lines > 6 && (
         <button onClick={() => collapse(!fold)}>{fold ? `Show ${lines} lines` : 'Collapse'}</button>
       )}
       <span className="grow" />
@@ -244,7 +246,7 @@ function SnippetBar({ pre, path, target }: { pre: HTMLElement; path: string; tar
       {large &&
         createPortal(
           <Expanded
-            text={text.trimEnd()}
+            text={text.replace(/\r?\n$/, '')}
             before={large.before}
             language={language}
             close={() => open(undefined)}

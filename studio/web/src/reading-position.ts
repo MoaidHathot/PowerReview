@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
+import type { BookmarkPosition } from './layout'
 
 export function lineStarts(source: string) {
   const starts = [0]
@@ -29,11 +30,18 @@ export function useReadingPosition(
   source: string,
   raw: editor.ICodeEditor | undefined,
   paper: HTMLElement | null,
+  initial: BookmarkPosition | undefined,
+  remember: (value: BookmarkPosition) => void,
 ) {
-  const bookmark = useRef({ source, line: 1, bottom: false })
+  const bookmark = useRef({
+    source,
+    line: initial?.line ?? 1,
+    bottom: initial?.bottom ?? false,
+    left: initial?.left ?? 0,
+  })
   useLayoutEffect(() => {
     if (!raw && !paper) return
-    if (bookmark.current.source !== source) bookmark.current = { source, line: 1, bottom: false }
+    if (bookmark.current.source !== source) bookmark.current = { source, line: 1, bottom: false, left: 0 }
     const here = bookmark.current
     const starts = lineStarts(source)
     let rawMax = 0,
@@ -90,6 +98,7 @@ export function useReadingPosition(
       writtenPaper = -1
       here.line = map(stops, paper.scrollTop, 'paper', 'line')
       here.bottom = paperMax - paper.scrollTop < 1
+      remember({ line: here.line, bottom: here.bottom, left: here.left })
       writeRaw(map(stops, paper.scrollTop, 'paper', 'raw'))
     }
     measure()
@@ -100,11 +109,14 @@ export function useReadingPosition(
       writeRaw(here.bottom ? rawMax : (raw?.getTopForLineNumber(line) ?? 0))
       if (paper) writePaper(here.bottom ? paperMax : map(stops, here.line, 'line', 'paper'))
     }
+    if (raw && here.left) raw.setScrollLeft(here.left)
     const scroll = raw?.onDidScrollChange((e) => {
-      if (!e.scrollTopChanged || writingRaw || !rawMax) return
+      if ((!e.scrollTopChanged && !e.scrollLeftChanged) || writingRaw) return
+      here.left = e.scrollLeft
       here.line = raw.getVisibleRanges()[0]?.startLineNumber ?? 1
-      here.bottom = rawMax - e.scrollTop < 1
-      if (paper) writePaper(map(stops, e.scrollTop, 'raw', 'paper'))
+      here.bottom = rawMax > 0 && rawMax - e.scrollTop < 1
+      remember({ line: here.line, bottom: here.bottom, left: here.left })
+      if (paper && rawMax) writePaper(map(stops, e.scrollTop, 'raw', 'paper'))
     })
     const layout = raw?.onDidLayoutChange(schedule)
     const size = raw?.onDidContentSizeChange(schedule)

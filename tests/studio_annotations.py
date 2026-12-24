@@ -46,6 +46,15 @@ def exercise(page, click, screen):
     page.locator('.inspector .comment.machine').hover()
     code.locator('.ai.focus-strip').first.wait_for()
     screen('annotations')
+    # Multiple anchored conversations at L6 must reserve distinct view zones
+    # even when their ranges overlap and one is a multiline comment.
+    click('Inline all')
+    page.locator('.code-thread [data-comment="thread:12"]').wait_for()
+    page.locator('.code-thread [data-comment="thread:13"]').wait_for()
+    settled()
+    zones = page.locator('.code-thread').evaluate_all('''nodes=>nodes.map(n=>n.getBoundingClientRect()).sort((a,b)=>a.y-b.y).map(r=>[r.y,r.bottom])''')
+    assert len(zones)==3 and zones[0][1]<=zones[1][0]+1,zones
+    click('Reset layout')
     code.locator('.pin.you').click()
     inline = page.locator('.code-thread')
     inline.get_by_text('The order may be empty.', exact=True).wait_for()
@@ -139,6 +148,19 @@ def exercise(page, click, screen):
     assert abs(section(24).bounding_box()['y']-paper.bounding_box()['y'])<35
     scroll_to(17)
     raw.locator('.view-line').filter(has_text='Section 017').first.wait_for()
+    click('Rendered')
+    section(17).locator('span').first.dblclick()
+    click('Note');paper.locator('.paper-thread textarea').fill('Second heading')
+    click('Save note');page.locator('.comments .comment').nth(1).wait_for()
+    click('Inline all');paper.locator('.paper-thread').nth(1).wait_for(state='attached')
+    paper.locator('.paper-thread',has_text='Second heading').wait_for()
+    scroll_to(9)
+    paper.locator('.paper-thread',has_text='Remember this heading').wait_for()
+    assert paper.locator('.paper-thread').count()==2
+    click('Reset layout')
+    page.locator('.comments .comment',has_text='Second heading').locator('.markdown p').click()
+    page.wait_for_function('''() => {const row=[...document.querySelectorAll('.preview-pane h2')].find(h=>h.innerText.includes('Section 017'));
+        const pane=row.closest('.preview-pane').getBoundingClientRect();const r=row.getBoundingClientRect();return r.y>=pane.y && r.bottom<=pane.bottom}''')
 
 
 def main():

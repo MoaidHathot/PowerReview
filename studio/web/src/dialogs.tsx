@@ -26,6 +26,7 @@ import {
 import { Modal } from './ui'
 import { ModelPicker } from './model-picker'
 import { RepositorySettings } from './inbox-repositories'
+import { layouts } from './layout'
 
 export function OpenDialog({
   setup,
@@ -594,6 +595,8 @@ export function SettingsDialog({
           defaults: persist
             ? {
                 workspace: clean(startup.workspace),
+                comment_layout: startup.comment_layout,
+                current_file_only: startup.current_file_only,
                 reviewer_config: clean(startup.reviewer_config),
                 open_code_config: clean(startup.open_code_config),
                 repositories: Object.fromEntries(repos.map(([key, path]) => [key.trim(), path.trim()])),
@@ -650,6 +653,30 @@ export function SettingsDialog({
                 <option key={w}>{w}</option>
               ))}
             </datalist>
+            <div className="fields">
+              <label>
+                Default comment layout
+                <select
+                  value={startup.comment_layout ?? 'mixed'}
+                  onChange={(e) => changeDefaults({ comment_layout: e.target.value as keyof typeof layouts })}
+                >
+                  {Object.entries(layouts).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={!!startup.current_file_only}
+                  onChange={(e) => changeDefaults({ current_file_only: e.target.checked })}
+                />
+                Start with current file only
+              </label>
+            </div>
+            <small>These defaults apply until you choose a layout or file scope in the workspace.</small>
             {(['reviewer_config', 'open_code_config'] as const).map((key) => (
               <div key={key} className="config-row">
                 <label className="grow">

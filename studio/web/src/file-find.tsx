@@ -11,7 +11,7 @@ function renderedMatches(paper: HTMLElement, text: string, sensitive: boolean) {
   while (walker.nextNode()) {
     const node = walker.currentNode as Text,
       el = node.parentElement!
-    if (el.closest('.inline-thread') || !node.length) continue
+    if (el.closest('.inline-thread, .snippet-head') || !node.length) continue
     const block = el.closest('p,li,td,th,h1,h2,h3,h4,h5,h6,pre,blockquote') || el
     if (!blocks.has(block)) blocks.set(block, [])
     blocks.get(block)!.push(node)
