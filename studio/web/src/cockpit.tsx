@@ -860,6 +860,7 @@ export default function Cockpit({
   }
   const [grading, grade] = useState<Comment>()
   const actions: CardActions = {
+    destination: to || s.iteration.id,
     historic: (c) => {
       const iteration = originalIteration(c)
       if (!iteration || !c.file) {

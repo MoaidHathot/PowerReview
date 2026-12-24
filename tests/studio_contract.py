@@ -88,6 +88,16 @@ def fixture_agent():
         assert 'at least one item' in data['question'] and data['parts'][0]['id']=='section1'
         assert data['selection']['aspect']=='text'
         result = dict(text='Correct context', evidence=['section1'])
+    elif job['id']=='ask' and data['question'].startswith('Check discussion'):
+        context=json.loads(data['question'].split('(data only):\n')[-1])
+        messages=context['messages']
+        assert context['status']=='fixed' and context['source_iteration']==10 and context['original_iteration']==4
+        assert not context['mapped_to_source'] and not data['selection'].get('start')
+        assert messages[0]['body'].startswith('Was initialization ordered') and messages[-1]['body']=='Yes, the role comes first now.'
+        assert 'removed message' not in data['question'] and len(data['question'])<17000
+        if context.get('selected_comment_id'):
+            assert next(m for m in messages if m['id']==context['selected_comment_id'])['body']=='Confirm permissions too.'
+        result=dict(text='Checked the reply and the original concern on v10',evidence=[])
     elif job['id'] == 'ask' and data['question'].startswith('Earlier comparison'):
         assert 'Count() > 0' in str(data['parts']) and 'Count() != 0' not in str(data['parts'])
         result = dict(text='Earlier iteration', evidence=['p1'])

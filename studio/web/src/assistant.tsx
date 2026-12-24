@@ -256,8 +256,21 @@ export function Assistant({
   const scroller = useRef<HTMLDivElement>(null),
     box = useRef<HTMLTextAreaElement>(null)
   const c = chat.comment
-  const selected = setup.profiles.find((p) => p.name === (profile || c?.profile || setup.default_profile))
-  const roles = Array.from(new Set([...(selected?.agents || []), ...(c?.roles || [])]))
+  const discussion =
+    c?.kind === 'thread'
+      ? view.session.threads.items.find((t: any) => t.id === c.raw.id && !t.is_deleted)
+      : undefined
+  const exchange: any[] = discussion?.comments.filter((m: any) => !m.is_deleted) ?? []
+  const [focusId, focus] = useState(chat.parent)
+  const target = exchange.find((m) => m.id === focusId)
+  const missing = c?.kind === 'thread' && (!exchange.length || (!!focusId && !target))
+  const threadScope = chat.destination || view.session.iteration.id
+  const codeChanged = !!chat.commit && !chat.historical && chat.commit !== view.session.iteration.source_commit
+  const original = discussion ? undefined : c
+  const selected = setup.profiles.find(
+    (p) => p.name === (profile || original?.profile || setup.default_profile),
+  )
+  const roles = Array.from(new Set([...(selected?.agents || []), ...(original?.roles || [])]))
   const topic = chat.topic
   const currentTurn = useRef(0)
   useEffect(() => {
@@ -282,7 +295,7 @@ export function Assistant({
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
   }, [messages, busy])
   async function send() {
-    if (!input.trim() || busy) return
+    if (!input.trim() || busy || missing || codeChanged) return
     const question = input.trim()
     currentTurn.current++
     fail('')
@@ -303,8 +316,9 @@ export function Assistant({
           aspect: chat.anchor.side,
         },
         text: chat.anchor?.text,
-        run: c?.run,
-        finding: c?.finding,
+        run: discussion ? undefined : c?.run,
+        finding: discussion ? undefined : c?.finding,
+        focus_comment: discussion ? (focusId ?? 0) : undefined,
         from: chat.basis,
         to: chat.destination,
         source: chat.commit,
@@ -322,7 +336,7 @@ export function Assistant({
     if (c?.kind === 'draft' && c.status === 'draft' && c.raw.body) {
       if (await write('edit', { id: c.id, body: preview })) change(undefined)
     } else if (c?.kind === 'thread') {
-      if (await write('reply', { thread: c.raw.id, parent: chat.parent, body: preview })) change(undefined)
+      if (await write('reply', { thread: c.raw.id, parent: focusId, body: preview })) change(undefined)
     } else if (
       await write('create', {
         ...chat.anchor,
@@ -348,25 +362,107 @@ export function Assistant({
         <Sparkles className="purple" />
       </div>
       <div className="chat-focus">
-        <span>{chat.title}</span>
-        {c?.run ? (
-          <small>Using original snapshot · {c.profile || 'PowerReviewer'}</small>
+        {discussion ? (
+          <>
+            <div className="thread-context-title">
+              <b>
+                {target ? (target === exchange[0] ? 'Opening comment' : 'Reply in focus') : 'Whole discussion'}
+              </b>
+              <span className="grow" />
+              <span className={'badge ' + (discussion.status === 'fixed' ? 'teal' : '')}>
+                {pretty(discussion.status)}
+              </span>
+            </div>
+            <small>
+              {c?.file ? `${nameOf(c.file)} · ` : ''}Code v{threadScope} · {exchange.length}{' '}
+              {exchange.length === 1 ? 'message' : 'messages'}
+              {c?.stale ? ' · Earlier line' : ''}
+            </small>
+            {exchange.length > 1 && target !== exchange[0] && (
+              <span className="thread-opening" title={exchange[0].body}>
+                Concern · {exchange[0].body}
+              </span>
+            )}
+            <blockquote>
+              <b>{(target ?? exchange.at(-1))?.author.name}</b>{' '}
+              {!target && exchange.length > 1 ? '· Latest reply' : ''}
+              <br />
+              {(target ?? exchange.at(-1))?.body}
+            </blockquote>
+            <details className="thread-transcript">
+              <summary>Review context & choose focus</summary>
+              <p>
+                Includes the opening concern, replies, status and selected code version. Long conversations
+                prioritize the opening, focus and latest reply.
+              </p>
+              <button aria-pressed={!focusId} onClick={() => focus(undefined)}>
+                Whole discussion
+              </button>
+              {exchange.map((m, i) => (
+                <section key={m.id}>
+                  <button aria-pressed={m.id === focusId} onClick={() => focus(m.id)}>
+                    {i === 0 ? 'Opening comment' : `Reply ${i}`} · {m.author.name}
+                  </button>
+                  <Markdown source={m.body} file={c?.file} discussion />
+                </section>
+              ))}
+            </details>
+          </>
         ) : (
-          c?.ai && <small>Discussing an external draft with PowerReviewer</small>
+          <>
+            <span>{chat.title}</span>
+            {c?.run ? (
+              <small>Using original snapshot · {c.profile || 'PowerReviewer'}</small>
+            ) : (
+              c?.ai && <small>Discussing an external draft with PowerReviewer</small>
+            )}
+            {chat.anchor?.file && (
+              <small>
+                {nameOf(chat.anchor.file)} · {chat.anchor.start}–{chat.anchor.end}
+              </small>
+            )}
+            {(chat.anchor?.text || c?.body) && <blockquote>{chat.anchor?.text || c?.body}</blockquote>}
+          </>
         )}
-        {chat.anchor?.file && (
-          <small>
-            {nameOf(chat.anchor.file)} · {chat.anchor.start}–{chat.anchor.end}
-          </small>
-        )}
-        {(chat.anchor?.text || c?.body) && <blockquote>{chat.anchor?.text || c?.body}</blockquote>}
       </div>
       <div className="conversation" ref={scroller}>
-        {!messages.length && (
-          <Empty icon={Sparkles} title="A second pair of eyes.">
-            Ask about a decision, request another pass or have an agent try an experiment. The conversation
-            stays here.
-          </Empty>
+        {missing || codeChanged ? (
+          <div className="warning">
+            {missing ? 'The selected message is no longer available.' : 'The displayed code changed.'} Reopen
+            the discussion to ask with fresh context.
+          </div>
+        ) : discussion && !messages.length ? (
+          <div className="question-ideas">
+            <small>Start with a question</small>
+            {[
+              'Does the code address the concern?',
+              'Check the latest reply against the diff.',
+              'Suggest a concise follow-up reply.',
+            ]
+              .filter((_, i) => i !== 1 || exchange.length > 1)
+              .map((idea, i) => (
+                <button
+                  key={idea}
+                  onClick={() => {
+                    set(
+                      i === 0
+                        ? 'Check the original concern against the replies and this version of the code. What is fixed, what remains, and what evidence supports that?'
+                        : idea,
+                    )
+                    box.current?.focus()
+                  }}
+                >
+                  {idea}
+                </button>
+              ))}
+          </div>
+        ) : (
+          !messages.length && (
+            <Empty icon={Sparkles} title="A second pair of eyes.">
+              Ask about a decision, request another pass or have an agent try an experiment. The conversation
+              stays here.
+            </Empty>
+          )
         )}
         {messages.map((m, i) => (
           <div key={m.id || i} className={'message ' + (m.speaker === 'You' ? 'me' : '')}>
@@ -419,14 +515,14 @@ export function Assistant({
               agentSet('')
             }}
           >
-            <option value="">{c?.profile ? `Original · ${c.profile}` : 'Auto profile'}</option>
+            <option value="">{original?.profile ? `Original · ${original.profile}` : 'Auto profile'}</option>
             {setup.profiles.map((p) => (
               <option key={p.name}>{p.name}</option>
             ))}
           </select>
           <select aria-label="Responding agent" value={agent} onChange={(e) => agentSet(e.target.value)}>
             <option value="">PowerReviewer</option>
-            {!!c?.roles?.length && <option value="origin">Original · {c.roles[0]}</option>}
+            {!!original?.roles?.length && <option value="origin">Original · {original.roles[0]}</option>}
             {roles.map((r) => (
               <option key={r}>{r}</option>
             ))}
@@ -452,7 +548,12 @@ export function Assistant({
               <Square />
             </button>
           ) : (
-            <button title="Send" className="primary" disabled={!input.trim()} onClick={send}>
+            <button
+              title="Send"
+              className="primary"
+              disabled={!input.trim() || missing || codeChanged}
+              onClick={send}
+            >
               <ArrowUp />
             </button>
           )}
@@ -472,7 +573,8 @@ export function Assistant({
               onClick={apply}
               disabled={
                 !preview?.trim() ||
-                !!c?.stale ||
+                (!!c?.stale && c.kind !== 'thread') ||
+                missing ||
                 !!c?.private ||
                 chat.historical ||
                 chat.commit !== view.session.iteration.source_commit

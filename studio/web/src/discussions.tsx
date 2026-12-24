@@ -57,7 +57,7 @@ export function commentsFor(view: View, positions?: any[], destination?: number)
         when: t.updated_at || first?.created_at,
         status: t.status,
         unread: any.has(t.id),
-        stale: !!mapped && mapped !== (destination || s.iteration.id),
+        stale: !!(t.line_start || t.left_line_start) && !!mapped && mapped !== (destination || s.iteration.id),
         toMe: toMe.has(t.id),
         draftId: own.get(t.id),
         mine: (!!me && first?.author.id?.toLowerCase() === me.toLowerCase()) || own.has(t.id),
@@ -198,6 +198,7 @@ export function Composer({
 }
 
 export type CardActions = {
+  destination?: number
   replies: Record<string, boolean>
   setReplies: (id: string, open: boolean) => void
   historic?: (c: Comment) => void
@@ -260,6 +261,22 @@ export function Card({
   const root = thread && a.mineOnly ? messages[0] : undefined
   const threadId = thread ? d.id : d.thread_id
   const kind = root ? identify(root, identity) : authorKind(c)
+  const mappedVersion = d.tracking?.tracked_iteration || d.tracking?.original_iteration
+  const status = thread
+    ? pretty(c.status)
+    : c.stale
+      ? finding
+        ? 'Earlier review'
+        : d.thread_id
+          ? 'Thread changed'
+          : local
+            ? 'File changed'
+            : 'Check location'
+      : ready
+        ? 'Approved'
+        : local && draft
+          ? 'Note'
+          : pretty(c.status)
   const suggestion =
     c.file && c.start && c.side === 'right' && !c.stale && !local
       ? {
@@ -280,9 +297,9 @@ export function Card({
   const talk = () =>
     a.ask({
       topic: c.id,
-      title: c.title || `About ${c.author}’s comment`,
+      title: thread ? 'Discussion' : c.title || `About ${c.author}’s comment`,
       comment: c,
-      role: c.roles?.length ? 'origin' : undefined,
+      role: !thread && c.roles?.length ? 'origin' : undefined,
     })
   const begin = (e: React.PointerEvent) => {
     e.preventDefault()
@@ -369,21 +386,42 @@ export function Card({
         )}
         <button
           className="anchor"
-          title={c.file ? `Go to ${c.file} ${lines(c)}` : 'General comment'}
-          onClick={() => a.focus(c)}
+          title={
+            c.file
+              ? `${c.stale && !c.atOrigin ? 'Earlier position · ' : 'Go to '}${c.file} ${lines(c)}`
+              : 'General comment'
+          }
+          onClick={() => (thread && c.stale && a.originalIteration(c) ? a.historic?.(c) : a.focus(c))}
         >
           <span className="crop">{c.file ? nameOf(c.file) : 'General'}</span>
           {c.start && (
             <b>
               {c.side === 'left' ? 'Old · ' : ''}
+              {thread && c.stale ? `v${mappedVersion} · ` : ''}
               {lines(c)}
             </b>
           )}
         </button>
         <span className="grow" />
-        {c.unread && <i className="led" />}
-        <span className={'badge ' + (ready ? 'teal' : c.stale ? 'coral' : c.ai ? 'violet' : '')}>
-          {c.stale ? 'Outdated' : ready ? 'Approved' : local && draft ? 'Note' : pretty(c.status)}
+        {c.unread && <i className="led" title="Unread activity" aria-label="Unread activity" />}
+        <span
+          title={thread ? 'Azure status at the last discussion sync' : undefined}
+          className={
+            'badge ' +
+            (thread
+              ? c.status === 'fixed'
+                ? 'teal'
+                : ''
+              : c.stale
+                ? 'coral'
+                : ready
+                  ? 'teal'
+                  : c.ai
+                    ? 'violet'
+                    : '')
+          }
+        >
+          {status}
         </span>
         <button
           className="icon"
@@ -458,15 +496,29 @@ export function Card({
           )}
           {!!c.roles?.length && <small>Investigated by {c.roles.join(' · ')}</small>}
           {c.title && <strong className="card-title">{c.title}</strong>}
-          {c.stale && !c.atOrigin && a.historic && a.originalIteration(c) && (
-            <button className="text-btn" onClick={() => a.historic?.(c)}>
-              Open original iteration · v{a.originalIteration(c)}
-            </button>
-          )}
-          {thread && c.stale && (
-            <small className="red">
-              Original v{d.tracking?.original_iteration} position · refresh to track the latest lines
-            </small>
+          {c.stale && !c.atOrigin && (thread || finding || d.thread_id || a.originalIteration(c)) && (
+            <div className="anchor-context">
+              {thread ? (
+                <>
+                  <b>
+                    <History /> Earlier line · v{mappedVersion}
+                  </b>
+                  <span>
+                    No confirmed position in {a.destination ? `v${a.destination}` : 'this version'}. Replies and
+                    status are from the last sync.
+                  </span>
+                </>
+              ) : finding ? (
+                'This finding is from a different code comparison.'
+              ) : d.thread_id ? (
+                'The discussion changed since this draft was prepared. Reassess it before submission.'
+              ) : null}
+              {a.historic && a.originalIteration(c) && (
+                <button className="text-btn" onClick={() => a.historic?.(c)}>
+                  Open original iteration · v{a.originalIteration(c)}
+                </button>
+              )}
+            </div>
           )}
           {thread && d.tracking?.original_iteration && !c.stale && (
             <small>
@@ -627,7 +679,7 @@ export function Card({
             <span className="grow" />
             <button className="small purple" onClick={talk}>
               <Sparkles />
-              Ask
+              {thread ? 'Ask about thread' : 'Ask'}
             </button>
           </div>
           {thread && c.unread && (

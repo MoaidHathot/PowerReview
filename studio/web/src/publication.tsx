@@ -108,7 +108,7 @@ export function Submission({ url, preview, revision, drafts, write, load, close 
                 <small>
                   {c.author}
                   {c.raw.original_body ? ' · edited' : ''}
-                  {c.stale ? ' · outdated' : ''}
+                  {c.stale ? (c.raw.thread_id ? ' · discussion changed' : ' · check the location') : ''}
                   {locked ? ' · blocked' : ''}
                 </small>
                 <Markdown source={c.body} discussion file={c.file} />
