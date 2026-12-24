@@ -50,7 +50,7 @@ try {
         $failBuild = $failure -eq 'build'
         $lock = if ($failure -eq 'locked') { [IO.File]::Open((Join-Path $output "$package.msi"), 'Open', 'Read', 'None') }
         $failed = $false
-        try { & $publish -Version 1.0.0 -SmokeTest:($failure -eq 'smoke') | Out-Null }
+        try { & $publish -Version 1.0.0 -SmokeTest:($failure -eq 'smoke') 2>$null | Out-Null }
         catch { $failed = $true }
         finally { if ($lock) { $lock.Dispose() } }
         if (!$failed -or $before -ne (Snapshot)) { throw "$failure did not preserve the last good release." }

@@ -35,13 +35,21 @@ try {
     if (!$PortableOnly) {
         & dotnet restore $installer -v quiet
         if ($LASTEXITCODE) { throw "WiX restore failed (exit $LASTEXITCODE)." }
+        # WiX normally hard-links its outputs to obj/Release. A shared intermediate
+        # could therefore overwrite the published installer *during* compilation.
         & dotnet build $installer -c Release --no-restore --nologo --output $staging `
-            "-p:StudioVersion=$Version" "-p:StudioPayload=$payload"
+            "-p:StudioVersion=$Version" "-p:StudioPayload=$payload" "-p:IntermediateOutputPath=$staging/obj/" `
+            -p:CreateHardLinksForCopyFilesToOutputDirectoryIfPossible=false
         if ($LASTEXITCODE -or !(Test-Path -LiteralPath $msi)) { throw "Studio MSI build failed (exit $LASTEXITCODE)." }
         $packages += $msi
     }
     if ($SmokeTest) {
-        & "$PSScriptRoot/Test-Package.ps1" -Packages $packages -Payload $payload
+        # Windows Installer's COM reader can keep the MSI open past view.Close().
+        # End the reader process before attempting to promote the staged files.
+        foreach ($package in $packages) {
+            & pwsh -NoProfile -NonInteractive -File "$PSScriptRoot/Test-Package.ps1" -Packages $package -Payload $payload
+            if ($LASTEXITCODE) { throw "Package smoke test failed: $package (exit $LASTEXITCODE)." }
+        }
     }
 
     # A failed MSI build or smoke test must never leave a new ZIP beside an old
@@ -77,5 +85,8 @@ try {
     }
     $packages | ForEach-Object { Get-Item -LiteralPath (Join-Path $out (Split-Path $_ -Leaf)) } | Select-Object FullName,Length
 } finally {
-    if ($cleanup -and (Test-Path -LiteralPath $staging)) { Remove-Item -LiteralPath $staging -Force -Recurse }
+    if ($cleanup -and (Test-Path -LiteralPath $staging)) {
+        try { Remove-Item -LiteralPath $staging -Force -Recurse }
+        catch { Write-Warning "Could not remove staging directory $staging`: $_" }
+    }
 }
