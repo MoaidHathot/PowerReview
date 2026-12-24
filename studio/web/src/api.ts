@@ -90,6 +90,7 @@ export type Defaults = Partial<Settings> & {
   workspace?: string
   comment_layout?: keyof typeof import('./layout').layouts
   current_file_only?: boolean
+  continuous_changes?: boolean
   reviewer_config?: string
   open_code_config?: string
   repositories?: Record<string, string>

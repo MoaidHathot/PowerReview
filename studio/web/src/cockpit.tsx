@@ -28,6 +28,7 @@ import {
   Bookmark,
   AlignLeft,
   Columns2,
+  Files,
   BookOpenText,
   WrapText,
   Braces,
@@ -59,7 +60,8 @@ import {
 } from './api'
 import { Avatar, Modal, Empty, Loading } from './ui'
 import { Confirm, type QueueTarget } from './dialogs'
-import { Editor } from './editor'
+import { Editor, type StreamSize } from './editor'
+import { ChangeStream } from './change-stream'
 import { Card, Composer, commentsFor, type CardActions, type CardMemory, type Write } from './discussions'
 import { annotationTitle, lines, tone, authorKind, type InlineThread, type Surface } from './annotations'
 import { layouts, useReviewLayout, type Point } from './layout'
@@ -108,6 +110,7 @@ const modes: Record<Mode, [string, any]> = {
   both: ['Raw + rendered', SquareSplitHorizontal],
 }
 const closed = ['closed', 'fixed', 'wont_fix', 'by_design']
+const emptyMarkers: Comment[] = []
 function clean(s: string) {
   return s?.replace(/^refs\/heads\//, '')
 }
@@ -143,12 +146,17 @@ export default function Cockpit({
   const [positions, setPositions] = useState<any[]>()
   const presentation = useReviewLayout(url, view, from, to)
   const diff = loaded?.key === presentation.key ? loaded.diff : undefined
-  const { file, layout, panes, reader, options, updateReader } = presentation
+  const { file, layout, panes, options } = presentation
+  const continuous = !!panes.continuous && !initial.document
+  const [streamTarget, pointTo] = useState<{ path: string }>()
+  const reader = continuous ? (panes.streamReader ?? {}) : presentation.reader
+  const updateReader: typeof presentation.updateReader = (change, path) =>
+    continuous ? options({ streamReader: { ...reader, ...change } }) : presentation.updateReader(change, path)
   const { width, treeWidth, left = true, right = true, fileOnly = false } = panes
   const {
-    mode = of(file) ? 'both' : initial.document ? 'code' : 'split',
-    wrap = of(file) || initial.document,
-    hidden = false,
+    mode = continuous ? 'split' : of(file) ? 'both' : initial.document ? 'code' : 'split',
+    wrap = !continuous && (of(file) || initial.document),
+    hidden = continuous,
   } = reader
   const inspect = (right: boolean) => options({ right }),
     tree = (left: boolean) => options({ left }),
@@ -313,6 +321,7 @@ export default function Cockpit({
   }, [s?.iteration.id, s?.iteration.source_commit])
   useEffect(() => {
     setPositions(undefined)
+    pointTo(undefined)
     setChanges(undefined)
     requestJump(undefined)
     focus('')
@@ -362,7 +371,7 @@ export default function Cockpit({
   const available = files.some((f) => f.path === file)
   useEffect(() => {
     pair(undefined)
-    if (!file || !available) return
+    if (!file || !available || continuous) return
     let live = true
     broke('')
     select(undefined)
@@ -377,8 +386,19 @@ export default function Cockpit({
     return () => {
       live = false
     }
-  }, [url, file, from, to, available, presentation.key, s?.iteration.source_commit, s?.iteration.target_commit])
-  function choose(path: string) {
+  }, [
+    url,
+    file,
+    from,
+    to,
+    available,
+    presentation.key,
+    continuous,
+    s?.iteration.source_commit,
+    s?.iteration.target_commit,
+  ])
+  function choose(path: string, scrollToFile = true) {
+    if (continuous && scrollToFile) pointTo({ path })
     if (path === file) return
     presentation.choose(path)
     pair(undefined)
@@ -388,6 +408,15 @@ export default function Cockpit({
     highlight([])
     select(undefined)
     compose(false)
+  }
+  function changeFlow(value: boolean, path = file) {
+    if (creating) return
+    if (path !== file) choose(path, false)
+    pointTo(undefined)
+    select(undefined)
+    highlight([])
+    requestJump(undefined)
+    options({ continuous: value })
   }
   const comments = useMemo<Comment[]>(() => {
     const all = commentsFor(view, compare ? positions : undefined, to)
@@ -466,21 +495,26 @@ export default function Cockpit({
       }),
     [panel, findings, comments, paths, historic, from, to, history, selectedRun?.iteration],
   )
-  const inFile = useMemo(
-    () =>
-      toDisplay
-        .filter((c) => {
-          if (c.file !== file || !c.start) return false
-          if (c.atOrigin) return true
-          if (c.stale) return false
-          if (c.kind === 'thread') return !compare || !!positions
-          if (historic) return false
-          return c.side !== 'left' || (c.raw.base_iteration || undefined) === from
-        })
-        .sort(compareLines)
-        .map((c, i) => ({ ...c, ordinal: i + 1 })),
-    [toDisplay, file, historic, from, positions, compare],
-  )
+  const anchored = useMemo(() => {
+    const map = new Map<string, Comment[]>()
+    const available = toDisplay
+      .filter((c) => {
+        if (!c.file || !c.start) return false
+        if (c.atOrigin) return true
+        if (c.stale) return false
+        if (c.kind === 'thread') return !compare || !!positions
+        if (historic) return false
+        return c.side !== 'left' || (c.raw.base_iteration || undefined) === from
+      })
+      .sort(compareLines)
+    for (const c of available) {
+      const list = map.get(c.file!) ?? []
+      list.push({ ...c, ordinal: list.length + 1 })
+      map.set(c.file!, list)
+    }
+    return map
+  }, [toDisplay, historic, from, positions, compare])
+  const inFile = useMemo(() => anchored.get(file) ?? [], [anchored, file])
   const byId = useMemo(() => new Map(inFile.map((c) => [c.id, c])), [inFile])
   const matchesAuthor = (c: Comment) => {
     const kind = authorKind(c)
@@ -530,10 +564,11 @@ export default function Cockpit({
   const currentFile = filtered.filter((c) => c.file === file)
   const visible = fileOnly ? currentFile : filtered
   const visibleIds = new Set(visible.map((c) => c.id))
-  const eligible = useMemo(() => {
+  const markers = useMemo(() => {
     const ids = new Set(filtered.map((c) => c.id))
-    return inFile.filter((c) => ids.has(c.id))
-  }, [inFile, filtered])
+    return new Map([...anchored].map(([path, items]) => [path, items.filter((c) => ids.has(c.id))]))
+  }, [anchored, filtered])
+  const eligible = useMemo(() => markers.get(file) ?? [], [markers, file])
   const counts = useMemo(() => {
     const all = new Map<string, number>()
     for (const c of filtered) if (c.file) all.set(c.file, (all.get(c.file) ?? 0) + 1)
@@ -657,8 +692,9 @@ export default function Cockpit({
         return
       }
       choose(target)
-      if (c.side === 'left') updateReader({ mode: 'split', hidden: false }, target)
-      else if (c.start) updateReader({ hidden: false }, target)
+      if (c.side === 'left')
+        updateReader(continuous ? { mode: 'split' } : { mode: 'split', hidden: false }, target)
+      else if (c.start && !continuous) updateReader({ hidden: false }, target)
       if (text && !target.toLowerCase().includes(text.toLowerCase())) search('')
       if (
         (fileFilter === 'Unreviewed' && reviewed.has(target)) ||
@@ -944,7 +980,9 @@ export default function Cockpit({
     >
       <input
         type="checkbox"
-        aria-label={current ? 'Current file reviewed' : `Reviewed ${path}`}
+        aria-label={
+          current ? (continuous ? `Mark ${path} reviewed` : 'Current file reviewed') : `Reviewed ${path}`
+        }
         checked={reviewed.has(path)}
         disabled={compare || !!marking}
         onChange={() => mark(path)}
@@ -1100,6 +1138,74 @@ export default function Cockpit({
       }}
     />
   )
+  function renderEditor(value: Diff, measure?: (size: StreamSize) => void) {
+    const here = value.path === file
+    return (
+      <Editor
+        key={value.path}
+        active={here}
+        measure={measure}
+        initialPosition={measure ? undefined : presentation.initialPosition}
+        remember={presentation.remember}
+        url={url}
+        diff={value}
+        mode={mode}
+        comments={markers.get(value.path) ?? emptyMarkers}
+        selection={here ? selection : undefined}
+        onSelect={(anchor) => {
+          if (!creating && here) select(anchor)
+        }}
+        onMarker={marker}
+        onCreate={
+          historic || creating
+            ? undefined
+            : (anchor) => {
+                if (!here) choose(value.path, false)
+                create(anchor)
+              }
+        }
+        onHover={hover}
+        hovered={hovered}
+        threads={here ? threads : []}
+        focus={here ? focused : undefined}
+        jump={here && !!jump && jump === focused?.id}
+        jumped={() => requestJump(undefined)}
+        theme={setup.settings.theme}
+        wrap={wrap}
+        hidden={hidden}
+        tools={
+          here &&
+          selection &&
+          !creating && (
+            <>
+              <b>{lines(selection)}</b>
+              {!historic && (
+                <button title="Comment on selection · Ctrl+Enter" onClick={() => create(selection)}>
+                  <MessageSquare />
+                  {doc ? 'Note' : 'Comment'}
+                </button>
+              )}
+              <button
+                onClick={() =>
+                  talk({
+                    topic: `source:${file}:${from || 0}:${to || s.iteration.id}:${selection.side}:${selection.start}:${selection.col_start}:${selection.end}:${selection.col_end}`,
+                    title: 'Selected passage',
+                    anchor: selection,
+                  })
+                }
+              >
+                <Sparkles />
+                Ask
+              </button>
+              <button title="Clear selection" onClick={() => select(undefined)}>
+                <X />
+              </button>
+            </>
+          )
+        }
+      />
+    )
+  }
   const cockpit = (
     <main className="cockpit">
       <div className="review-head">
@@ -1298,7 +1404,7 @@ export default function Cockpit({
                   title="Your review of the latest iteration · independent of AI coverage"
                 >
                   <small>
-                    Your review{' '}
+                    Files you marked{' '}
                     <b>
                       {done} / {s.files.length}
                     </b>
@@ -1407,14 +1513,40 @@ export default function Cockpit({
                 <PanelLeft />
               </button>
             )}
+            {!doc && (
+              <div className="segmented stream-toggle" role="group" aria-label="File navigation">
+                <button
+                  aria-label="One file"
+                  aria-pressed={!continuous}
+                  disabled={creating}
+                  className={!continuous ? 'on' : ''}
+                  title="Focus on one file"
+                  onClick={() => changeFlow(false)}
+                >
+                  <FileCode2 />
+                  <span>One file</span>
+                </button>
+                <button
+                  aria-label="All changes"
+                  aria-pressed={continuous}
+                  disabled={creating}
+                  className={continuous ? 'on' : ''}
+                  title="Scroll continuously through matching changes"
+                  onClick={() => changeFlow(true)}
+                >
+                  <Files />
+                  <span>All changes</span>
+                </button>
+              </div>
+            )}
             <b className="crop grow" title={file}>
-              {file ? nameOf(file) : 'Changes'}
+              {continuous ? `${[...grouped.values()].flat().length} matching` : file ? nameOf(file) : 'Changes'}
             </b>
-            {!doc && available && checkbox(file, true)}
+            {!doc && !continuous && available && checkbox(file, true)}
             <div className="segmented">
               {(Object.keys(modes) as Mode[])
                 .filter((k) =>
-                  md
+                  md && !continuous
                     ? !doc || !['split', 'inline'].includes(k)
                     : !['preview', 'both'].includes(k) && (!doc || k === 'code'),
                 )
@@ -1465,7 +1597,7 @@ export default function Cockpit({
               <PanelRight />
             </button>
           </div>
-          {!compare && changed.has(file) && (
+          {!compare && !continuous && changed.has(file) && (
             <div className="history-strip rereview">
               <History />
               {previousReview
@@ -1493,7 +1625,26 @@ export default function Cockpit({
             </div>
           )}
           <div className="editor-host">
-            {diffError ? (
+            {continuous ? (
+              <ChangeStream
+                key={presentation.comparison}
+                url={url}
+                from={from}
+                to={to}
+                files={[...grouped.values()].flat()}
+                active={file}
+                request={streamTarget}
+                jump={jump}
+                counts={counts}
+                locked={creating}
+                activate={(path) => {
+                  if (!creating) choose(path, false)
+                }}
+                single={(path) => changeFlow(false, path)}
+                checkbox={(path) => checkbox(path, true)}
+                render={renderEditor}
+              />
+            ) : diffError ? (
               <Empty icon={TriangleAlert} title="Couldn't load file">
                 {diffError}
               </Empty>
@@ -1502,59 +1653,7 @@ export default function Cockpit({
                 Open a file from Changes.
               </Empty>
             ) : diff && diff.path === file ? (
-              <Editor
-                key={presentation.key}
-                initialPosition={presentation.initialPosition}
-                remember={presentation.remember}
-                url={url}
-                diff={diff}
-                mode={mode}
-                comments={eligible}
-                selection={selection}
-                onSelect={(s) => {
-                  if (!creating) select(s)
-                }}
-                onMarker={marker}
-                onCreate={historic || creating ? undefined : create}
-                onHover={hover}
-                hovered={hovered}
-                threads={threads}
-                focus={focused}
-                jump={!!jump && jump === focused?.id}
-                jumped={() => requestJump(undefined)}
-                theme={setup.settings.theme}
-                wrap={wrap}
-                hidden={hidden}
-                tools={
-                  selection &&
-                  !creating && (
-                    <>
-                      <b>{lines(selection)}</b>
-                      {!historic && (
-                        <button title="Comment on selection · Ctrl+Enter" onClick={() => create(selection)}>
-                          <MessageSquare />
-                          {doc ? 'Note' : 'Comment'}
-                        </button>
-                      )}
-                      <button
-                        onClick={() =>
-                          talk({
-                            topic: `source:${file}:${from || 0}:${to || s.iteration.id}:${selection.side}:${selection.start}:${selection.col_start}:${selection.end}:${selection.col_end}`,
-                            title: 'Selected passage',
-                            anchor: selection,
-                          })
-                        }
-                      >
-                        <Sparkles />
-                        Ask
-                      </button>
-                      <button title="Clear selection" onClick={() => select(undefined)}>
-                        <X />
-                      </button>
-                    </>
-                  )
-                }
-              />
+              renderEditor(diff)
             ) : (
               <Loading text="Preparing comparison…" />
             )}

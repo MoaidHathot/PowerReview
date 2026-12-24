@@ -669,6 +669,7 @@ export function SettingsDialog({
                 workspace: clean(startup.workspace),
                 comment_layout: startup.comment_layout,
                 current_file_only: startup.current_file_only,
+                continuous_changes: startup.continuous_changes,
                 reviewer_config: clean(startup.reviewer_config),
                 open_code_config: clean(startup.open_code_config),
                 repositories: Object.fromEntries(repos.map(([key, path]) => [key.trim(), path.trim()])),
@@ -748,6 +749,14 @@ export function SettingsDialog({
                 Start with current file only
               </label>
             </div>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!!startup.continuous_changes}
+                onChange={(e) => changeDefaults({ continuous_changes: e.target.checked })}
+              />
+              Start reviews in All changes · continuous scrolling
+            </label>
             <small>These defaults apply until you choose a layout or file scope in the workspace.</small>
             {(['reviewer_config', 'open_code_config'] as const).map((key) => (
               <div key={key} className="config-row">

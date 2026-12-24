@@ -2,6 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, CaseSensitive, X } from 'lucide-react'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 
+export function centerStreamLine(pane: editor.ICodeEditor, line: number) {
+  const node = pane.getDomNode(),
+    stream = node?.closest<HTMLElement>('.change-stream')
+  if (!stream || !node) return
+  pane.layout()
+  stream.scrollTop +=
+    node.getBoundingClientRect().top -
+    stream.getBoundingClientRect().top +
+    pane.getTopForLineNumber(line) -
+    pane.getScrollTop() -
+    Math.max(85, stream.clientHeight * 0.32)
+}
+
 // Match across inline Markdown formatting, but never across paragraphs, table
 // cells or embedded discussions. Highlight ranges without rewriting the DOM.
 function renderedMatches(paper: HTMLElement, text: string, sensitive: boolean) {
@@ -76,8 +89,20 @@ export function FileFind({
           options: { inlineClassName: i === index ? 'file-hit current' : 'file-hit' },
         })),
       )
-      if (matches[index]) pane.revealRangeInCenter(matches[index].range)
-      return () => marks.clear()
+      let frame = 0
+      if (matches[index]) {
+        const range = matches[index].range
+        pane.setPosition(range.getStartPosition())
+        pane.revealRangeInCenter(range)
+        if (pane.getDomNode()?.closest('.change-stream'))
+          frame = requestAnimationFrame(() => {
+            frame = requestAnimationFrame(() => centerStreamLine(pane, range.startLineNumber))
+          })
+      }
+      return () => {
+        cancelAnimationFrame(frame)
+        marks.clear()
+      }
     }
     if (!paper) return
     const matches = renderedMatches(paper, text, matchCase)

@@ -896,6 +896,191 @@ button.coverage-entry:hover {
 .live-state.refreshing {
   color: var(--accent);
 }
+.change-stream {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--bg);
+  overscroll-behavior: contain;
+  padding: 10px;
+  scroll-padding-top: 55px;
+}
+.change-block {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  background: var(--sheet);
+  margin-bottom: 12px;
+  overflow: clip;
+}
+.change-block.current {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+}
+.change-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  position: sticky;
+  top: -10px;
+  z-index: 12;
+  padding: 7px 10px;
+  background: var(--sheet);
+  border-bottom: 1px solid var(--line);
+  min-height: 46px;
+}
+.change-head button {
+  font-size: 11px;
+  gap: 6px;
+  white-space: nowrap;
+  min-width: 0;
+  padding: 4px;
+}
+.change-head svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.change-head .stream-name {
+  text-align: left;
+  justify-content: start;
+  color: var(--ink);
+  gap: 8px;
+}
+.stream-name b,
+.stream-name small {
+  display: block;
+  line-height: 1.35;
+}
+.stream-name b {
+  font-size: 12.5px;
+}
+.stream-name small,
+.stream-label {
+  color: var(--muted);
+  font-size: 11px;
+}
+.change-block.current .stream-name > svg {
+  color: var(--accent);
+}
+.change-head .open-file {
+  color: var(--accent);
+  padding: 6px 9px;
+  background: var(--tint);
+  border-radius: 7px;
+}
+.stream-count,
+.stream-stats {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.stream-stats {
+  font-family: var(--mono);
+  font-weight: 550;
+}
+.stream-stats span:first-child {
+  color: var(--green);
+}
+.stream-stats span:last-child {
+  color: var(--red);
+}
+.change-body {
+  position: relative;
+  min-height: 55px;
+}
+.stream-message {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+  padding: 14px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: auto;
+}
+.change-stream .file-find {
+  align-self: flex-start;
+  position: sticky;
+  top: 54px;
+  left: 10px;
+  width: fit-content;
+  max-width: 95%;
+  z-index: 12;
+}
+.change-stream .canvas:has(.file-find) {
+  overflow: clip;
+}
+.change-stream .file-find + .source-pane {
+  position: absolute;
+  inset: 0;
+}
+.viewer-bar .stream-toggle {
+  flex: none;
+}
+.viewer-bar .stream-toggle button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+@container (min-width:665px) {
+  .workspace:not(.no-left):not(.no-right) .viewer-bar .stream-toggle button:not(.on) span,
+  .viewer-bar .stream-toggle button span {
+    display: inline;
+  }
+}
+@container (min-width:416px) {
+  .viewer-bar .stream-toggle button.on span {
+    display: inline;
+  }
+}
+@container (max-width:395px) {
+  .viewer-bar {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 5px;
+  }
+  .change-head .file-review span,
+  .change-head .stream-stats,
+  .change-head .stream-label {
+    display: none;
+  }
+}
+@container (max-width:760px) {
+  .viewer-bar .segmented:not(.stream-toggle) span,
+  .open-file span,
+  .viewer-bar .file-review span {
+    display: none;
+  }
+}
+@container (max-width:570px) {
+  .change-stream {
+    padding: 5px;
+  }
+  .change-head {
+    padding: 6px;
+    gap: 4px;
+    top: -5px;
+  }
+  .stream-name small,
+  .stream-count,
+  .change-head .stream-name svg:nth-child(2) {
+    display: none;
+  }
+  .viewer-bar .stream-toggle button,
+  .viewer-bar .segmented button,
+  .viewer-bar > .icon {
+    padding: 4px;
+  }
+  .viewer-bar {
+    gap: 3px;
+  }
+}
 .anchor-context {
   display: grid;
   gap: 4px;

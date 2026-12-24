@@ -22,6 +22,8 @@ type Deck = {
 }
 type Reader = { mode?: Mode; wrap?: boolean; hidden?: boolean }
 type Panes = {
+  continuous?: boolean
+  streamReader?: Reader
   layout?: keyof typeof layouts
   fileOnly?: boolean
   left?: boolean
@@ -115,6 +117,7 @@ export function useReviewLayout(url: string, view: View, from?: number, to?: num
     [key, schedule],
   )
   return {
+    comparison,
     panes,
     layout,
     options: (change: Panes) => setPanes((old) => ({ ...old, ...change })),

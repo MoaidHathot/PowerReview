@@ -40,7 +40,7 @@ import {
   type Surface,
 } from './annotations'
 import { useReadingPosition } from './reading-position'
-import { FileFind } from './file-find'
+import { FileFind, centerStreamLine } from './file-find'
 import type { BookmarkPosition } from './layout'
 import { languageOf } from './snippets'
 ;(globalThis as any).MonacoEnvironment = { getWorker: () => new Worker('./worker.js', { type: 'module' }) }
@@ -56,7 +56,10 @@ export function utf16(line: string, col: number) {
   return units
 }
 type Pane = monaco.editor.IStandaloneCodeEditor
+export type StreamSize = { height: number; added?: number; removed?: number }
 type Props = {
+  measure?: (value: StreamSize) => void
+  active?: boolean
   url: string
   diff: Diff
   mode: Mode
@@ -81,6 +84,8 @@ type Props = {
 const text = (s: string | null) => (s || '').replace(/\r\n?/g, '\n')
 
 export function Editor({
+  measure,
+  active = true,
   url,
   diff,
   mode,
@@ -110,11 +115,16 @@ export function Editor({
   const combined = mode === 'split' || mode === 'inline',
     code = mode !== 'preview'
   const [epoch, refresh] = useState(0)
+  const [aligned, align] = useState<Diff>()
   const [glyphs, setGlyphs] = useState<{ node: HTMLButtonElement; group: Comment[] }[]>([])
   const [paper, setPaper] = useState<HTMLElement | null>(null)
   const [search, find] = useState('')
   const lastPane = useRef('right')
   useEffect(() => {
+    if (!active) {
+      find('')
+      return
+    }
     const show = () => {
       const box = document.querySelector<HTMLInputElement>('.file-find input')
       if (box) {
@@ -137,13 +147,13 @@ export function Editor({
       window.removeEventListener('studio-find', show)
       window.removeEventListener('keydown', key, true)
     }
-  }, [mode])
+  }, [mode, active])
   const source = useMemo(() => text(diff.right.text), [diff.right.text])
   const originalSource = useMemo(() => text(diff.left.text), [diff.left.text])
   const raw = code ? (edit.current.right ?? edit.current.left) : undefined
   useReadingPosition(
     diff.right.missing && !combined ? originalSource : source,
-    raw,
+    measure ? undefined : raw,
     mode === 'both' || mode === 'preview' ? paper : null,
     initialPosition,
     remember,
@@ -192,7 +202,7 @@ export function Editor({
       links: false,
       wordWrap: wrap ? 'on' : 'off',
       padding: { top: 14, bottom: 20 },
-      scrollbar: { verticalScrollbarSize: 9, horizontalScrollbarSize: 9 },
+      scrollbar: { verticalScrollbarSize: 9, horizontalScrollbarSize: 9, alwaysConsumeMouseWheel: !measure },
       renderLineHighlight: 'line',
       overviewRulerLanes: 1,
       folding: true,
@@ -201,6 +211,7 @@ export function Editor({
       fixedOverflowWidgets: true,
     }
     let dispose: () => void
+    let comparison: monaco.editor.IStandaloneDiffEditor | undefined
     if (combined) {
       const d = monaco.editor.createDiffEditor(box.current, {
         ...common,
@@ -212,6 +223,7 @@ export function Editor({
         hideUnchangedRegions: { enabled: hidden, contextLineCount: 4 },
       })
       d.setModel({ original: left, modified: right })
+      comparison = d
       edit.current = { left: d.getOriginalEditor(), right: d.getModifiedEditor() }
       dispose = () => {
         d.setModel(null)
@@ -348,14 +360,54 @@ export function Editor({
         else selected(r, r.getPosition(), true)
       })
     }
+    const listeners: monaco.IDisposable[] = []
+    let frame = 0
+    if (measure) {
+      // Monaco normally owns vertical scrolling. In All changes each block
+      // instead takes the height of its aligned rows, folds and view zones.
+      // Bound very large files so Monaco can still virtualize their lines.
+      const panes = Object.values(edit.current)
+      const update = () => {
+        if (frame) return
+        frame = requestAnimationFrame(() => {
+          frame = 0
+          const changes = comparison?.getLineChanges()
+          if (comparison && !changes) return
+          const size: StreamSize = {
+            height: Math.min(24000, Math.max(65, ...panes.map((p) => p.getContentHeight() + 2))),
+          }
+          if (changes) {
+            size.added = changes.reduce(
+              (total, c) => total + Math.max(0, c.modifiedEndLineNumber - c.modifiedStartLineNumber + 1),
+              0,
+            )
+            size.removed = changes.reduce(
+              (total, c) => total + Math.max(0, c.originalEndLineNumber - c.originalStartLineNumber + 1),
+              0,
+            )
+          }
+          if (diff.left.missing) size.removed = 0
+          if (diff.right.missing) size.added = 0
+          measure(size)
+          align(diff)
+        })
+      }
+      align(undefined)
+      for (const pane of panes)
+        listeners.push(pane.onDidContentSizeChange(update), pane.onDidChangeHiddenAreas(update))
+      if (comparison) listeners.push(comparison.onDidUpdateDiff(update))
+      update()
+    }
     refresh((i) => i + 1)
     return () => {
+      cancelAnimationFrame(frame)
+      listeners.forEach((listener) => listener.dispose())
       edit.current = {}
       dispose()
       right.dispose()
       left.dispose()
     }
-  }, [diff, layout, theme, wrap, hidden])
+  }, [diff, layout, theme, wrap, hidden, measure])
   useEffect(() => {
     const remove: (() => void)[] = []
     const next: typeof glyphs = []
@@ -428,6 +480,7 @@ export function Editor({
   useEffect(() => {
     if (
       !epoch ||
+      (measure && aligned !== diff) ||
       !jump ||
       !focus?.start ||
       (focus.stale && !focus.atOrigin) ||
@@ -447,15 +500,31 @@ export function Editor({
       focus.col_end ? utf16(model.getLineContent(end), focus.col_end) + 1 : model.getLineMaxColumn(end),
     )
     // Wait for the target model, its diff alignment and restored view zones.
+    if (measure && hidden) {
+      // Monaco reveals just the surrounding unchanged region when the cursor
+      // moves. Switching off folding globally would expand every other file.
+      pane.setPosition({ lineNumber: end, column: 1 })
+      pane.setPosition({ lineNumber: line, column: range.startColumn })
+    }
+    let center = 0
     const frame = requestAnimationFrame(() => {
       if (pane.getModel() !== model) return
       if (end - line > pane.getLayoutInfo().height / 24)
         pane.revealLineNearTop(line, monaco.editor.ScrollType.Immediate)
       else pane.revealRangeInCenter(range, monaco.editor.ScrollType.Immediate)
-      jumped()
+      if (measure)
+        center = requestAnimationFrame(() => {
+          if (pane.getModel() !== model) return
+          centerStreamLine(pane, line)
+          jumped()
+        })
+      else jumped()
     })
-    return () => cancelAnimationFrame(frame)
-  }, [jump, focus?.id, epoch, diff, code])
+    return () => {
+      cancelAnimationFrame(frame)
+      cancelAnimationFrame(center)
+    }
+  }, [jump, focus?.id, epoch, diff, code, aligned, measure, hidden])
   useEffect(() => {
     if (!selection || (selection.origin !== 'preview' && selection.col_start)) return
     const pane = edit.current[selection.side],

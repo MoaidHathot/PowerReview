@@ -6,7 +6,8 @@ namespace PowerReviewer.Studio;
 public sealed record Defaults(string? Workspace = null, string[]? Projects = null, int Concurrency = 2,
     int RefreshMinutes = 5, string? ReviewerConfig = null, string? OpenCodeConfig = null, string[]? Connections = null,
     Dictionary<string, string>? Repositories = null, string? Theme = null, InboxRepositories? InboxRepositories = null,
-    int? DiscussionSeconds = null, int? MetadataSeconds = null, CommentLayout? CommentLayout = null, bool? CurrentFileOnly = null);
+    int? DiscussionSeconds = null, int? MetadataSeconds = null, CommentLayout? CommentLayout = null, bool? CurrentFileOnly = null,
+    bool? ContinuousChanges = null);
 public enum CommentLayout { Mixed, Sidebar, Inline, Floating, Markers }
 public sealed record Preferences(string[] Projects, int Concurrency, int RefreshMinutes, string[] Connections, string Theme,
     InboxRepositories? InboxRepositories = null, int? DiscussionSeconds = null, int? MetadataSeconds = null);
@@ -215,6 +216,7 @@ public sealed class StudioFiles
             var panes = ReadLayout("review-panes");
             if (Defaults.CommentLayout is { } mode) panes.TryAdd("layout", JsonSerializer.SerializeToElement(mode, ReviewJson.Options));
             if (Defaults.CurrentFileOnly is { } scope) panes.TryAdd("fileOnly", JsonSerializer.SerializeToElement(scope));
+            if (Defaults.ContinuousChanges is { } flow) panes.TryAdd("continuous", JsonSerializer.SerializeToElement(flow));
             return new { panes, review = ReadLayout(LayoutKey(url)) };
         }
     }

@@ -130,7 +130,7 @@ class ActivityFeed:
         assert text.input_value() == 'Keep my draft during the update'
         click('Dismiss notice')
         page.locator('.live-bar button',has_text='Load v2').click()
-        page.locator('.live-bar button').first.wait_for(state='detached')
+        page.locator('.live-bar button',has_text='Load v2').wait_for(state='detached')
         assert page.get_by_label('Destination iteration').locator('option:checked').inner_text().startswith('v2')
         assert self.refreshes==1
         page.keyboard.press('F5');page.get_by_text('Review updated',exact=True).first.wait_for()
