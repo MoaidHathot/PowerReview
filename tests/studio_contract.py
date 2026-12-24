@@ -929,7 +929,7 @@ def main():
             assert media['answer']['citations'],media['text']
             saved=d.request('evidence',url=addr,id=media['run'],evidence=media['answer']['citations'][0]['evidence'])['evidence'][0]['result']
             assert saved['private'] and saved['assets'][0]['data']==DOT and saved['assets'][1]['url']=='https://example.org/video'
-            sample=d.request('chat',url=addr,topic='review',profile='local-csharp',agent='tests',question='Run sample')[-1]
+            sample=d.request('chat',url=addr,topic='review',question='Run sample')[-1]
             assert sample['text'].strip()=='42' and sample['answer']['citations'][0]['label']=='scratch:csharp',sample['text']
             for addr in (url,doc['address']):d.request('enqueue',assignment={'address':addr,'title':'Review','mode':'drafts'})
             first=d.request('queue');assert len(first)==2 and sum(j['state']=='running' for j in first)<=1

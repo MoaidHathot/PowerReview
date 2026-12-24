@@ -7,10 +7,10 @@ public sealed record Defaults(string? Workspace = null, string[]? Projects = nul
     int RefreshMinutes = 5, string? ReviewerConfig = null, string? OpenCodeConfig = null, string[]? Connections = null,
     Dictionary<string, string>? Repositories = null, string? Theme = null, InboxRepositories? InboxRepositories = null,
     int? DiscussionSeconds = null, int? MetadataSeconds = null, CommentLayout? CommentLayout = null, bool? CurrentFileOnly = null,
-    bool? ContinuousChanges = null);
+    bool? ContinuousChanges = null, bool? LocalExperiments = null);
 public enum CommentLayout { Mixed, Sidebar, Inline, Floating, Markers }
 public sealed record Preferences(string[] Projects, int Concurrency, int RefreshMinutes, string[] Connections, string Theme,
-    InboxRepositories? InboxRepositories = null, int? DiscussionSeconds = null, int? MetadataSeconds = null);
+    InboxRepositories? InboxRepositories = null, int? DiscussionSeconds = null, int? MetadataSeconds = null, bool? LocalExperiments = null);
 
 // Studio's inbox is a view over shared PowerReview discovery and saved sessions.
 // Keys include the project and organization (or the full Azure Server collection).
@@ -77,6 +77,7 @@ public sealed class StudioFiles
     public Preferences Settings { get; private set; }
     public string Workspace => Platform.Workspace;
     public string OpenCodeFile => Reviewer.OpenCodeConfig ?? ReviewerConfig.DefaultOpenCode;
+    public string[] BaseProfiles { get; }
 
     public StudioFiles(string? workspace = null, string? file = null)
     {
@@ -94,6 +95,9 @@ public sealed class StudioFiles
         if (Defaults.OpenCodeConfig != null) Reviewer = Reviewer with { OpenCodeConfig = Resolve(Defaults.OpenCodeConfig) };
         var profiles = new Dictionary<string, ReviewerProfile>(Reviewer.Profiles ?? []);
         profiles.TryAdd("default", new());
+        // Old queue entries and checkpoint hashes still refer to the synthetic
+        // profiles below. Only real user presets are selectable on new runs.
+        BaseProfiles = profiles.Keys.OrderBy(k=>k!=Reviewer.DefaultProfile).ToArray();
         var configured = profiles.GetValueOrDefault(Reviewer.DefaultProfile) ?? profiles["default"];
         string[] roles = ["investigator", "whole", "verifier", "ask", "followup", "tests", "performance", "correctness", "compatibility"];
         profiles.TryAdd("quick", configured with { Strategy = new(PlanningMode.WholeOnly, ArticleReview: false, IntegrationPass: false), Experiments = null });
@@ -120,7 +124,7 @@ public sealed class StudioFiles
         if (discussion != 0 && discussion is < 30 or > 86400 || metadata != 0 && metadata is < 60 or > 86400)
             throw new ArgumentException("Use 0 to disable live checks, or 30–86400 seconds for discussions and 60–86400 for metadata.");
         return value with { InboxRepositories = value.InboxRepositories ?? Defaults.InboxRepositories ?? new(),
-            DiscussionSeconds = discussion, MetadataSeconds = metadata };
+            DiscussionSeconds = discussion, MetadataSeconds = metadata, LocalExperiments = value.LocalExperiments ?? Defaults.LocalExperiments ?? true };
     }
 
     public Preferences Set(Preferences settings, Defaults? defaults = null)
@@ -132,11 +136,13 @@ public sealed class StudioFiles
         lock (_gate)
         {
             settings = Effective(settings with { InboxRepositories = settings.InboxRepositories ?? Settings.InboxRepositories,
+                LocalExperiments = settings.LocalExperiments ?? Settings.LocalExperiments,
                 DiscussionSeconds = settings.DiscussionSeconds ?? Settings.DiscussionSeconds,
                 MetadataSeconds = settings.MetadataSeconds ?? Settings.MetadataSeconds });
             if (defaults != null) SaveConfig(defaults with { Projects = settings.Projects, Concurrency = settings.Concurrency,
                 RefreshMinutes = settings.RefreshMinutes, Connections = settings.Connections, Theme = settings.Theme,
-                InboxRepositories = settings.InboxRepositories, DiscussionSeconds = settings.DiscussionSeconds, MetadataSeconds = settings.MetadataSeconds });
+                InboxRepositories = settings.InboxRepositories, DiscussionSeconds = settings.DiscussionSeconds, MetadataSeconds = settings.MetadataSeconds,
+                LocalExperiments = settings.LocalExperiments });
             Write("preferences", settings);
             return Settings = settings;
         }

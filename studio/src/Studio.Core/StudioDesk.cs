@@ -77,21 +77,40 @@ public sealed partial class StudioDesk : IAsyncDisposable
             !string.Equals(c.Author.Id,s.MyId,StringComparison.OrdinalIgnoreCase) && c.MentionedIds?.Contains(s.MyId,StringComparer.OrdinalIgnoreCase) == true)) == true;
     }
 
+    // Preview uses the exact same host-supplied attributes as execution. Never
+    // open a remote PR just to paint the review options, or return raw profiles.
+    private ResolvedReview Preview(string? url, string? profile, string? previous = null)
+    {
+        if (url != null && previous != null) return _api.SettingsFor(RunFor(url,previous).Header.Request);
+        if (url != null && IsDocument(url)) return _api.ProfileFor(null,profile);
+        if (url != null && _files.Reviewer.Bindings is {Length:>0} && Reviews.GetSession(url)?.Session is { } saved)
+            return _api.ProfileFor(saved,profile);
+        return _files.Reviewer.Layer(new(),profile);
+    }
+
+    private object DescribeProfile(ResolvedReview settings, bool article=false)
+    {
+        var p = ReviewPolicy.Compose(settings.Profile,Platform,_files.Reviewer.Services,article:article,allowLocal:Settings.LocalExperiments!=false);
+        var agent = DefaultAgent(p);
+        var budget = p.Budget ?? new();
+        var experiments = p.Experiments;
+        var scratch = experiments?.ScratchRecipes?.ContainsKey("csharp")==true;
+        var connections = (p.OpenCodeServers ?? Settings.Connections).Intersect(Settings.Connections).ToArray();
+        return new { settings.Name, settings.Rules, agents = (p.Agents ?? []).Keys.ToArray(),
+            planning = p.Strategy!.Planning, p.Strategy.Depth, p.Strategy.MinimumSeverity, p.Strategy.MinimumConfidence,
+            experiments = experiments != null, scratchCsharp = scratch, sdkAvailable = ReviewPolicy.HasCsharpSdk,
+            experimentRoles = experiments?.Roles ?? ["investigator", "verifier", "whole", "ask", "followup"],
+            restrictedRoles = (p.Agents ?? []).Where(pair=>pair.Value.Tools is { } tools && !tools.Contains("experiment")).Select(pair=>pair.Key),
+            projectTests = !article && experiments?.Recipes?.Count>0, connections,
+            agent.Model, agent.Effort, agent.Runtime, budget.Seconds, budget.AgentSeconds, budget.Parallelism,budget.MaxAgents,budget.MaxTools,budget.MaxExperiments,
+            automatic = p.Strategy.PlannerSpecialists?.Select(s=>s.Role).ToArray() ?? [],
+            required = p.Strategy.Specialists?.Select(s => s.Role).ToArray() ?? [] };
+    }
+
     private async Task<object> InitAsync()
     {
         await using var personal = _files.Reviewer.Sources();
-        var profiles = (_files.Reviewer.Profiles ?? []).Keys.Append("default").Distinct().Select(name =>
-        {
-            var p = _files.Reviewer.Profiles?.GetValueOrDefault(name) ?? new();
-            var agent = DefaultAgent(p);
-            var budget = p.Budget ?? new();
-            return new { name, agents = (p.Agents ?? []).Keys.Concat(Specialists.Keys).Distinct().ToArray(),
-                planning = p.Strategy?.Planning ?? PlanningMode.Adaptive, experiments = p.Experiments != null,
-                scratchCsharp = p.Experiments is {Runner:"local"} e && e.ScratchRecipes?.ContainsKey("csharp") == true,
-                agent.Model, agent.Effort, agent.Runtime, budget.Seconds, budget.AgentSeconds, budget.Parallelism,budget.MaxAgents,budget.MaxTools,
-                automatic = (p.Strategy?.PlannerSpecialists?.Select(s => s.Role) ?? Specialists.Keys.Where(k => k != "editor")).ToArray(),
-                required = p.Strategy?.Specialists?.Select(s => s.Role).ToArray() ?? [] };
-        });
+        var profiles = _files.BaseProfiles.Select(name => DescribeProfile(Preview(null,name))).ToArray();
         return new { _files.Workspace, settings = Settings, workspaces = ConfigLoader.Workspaces(Platform),
             projects = Projects(), _files.ConfigPath, _files.OpenCodeFile, _files.Reviewer.DefaultProfile,
             defaults = _files.Defaults, profiles, hasBindings = _files.Reviewer.Bindings is {Length:>0}, sources = personal.Connections, connectionWarning = personal.Warning, Version, Build };

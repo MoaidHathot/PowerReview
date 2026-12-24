@@ -14,7 +14,9 @@ public sealed record ReviewTarget(string Module, string Address, string Workspac
 public sealed record ReviewRequest(ReviewTarget Target, string Profile = "default", DeliveryMode Delivery = DeliveryMode.Report,
     string? Question = null, Location? Selection = null, string? Overlay = null,
     string? Parent = null, ReplayStage From = ReplayStage.Investigate, bool PlanOnly = false, bool Independent = false,
-    string? Agent = null, ConversationTurn[]? Conversation = null);
+    string? Agent = null, ConversationTurn[]? Conversation = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Depth = null);
 
 public sealed record ConversationTurn(string Speaker, string Text);
 public sealed record Citation(string Evidence, string Label, string? Locator = null);

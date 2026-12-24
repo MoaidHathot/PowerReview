@@ -8,6 +8,7 @@
   "comment_layout": "mixed",
   "current_file_only": false,
   "continuous_changes": false,
+  "local_experiments": true,
   "concurrency": 2,
   "theme": "light",
   "repositories": {},

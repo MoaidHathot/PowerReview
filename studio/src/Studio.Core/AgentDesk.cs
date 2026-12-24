@@ -6,14 +6,7 @@ namespace PowerReviewer.Studio;
 
 public sealed partial class StudioDesk
 {
-    private static readonly Dictionary<string, string> Specialists = new()
-    {
-        ["correctness"] = "Trace concrete data and control flow. Test boundary inputs and failure handling.",
-        ["performance"] = "Check actual types, sizes, query providers and hot paths. Separate measurements from estimates.",
-        ["compatibility"] = "Check contracts against callers, wire representations and earlier behavior.",
-        ["tests"] = "Examine coverage and run focused tests when the experiment capability is available.",
-        ["editor"] = "Adapt feedback to the user's requested voice. Preserve all facts and return suggested wording in proposed_body."
-    };
+    private static IReadOnlyDictionary<string,string> Specialists => ReviewPolicy.Specialists;
 
     private async Task<ReviewRequest> PrepareAsync(Assignment item, CancellationToken ct)
     {
@@ -40,10 +33,15 @@ public sealed partial class StudioDesk
         return request with { Independent = item.Mode == "independent" };
     }
 
-    private ReviewerProfile ComposeProfile(ReviewRequest request, Assignment item, bool legacyPlanning = false)
+    private ReviewerProfile ComposeProfile(ReviewRequest request, Assignment item, bool legacyPlanning = false, bool legacyDefaults = false)
     {
         var cfg = _files.Reviewer;
-        var profile = cfg.Resolve(request.Profile);
+        var legacy = legacyPlanning || legacyDefaults;
+        var profile = legacy ? cfg.Resolve(request.Profile) : _api.SettingsFor(request).Profile;
+        if (!legacy) profile = ReviewPolicy.Compose(profile with { Budget=Limits(profile,item) },Platform,cfg.Services,
+            item.Depth ?? request.Depth, item.AllowCsharp!=false, request.Target.Module=="article", Settings.LocalExperiments!=false);
+        if (legacy && Settings.LocalExperiments==false && profile.Experiments is { } recipes &&
+            (recipes.Runner is "local" or "trusted-local" || recipes.Runner==null && recipes.Image==null)) profile = profile with { Experiments=null };
         var agents = new Dictionary<string, AgentSettings>(profile.Agents ?? []);
         var inherited = agents.GetValueOrDefault("default") ?? new();
         foreach (var (key, focus) in Specialists) agents.TryAdd(key, inherited with { Instructions = inherited.Instructions + "\n" + focus });
@@ -62,8 +60,9 @@ public sealed partial class StudioDesk
             if (requested.Any(role => !agents.ContainsKey(role))) throw new ArgumentException("Unknown configured agent.");
             strategy = strategy with
             {
-                Specialists = requested.Length == 0 ? strategy.Specialists : requested.Select(Offer).ToArray(),
-                PlannerSpecialists = requested.Length > 0 ? [] : strategy.PlannerSpecialists ??
+                Specialists = requested.Length == 0 ? strategy.Specialists :
+                    (legacy ? [] : strategy.Specialists ?? []).Concat(requested.Select(Offer)).DistinctBy(s=>s.Role).ToArray(),
+                PlannerSpecialists = legacy && requested.Length > 0 ? [] : strategy.PlannerSpecialists ??
                     Specialists.Keys.Where(k => k != "editor").Select(Offer).ToArray()
             };
         }
@@ -94,7 +93,7 @@ public sealed partial class StudioDesk
     {
         var item = job.Assignment;
         var recovery = job.Run == null ? null : ResolveRecovery(job);
-        var request = recovery?.Request ?? await PrepareAsync(item, ct);
+        var request = recovery?.Request ?? (await PrepareAsync(item, ct)) with { Depth=item.Depth };
         var profile = recovery?.Profile ?? ComposeProfile(request, item);
         if (recovery?.DeliveryOnly != true)
         {
@@ -107,7 +106,7 @@ public sealed partial class StudioDesk
             progress("Checking review model");
             await ValidateModelAsync(profile, item, ct);
             progress("Checking research connections");
-            var sources = await ConnectionsAsync(_files.Reviewer.Resolve(request.Profile), ct);
+            var sources = await ConnectionsAsync(profile, ct);
             foreach (var message in sources) progress("warning:" + message);
         }
         await using var host = Host(request, profile, progress, recovery?.LegacyPlanning == true);
@@ -240,7 +239,7 @@ public sealed partial class StudioDesk
                 drafts = topic != "review" ? null : s.DraftOperations.Values.Where(d => d.Status != DraftStatus.Submitted)
                     .Take(20).Select(d => new { d.FilePath, d.LineStart, d.Body, d.AuthorName })
             };
-            var limit = (_files.Reviewer.Resolve(request.Profile).Budget ?? new()).MaxInputChars;
+            var limit = (_api.SettingsFor(request).Profile.Budget ?? new()).MaxInputChars;
             static string Clip(string text, int length) => text.Length > length ? text[..length] + " … [abbreviated]" : text;
             var remaining = limit / 6;
             var turns = new List<ConversationTurn>();
@@ -264,7 +263,8 @@ public sealed partial class StudioDesk
             };
             var agentName = role ?? "PowerReviewer";
             _files.Append(url, topic, new(Guid.NewGuid().ToString("N"), "You", question, DateTimeOffset.UtcNow, Source: request.Target.Snapshot));
-            await using var host = Host(request, ComposeProfile(request, new(url, s.PullRequest.Title, reviewer, role, Model: args.Optional("model"))));
+            await using var host = Host(request, ComposeProfile(request, new(url, s.PullRequest.Title, reviewer, role, Model: args.Optional("model"),
+                AllowCsharp: !Flag(args,"disable_csharp"))));
             var answer = await host.Harness.Start(request, turn.Token).Completion;
             _files.Append(url, topic, new(Guid.NewGuid().ToString("N"), agentName, answer.Summary, DateTimeOffset.UtcNow,
                 answer.RunId, answer.Answer, answer.Snapshot));

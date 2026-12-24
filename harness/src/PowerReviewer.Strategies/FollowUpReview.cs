@@ -52,7 +52,7 @@ public sealed partial class VerifiedReview
             var restricted = prior.Private || prior.Experiments.Any(x => x.Private) || currentTrials.Any(t => t.Result.Private);
             try
             {
-                var response = await context.AskAsync<FollowUpCheck>(key, "followup", Boundary + """
+                var response = await context.AskAsync<FollowUpCheck>(key, "followup", Boundary + Judgment + Signal + """
 
                     Reassess this reviewer's earlier issue against the NEW snapshot. Read relevant pinned source if needed.
                     Check the original trigger, changes and replies. A resolution, author claim, declined fix or moved line alone does not establish correctness.

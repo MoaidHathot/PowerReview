@@ -91,7 +91,7 @@ public sealed partial class VerifiedReview
                     parts = Limited(parts.Prepend(anchor).Distinct(), context.Budget.MaxInputChars / 3),
                     evidence = reads.Take(8).Select(e => new { e.Id, e.Tool, e.Result.Source, content = ChangeMap.Clip(e.Result.Content, 3000) })
                 };
-                var answer = await context.AskAsync<Verification>("verify:" + id, "verifier", Boundary + "\n" +
+                var answer = await context.AskAsync<Verification>("verify:" + id, "verifier", Boundary + Judgment + Signal + "\n" +
                     "Try to disprove this proposed finding and its fix. Verify the concrete input, surrounding contract and applicable revision. " +
                     "Trace whether a real caller can trigger it, or cite an explicit violated contract. A different implementation, " +
                     "a missing convenience or a hypothetical future requirement is insufficient. Consider contrary evidence. " +

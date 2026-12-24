@@ -27,7 +27,7 @@ public sealed partial class VerifiedReview
             bool restricted = false;
             try
             {
-                var response = await context.AskAsync<ThreadChecks>(key, "followup", Boundary + """
+                var response = await context.AskAsync<ThreadChecks>(key, "followup", Boundary + Judgment + Signal + """
 
                     Review each of my published discussions on the current pinned change. Return one check per thread_id.
                     Compare my request, the author's response and the actual implementation. Read pinned code where necessary.

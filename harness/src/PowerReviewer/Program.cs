@@ -32,6 +32,7 @@ internal static class Program
         powerreviewer connections [--server NAME] [--connect]
 
         Common: --workspace NAME --profile NAME --config FILE --temp-dir DIR --format json|markdown|html
+        Review depth: --depth focused|automatic|deep (defaults to automatic)
         Progress: --progress (stderr; automatic in terminals) | --events (JSON Lines on stdout) | --quiet
         PR reviews record an advisory assessment by default. --drafts also creates local AI drafts.
         --report-only skips delivery. --independent also skips all comparison to existing feedback.
@@ -130,6 +131,12 @@ internal static class Program
                 break;
             default: throw new ArgumentException("Unknown command. See powerreviewer --help.");
         }
+        if (cli["depth"] is { } depth)
+        {
+            if (cli.Verb is not ("review" or "rereview" or "plan" or "replay"))
+                throw new ArgumentException("Set --depth when planning or starting a review.");
+            request = request with { Depth = depth };
+        }
         Task? stream = null;
         bool human = cli["events"] == null && cli["quiet"] == null && (cli["progress"] != null || !Console.IsErrorRedirected);
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
@@ -198,7 +205,7 @@ internal static class Program
                     "events" or "progress" or "quiet" or "staged" or "working-tree" or "drafts" or "report-only" or "independent" or "include-untracked" or "overlay-stdin" or "full" or "connect" => "true",
                     "url" or "article" or "commit" or "base" or "head" or "snapshot" or "since" or "profile" or "workspace" or
                     "config" or "temp-dir" or "format" or "question" or "file" or "line" or "end" or "side" or "after" or "id" or "experiment" or "labels" or
-                    "rating" or "issue" or "note" or "server" or
+                    "rating" or "issue" or "note" or "server" or "depth" or
                     "variant" or "repo-path" or "from" or "finding" => ++i < args.Length && !args[i].StartsWith("--", StringComparison.Ordinal)
                         ? args[i] : throw new ArgumentException("Expected a value for " + arg),
                     _ => throw new ArgumentException("Unknown option " + arg)

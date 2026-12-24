@@ -42,15 +42,12 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
     public async Task<ReviewRequest> PrepareAsync(string? url, string? article, LocalReview? local, string? repo,
         string? snapshot, string? since, string? profile, DeliveryMode delivery, CancellationToken ct)
     {
-        var identity = new Dictionary<string, string> { ["workspace"] = platform.Workspace };
         if (article != null)
         {
             if (url != null || local != null || since != null || delivery == DeliveryMode.Drafts)
                 throw new ArgumentException("Articles are reviewed independently, without PR options.");
-            identity["module"] = "article";
-            if (Uri.TryCreate(article, UriKind.Absolute, out var uri) && !uri.IsFile) identity["host"] = uri.IdnHost;
-            else article = Path.GetFullPath(article);
-            return new(new("article", article, platform.Workspace, snapshot), config.Select(identity, profile));
+            if (!Uri.TryCreate(article, UriKind.Absolute, out var uri) || uri.IsFile) article = Path.GetFullPath(article);
+            return new(new("article", article, platform.Workspace, snapshot), profile ?? config.DefaultProfile);
         }
 
         using var module = new PullRequestModule(platform);
@@ -64,24 +61,36 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
         if (snapshot == null && UrlParser.DetectProvider(url) != ProviderType.Local)
             url = (await reviews.OpenAsync(url, repo, ct: ct)).Session.PullRequest.Url;
         var session = reviews.Session(url);
-        profile = ProfileFor(session,profile);
+        profile ??= config.DefaultProfile;
         // Pin both endpoints now. A concurrently refreshed session must not silently replace this selection.
         snapshot ??= (await reviews.PrepareReviewSnapshotAsync(url, expectedSource: session.Iteration.SourceCommit,
             expectedTarget: session.Iteration.TargetCommit, ct: ct)).Id;
         return new(new("pr", session.PullRequest.Url, platform.Workspace, snapshot, since), profile, delivery);
     }
 
-    public string ProfileFor(ReviewSession? session, string? requested = null)
+    public ResolvedReview ProfileFor(ReviewSession? session, string? requested = null, string? article = null)
     {
         var identity = new Dictionary<string,string> { ["workspace"] = platform.Workspace, ["module"] = session == null ? "article" : "pr" };
-        if (session == null) return config.Select(identity,requested);
+        if (session == null)
+        {
+            if (Uri.TryCreate(article, UriKind.Absolute, out var uri) && !uri.IsFile) identity["host"] = uri.IdnHost;
+            return config.Layer(identity,requested);
+        }
         identity["organization"] = session.Provider.Organization;
         identity["project"] = session.Provider.Project;
         identity["repository"] = session.Provider.Repository;
         identity["provider"] = session.Provider.Type.ToString();
         identity["target_branch"] = session.PullRequest.TargetBranch;
         if (session.Git.RepoPath != null) identity["path"] = Path.GetFullPath(session.Git.RepoPath);
-        return config.Select(identity,requested);
+        return config.Layer(identity,requested);
+    }
+
+    public ResolvedReview SettingsFor(ReviewRequest request)
+    {
+        if (request.Target.Module == "article") return ProfileFor(null,request.Profile,request.Target.Address);
+        if (config.Bindings is not { Length: > 0 }) return config.Layer(new(),request.Profile);
+        using var module = new PullRequestModule(platform);
+        return ProfileFor(module.Reviews.Session(request.Target.Address),request.Profile);
     }
 
     public async Task<ReviewRequest> ReviewNextAsync(string runId, bool full, DeliveryMode delivery, CancellationToken ct)
@@ -100,10 +109,11 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
         Action<string>? started = null, bool interactiveAgent = false, Action<ReviewEvent>? progress = null)
     {
         if (request.Target.Workspace != platform.Workspace) throw new InvalidOperationException("Select the original workspace.");
-        var profile = config.Resolve(request.Profile);
+        var profile = ReviewPolicy.Compose(SettingsFor(request).Profile,platform,config.Services,request.Depth,article:request.Target.Module=="article");
         var budget = profile.Budget ?? new();
         if (resume != null)
             profile = ReviewerHost.MatchForResume(profile, Store.Open(resume).Header, interactiveAgent)
+                ?? (config.Bindings is not {Length:>0} ? ReviewerHost.MatchForResume(config.Resolve(request.Profile),Store.Open(resume).Header,interactiveAgent) : null)
                 ?? throw new InvalidOperationException("Reviewer configuration changed. Start a new run or replay the original.");
         await using var host = new ReviewerHost(platform, Store, profile, request, interactiveAgent,
             progress == null ? null : [progress], config.OpenCodeConfig, timeouts: config.Services);
@@ -154,7 +164,7 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
     {
         var run = Store.Open(runId);
         var subject = run.Subject;
-        var profile = config.Resolve(run.Header.Request.Profile);
+        var profile = ReviewPolicy.Compose(SettingsFor(run.Header.Request).Profile,platform,config.Services,article:run.Header.Request.Target.Module=="article");
         using var module = run.Header.Request.Target.Module == "pr" ? new PullRequestModule(platform) : null;
         ExperimentDefinition? plan = null;
         bool scratch = false;

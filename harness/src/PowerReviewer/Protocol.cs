@@ -82,6 +82,7 @@ internal static class Protocol
                                 args.Optional("since"), args.Optional("profile"), args.TryGetProperty("delivery", out var delivery)
                                     ? ReviewJson.Read<DeliveryMode>(delivery.GetRawText()) : DeliveryMode.Report, ct)
                         };
+                        if (method is "start" or "rereview" && args.Optional("depth") is { } depth) request = request with { Depth=depth };
                         string? key = null;
                         var job = api.ExecuteAsync(request, ct, resume, run => key = run);
                         if (key == null || job.IsFaulted) await job;

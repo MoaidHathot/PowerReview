@@ -27,18 +27,17 @@ public sealed partial class StudioDesk
         {
             case "init": return await InitAsync();
             case "profile_preview":
-                if (p.Optional("previous") is { } previous) return RunFor(Url(), previous).Header.Request.Profile;
-                // Resolve repository bindings using the same metadata as a run, without fetching, queuing or preparing a snapshot.
-                if (IsDocument(Url())) return _api.ProfileFor(null);
-                return Reviews.GetSession(Url())?.Session is { } saved ? _api.ProfileFor(saved) : "";
+                return Preview(Url(),p.Optional("profile"),p.Optional("previous")).Name;
+            case "review_setup":
+                return DescribeProfile(Preview(Url(),p.Optional("profile"),p.Optional("previous")),IsDocument(Url()));
             case "settings":
                 _files.Set(Value<Preferences>(p, "settings"), p.TryGetProperty("defaults", out var defaults) && defaults.ValueKind != JsonValueKind.Null
                     ? Value<Defaults>(p, "defaults") : null);
                 _queue.Pump();
                 return await InitAsync();
             case "connect": return await ProbeAsync(Id(), Flag(p,"interactive"), ct);
-            case "connection_checks": return await ConnectionsAsync(_files.Reviewer.Resolve(p.Optional("profile") ?? _files.Reviewer.DefaultProfile), ct);
-            case "models": return await ModelsAsync(_files.Reviewer.Resolve(p.Optional("profile") ?? _files.Reviewer.DefaultProfile), Flag(p,"reload"), ct);
+            case "connection_checks": return await ConnectionsAsync(Preview(p.Optional("url"),p.Optional("profile")).Profile, ct);
+            case "models": return await ModelsAsync(Preview(p.Optional("url"),p.Optional("profile")).Profile, Flag(p,"reload"), ct);
             case "traffic": return PowerReview.Core.Providers.AzureDevOps.AzureTraffic.Snapshot();
             case "inbox": return await InboxAsync(Flag(p, "refresh"), Flag(p,"automatic"), ct);
             case "inbox_iterations": return await InboxIterationsAsync(ct);
@@ -97,9 +96,11 @@ public sealed partial class StudioDesk
             case "review_seen": return MarkSeen(Id());
             case "enqueue":
                 var job = Value<Assignment>(p, "assignment");
-                if (job.Profile != null || _files.Reviewer.Bindings is not { Length: > 0 })
-                    await ValidateModelAsync(_files.Reviewer.Resolve(job.Profile ?? _files.Reviewer.DefaultProfile), job, ct);
                 var url = await ResolveAsync(job.Address, p.Optional("organization"), ct);
+                var basis = Preview(url,job.Profile,job.SinceRun).Profile;
+                var proposed = ReviewPolicy.Compose(basis,Platform,_files.Reviewer.Services,job.Depth,job.AllowCsharp!=false,IsDocument(url),Settings.LocalExperiments!=false);
+                if (_files.Reviewer.Bindings is not {Length:>0} || IsDocument(url) || Reviews.GetSession(url)?.Session != null)
+                    await ValidateModelAsync(proposed, job, ct);
                 return _queue.Enqueue(job with { Address = url, Mode = IsDocument(url) ? "report" : job.Mode });
             case "cancel": _queue.Cancel(Id()); return QueueViews();
             case "recovery": return RecoveryInfo(Id());

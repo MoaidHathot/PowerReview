@@ -21,6 +21,7 @@ public sealed partial class VerifiedReview
     {
         var output = new List<Draft>();
         var handled = new HashSet<string>();
+        var repeated = new HashSet<(string Resource,string Condition,string Claim,string Impact,string Fix)>();
         foreach (var check in followUps.Where(f => !f.Private && f.Thread != null && f.Message != null &&
             f.Action is FollowUpAction.Reply or FollowUpAction.Reopen))
         {
@@ -37,6 +38,8 @@ public sealed partial class VerifiedReview
             string? thread = finding.Relations.FirstOrDefault(r => r.Kind == "additional_evidence")?.Target;
             if (thread != null && (!_settings.ReplyWithEvidence || !handled.Add(thread))) continue;
             var c = finding.Concern;
+            if (_settings.Depth != null && thread == null && !repeated.Add((c.Location.Resource, Normalize(c.Condition),
+                Normalize(c.Claim), Normalize(c.Impact), Normalize(c.Recommendation)))) continue;
             var body = string.Join(" ", new[] { c.Condition, c.Claim, c.Impact, c.Recommendation }.Where(s => !string.IsNullOrWhiteSpace(s)));
             if (!Plain(body) || body.Length > 8000) { limits.Enqueue($"render: invalid prose for {finding.Id}"); continue; }
             var original = body;

@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 namespace PowerReviewer.Strategies;
 
 public enum PlanningMode { Adaptive, Related, WholeOnly }
+public enum ReviewDepth { Focused, Automatic, Deep }
 public sealed record Specialist(string Role, string Focus, string[]? Extensions = null);
 public sealed record EditorialStep(string Role, string Instructions, Severity Minimum = Severity.Info, string? Provider = null);
 public sealed record StrategySettings(PlanningMode Planning = PlanningMode.Adaptive, int SliceChars = 24000,
@@ -11,7 +12,9 @@ public sealed record StrategySettings(PlanningMode Planning = PlanningMode.Adapt
     double MinimumConfidence = 0.75, Severity MinimumSeverity = Severity.Low, EditorialStep[]? Editorial = null,
     bool FollowUp = true, bool ReproducePreviousExperiments = false, int MaxRecoverySlices = 4,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    Specialist[]? PlannerSpecialists = null);
+    Specialist[]? PlannerSpecialists = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ReviewDepth? Depth = null);
 
 /// <summary>Small, bounded inverted index for planning hints. Edges are suggestions,
 /// never proof of a dependency or authority to omit an isolated part.</summary>

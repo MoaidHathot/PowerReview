@@ -49,6 +49,8 @@ public sealed partial class StudioDesk
         var pinnedItem = item with { Seconds = seconds, AgentSeconds = agentSeconds };
         var current = ComposeProfile(request, pinnedItem);
         var profile = ReviewerHost.MatchForResume(current, header);
+        if (profile == null && _files.Reviewer.Bindings is not {Length:>0})
+            profile = ReviewerHost.MatchForResume(ComposeProfile(request,pinnedItem,legacyDefaults:true),header);
         var legacyPlanning = false;
 
         // Studio 0.1 used a null budget for implicit defaults and a different
@@ -69,7 +71,7 @@ public sealed partial class StudioDesk
         }
         if (profile == null) throw new InvalidOperationException("The original reviewer settings or source permissions changed. Retry with current settings.");
 
-        var configured = _files.Reviewer.Resolve(request.Profile).Budget ?? new();
+        var configured = _api.SettingsFor(request).Profile.Budget ?? new();
         var clocks = configured with
         {
             Seconds = job.ResumeSeconds ?? Math.Max(configured.Seconds, seconds),
