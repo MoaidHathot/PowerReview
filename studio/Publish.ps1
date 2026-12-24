@@ -9,46 +9,73 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Build Studio on Windows.' }
 $out = Join-Path $PSScriptRoot 'artifacts'
-$payload = Join-Path $out "win-x64-$Version"
-$name = 'PowerReviewer-Studio-win-x64'
-$zip = Join-Path $out "$name.zip"
-$msi = Join-Path $out "$name.msi"
 $staging = Join-Path $out ([guid]::NewGuid().ToString('N'))
+$app = "win-x64-$Version"
+$payload = Join-Path $staging $app
+$name = 'PowerReviewer-Studio-win-x64'
+$zip = Join-Path $staging "$name.zip"
+$msi = Join-Path $staging "$name.msi"
+$installer = Join-Path $PSScriptRoot 'installer/Studio.wixproj'
+$cleanup = $true
 New-Item -ItemType Directory -Force -Path $out | Out-Null
+New-Item -ItemType Directory -Path $staging | Out-Null
 
 try {
     & dotnet publish "$PSScriptRoot/src/PowerReviewer.Studio" -c Release -r win-x64 --self-contained true `
-        --nologo -v minimal -o $staging -p:DebugType=None -p:DebugSymbols=false "-p:Version=$Version"
+        --nologo -v minimal -o $payload -p:DebugType=None -p:DebugSymbols=false "-p:Version=$Version"
     if ($LASTEXITCODE) { throw 'Studio publish failed.' }
     foreach ($file in 'PowerReviewer.Studio.exe','Studio.Core.dll','WebView2Loader.dll','coreclr.dll',
         'PowerReviewer.exe','PowerReviewer.dll','PowerReviewer.runtimeconfig.json',
         'wwwroot/index.html','wwwroot/studio.js','wwwroot/studio.css','wwwroot/worker.js','wwwroot/THIRD-PARTY-NOTICES.txt') {
-        if (!(Test-Path -LiteralPath (Join-Path $staging $file))) { throw "Missing $file in Studio distribution." }
+        if (!(Test-Path -LiteralPath (Join-Path $payload $file))) { throw "Missing $file in Studio distribution." }
     }
-    Copy-Item "$PSScriptRoot/README.md","$PSScriptRoot/studio.example.json" -Destination $staging
-    if (Test-Path -LiteralPath $payload) {
-        if (Get-Process PowerReviewer.Studio -ErrorAction SilentlyContinue | Where-Object Path -eq (Join-Path $payload 'PowerReviewer.Studio.exe')) {
-            throw "This build is open. Choose another version or close the app before publishing to $payload."
-        }
-        if ((Get-Item -LiteralPath $payload).LinkType -or !(Test-Path "$payload/PowerReviewer.Studio.exe")) {
-            throw "Expected a generated Studio distribution in $payload."
-        }
-        Remove-Item -LiteralPath $payload -Force -Recurse
+    Copy-Item "$PSScriptRoot/README.md","$PSScriptRoot/studio.example.json" -Destination $payload
+    [IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip)
+    $packages = @($zip)
+    if (!$PortableOnly) {
+        & dotnet restore $installer -v quiet
+        if ($LASTEXITCODE) { throw "WiX restore failed (exit $LASTEXITCODE)." }
+        & dotnet build $installer -c Release --no-restore --nologo --output $staging `
+            "-p:StudioVersion=$Version" "-p:StudioPayload=$payload"
+        if ($LASTEXITCODE -or !(Test-Path -LiteralPath $msi)) { throw "Studio MSI build failed (exit $LASTEXITCODE)." }
+        $packages += $msi
     }
-    Move-Item -LiteralPath $staging -Destination $payload
-} finally {
-    if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Force -Recurse }
-}
+    if ($SmokeTest) {
+        & "$PSScriptRoot/Test-Package.ps1" -Packages $packages -Payload $payload
+    }
 
-if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
-[IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip)
-$packages = @($zip)
-if (!$PortableOnly) {
-    & dotnet build "$PSScriptRoot/installer/Studio.wixproj" -c Release --nologo "-p:StudioVersion=$Version"
-    if ($LASTEXITCODE -or !(Test-Path $msi)) { throw 'Studio MSI build failed.' }
-    $packages += $msi
+    # A failed MSI build or smoke test must never leave a new ZIP beside an old
+    # installer. Rename on the same volume, retaining the previous set until all
+    # destinations have been replaced (including when a file is in use).
+    $existing = Join-Path $out $app
+    if (Test-Path -LiteralPath $existing) {
+        if (Get-Process PowerReviewer.Studio -ErrorAction SilentlyContinue | Where-Object Path -eq (Join-Path $existing 'PowerReviewer.Studio.exe')) {
+            throw "This build is open. Choose another version or close the app before publishing to $existing."
+        }
+        if ((Get-Item -LiteralPath $existing).LinkType -or !(Test-Path "$existing/PowerReviewer.Studio.exe")) {
+            throw "Expected a generated Studio distribution in $existing."
+        }
+    }
+    $entries = @($app) + @($packages | Split-Path -Leaf)
+    if (Test-Path -LiteralPath (Join-Path $staging "$name.wixpdb")) { $entries += "$name.wixpdb" }
+    $previous = New-Item -ItemType Directory -Path (Join-Path $staging 'previous')
+    $moved = @()
+    try {
+        foreach ($entry in $entries) {
+            $old = Join-Path $out $entry
+            if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination $previous.FullName }
+            Move-Item -LiteralPath (Join-Path $staging $entry) -Destination $out
+            $moved += $entry
+        }
+    } catch {
+        $cleanup = $false
+        Write-Warning "Restoring previous packages. If recovery fails, retain $staging."
+        foreach ($entry in $moved) { Move-Item -LiteralPath (Join-Path $out $entry) -Destination $staging }
+        Get-ChildItem -LiteralPath $previous.FullName -Force | Move-Item -Destination $out
+        $cleanup = $true
+        throw
+    }
+    $packages | ForEach-Object { Get-Item -LiteralPath (Join-Path $out (Split-Path $_ -Leaf)) } | Select-Object FullName,Length
+} finally {
+    if ($cleanup -and (Test-Path -LiteralPath $staging)) { Remove-Item -LiteralPath $staging -Force -Recurse }
 }
-if ($SmokeTest) {
-    & "$PSScriptRoot/Test-Package.ps1" -Packages $packages -Payload $payload
-}
-$packages | ForEach-Object { Get-Item -LiteralPath $_ } | Select-Object FullName,Length

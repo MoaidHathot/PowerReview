@@ -155,7 +155,8 @@ python tests/studio_contract.py --browser
 python tests/studio_annotations.py
 python tests/studio_navigation.py
 python tests/studio_activity.py
+pwsh -NoProfile -File tests/studio_publish.ps1
 pwsh -File studio/Publish.ps1 -SmokeTest
 ```
 
-The contract uses installed Edge, a temporary Git repository, synthetic Azure discussions, a test agent, test MCP and a real C# scratch experiment. It intercepts publication and votes. Omit `--browser` to run just the bridge checks. If a Python Playwright distribution is missing its driver executable, set `$env:PLAYWRIGHT_NODEJS_PATH=(Get-Command node).Source` before testing. `Publish.ps1` writes the self-contained app, ZIP and MSI to `studio/artifacts`. Use `-PortableOnly` for just the app and ZIP. `-SmokeTest` extracts the packages, verifies their files and launches each native app against disposable data. The MSI test uses administrative extraction, not an installed registration.
+The contract uses installed Edge, a temporary Git repository, synthetic Azure discussions, a test agent, test MCP and a real C# scratch experiment. It intercepts publication and votes. Omit `--browser` to run just the bridge checks. If a Python Playwright distribution is missing its driver executable, set `$env:PLAYWRIGHT_NODEJS_PATH=(Get-Command node).Source` before testing. `Publish.ps1` stages the self-contained app, ZIP and MSI together before replacing the release in `studio/artifacts`. Use `-PortableOnly` for just the app and ZIP. `-SmokeTest` extracts the packages, verifies versions and files, and launches each native app against disposable data. The MSI test uses administrative extraction, not an installed registration.
