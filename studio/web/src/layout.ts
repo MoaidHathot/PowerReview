@@ -96,8 +96,8 @@ export function useReviewLayout(url: string, view: View, from?: number, to?: num
     const k = keyFor(path)
     setReview((old) => ({ ...old, readers: { ...old.readers, [k]: { ...old.readers?.[k], ...patch } } }))
   }
-  function cards(panel: string, runId?: string) {
-    const scope = JSON.stringify([key, panel === 'Agent' ? runId || 'agent' : 'discuss', layout])
+  function cards(panel: string, runId?: string, path = file) {
+    const scope = JSON.stringify([keyFor(path), panel === 'Agent' ? runId || 'agent' : 'discuss', layout])
     const deck = review.decks?.[scope] ?? {}
     const update = (change: Partial<Deck> | ((old: Deck) => Deck)) =>
       setReview((prev) => {

@@ -10,6 +10,8 @@ type Activity = {
   reviewers_changed: boolean
   new_iteration?: number
   superseded?: boolean
+  discussion_error?: string
+  metadata_error?: string
 }
 type Result = {
   activity?: Activity
@@ -33,7 +35,17 @@ export function useLiveReview(
     !!view.capabilities?.remote && view.session.pull_request.status === 'active' && !!(seconds || metadata)
   const [last, checked] = useState(view.session.threads.synced_at as string | undefined)
   const [notice, show] = useState<Activity>()
-  const [problem, fail] = useState(view.warning || '')
+  const [newer, offered] = useState<number>()
+  const [failure, fail] = useState('')
+  const [discussionError, discussionsFailed] = useState<string>()
+  const [metadataError, metadataFailed] = useState<string>()
+  const problem = [
+    failure,
+    seconds && discussionError && `Discussions: ${discussionError}`,
+    metadata && metadataError && `Votes and iterations: ${metadataError}`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const [pause, paused] = useState(0),
     [checking, wait] = useState(false)
   const [now, time] = useState(Date.now)
@@ -69,8 +81,12 @@ export function useLiveReview(
         if (result.paused_until) paused(Date.parse(result.paused_until))
         const a = result.activity
         if (!a || a.superseded) return
-        checked(a.checked_at)
+        if (result.threads) discussionsFailed(a.discussion_error)
+        if (result.metadata) metadataFailed(a.metadata_error)
+        if ((result.threads && !a.discussion_error) || (result.metadata && !a.metadata_error))
+          checked(a.checked_at)
         fail('')
+        if (a.new_iteration) offered(a.new_iteration)
         if (result.view) state.current.install(result.view)
         show((old) => {
           const merge = (previous: number[] = [], more: number[]) => Array.from(new Set([...previous, ...more]))
@@ -80,13 +96,11 @@ export function useLiveReview(
             resolved: merge(old?.resolved, a.resolved).filter((id) => !a.reopened.includes(id)),
             reopened: merge(old?.reopened, a.reopened).filter((id) => !a.resolved.includes(id)),
             reviewers_changed: !!old?.reviewers_changed || a.reviewers_changed,
-            new_iteration: a.new_iteration || old?.new_iteration,
           }
           return changes.comments.length ||
             changes.resolved.length ||
             changes.reopened.length ||
-            changes.reviewers_changed ||
-            changes.new_iteration
+            changes.reviewers_changed
             ? changes
             : undefined
         })
@@ -109,18 +123,20 @@ export function useLiveReview(
       document.removeEventListener('visibilitychange', check)
     }
   }, [url, enabled, seconds, metadata, pause, view.session.iteration.id])
+  const current = view.session.iteration.id
   const status =
     busy || checking
       ? 'Refreshing'
       : pause > now
         ? 'Throttled'
-        : !enabled || problem || !last
+        : !enabled || problem || view.warning || !last
           ? 'Cached'
           : 'Live'
   const age = last ? Math.max(0, Math.floor((now - Date.parse(last)) / 1000)) : null
   return {
     status,
     notice,
+    newer: newer && newer > current ? newer : undefined,
     problem,
     pause,
     last,
@@ -129,7 +145,10 @@ export function useLiveReview(
     failed: (message: string) => fail(message),
     updated: (v: View) => {
       checked(v.session.threads.synced_at)
-      fail(v.warning || '')
+      fail('')
+      discussionsFailed(undefined)
+      metadataFailed(undefined)
+      if (newer && v.session.iteration.id >= newer) offered(undefined)
       show(undefined)
       time(Date.now())
       next.current = Date.now() + cadence
@@ -149,6 +168,12 @@ export function LiveBar({
   details: () => void
 }) {
   const a = live.notice
+  const visited = useRef<Record<string, number>>({})
+  function visit(kind: string, ids: number[]) {
+    const id = ids[(ids.indexOf(visited.current[kind]) + 1) % ids.length]
+    visited.current[kind] = id
+    go(id)
+  }
   const message =
     live.status === 'Throttled'
       ? `Azure requested a pause until ${new Date(live.pause).toLocaleTimeString()}`
@@ -176,30 +201,35 @@ export function LiveBar({
       {a && (
         <>
           {!!a.comments.length && (
-            <button onClick={() => go(a.comments[0])}>
+            <button
+              title="Jump to the next new or edited discussion"
+              onClick={() => visit('comments', a.comments)}
+            >
               <MessageSquare />
-              {a.comments.length} new or edited
+              {a.comments.length} new or edited {a.comments.length === 1 ? 'thread' : 'threads'}
             </button>
           )}
           {!!a.resolved.length && (
-            <button onClick={() => go(a.resolved[0])}>
+            <button title="Jump to the next resolved discussion" onClick={() => visit('resolved', a.resolved)}>
               <CircleCheck />
               {a.resolved.length} resolved
             </button>
           )}
           {!!a.reopened.length && (
-            <button onClick={() => go(a.reopened[0])}>{a.reopened.length} reopened</button>
-          )}
-          {a.reviewers_changed && <button onClick={details}>Reviewers or votes changed</button>}
-          {a.new_iteration && (
-            <button className="text-btn" onClick={refresh}>
-              Load v{a.new_iteration} <ArrowUpRight />
+            <button title="Jump to the next reopened discussion" onClick={() => visit('reopened', a.reopened)}>
+              {a.reopened.length} reopened
             </button>
           )}
+          {a.reviewers_changed && <button onClick={details}>Reviewers or votes changed</button>}
           <button className="small" onClick={live.clear}>
             Dismiss notice
           </button>
         </>
+      )}
+      {live.newer && (
+        <button className="text-btn" disabled={live.status === 'Refreshing'} onClick={refresh}>
+          Load v{live.newer} <ArrowUpRight />
+        </button>
       )}
     </div>
   )

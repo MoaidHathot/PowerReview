@@ -430,6 +430,49 @@ public class ReviewServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task LiveChecksKeepTheSuccessfulHalfOfAPollAndIgnoreReordering()
+    {
+        var saved = CreateAndSaveSession();
+        saved.LocalIdentity = new() { Id = "me" };
+        _store.Save(saved);
+        var provider = new FakeProvider
+        {
+            Threads = saved.Threads.Items,
+            PullRequest = new() { Id = 42, Reviewers = [new() { Id = "me", Vote = 10 }, new() { Id = "other", Vote = 5 }] }
+        };
+        var service = CreateService(provider);
+        await service.CheckActivityAsync(TestPrUrl, true, true);
+        var baseline = _store.Load(saved.Id)!.Revision;
+        provider.PullRequest.Reviewers.Reverse();
+        provider.Threads.Reverse();
+        var reordered = await service.CheckActivityAsync(TestPrUrl, true, true);
+        Assert.False(reordered.Changed);
+        Assert.Equal(baseline, _store.Load(saved.Id)!.Revision);
+
+        provider.MetadataOffline = true;
+        var thread = provider.Threads.Single(t => t.Id == 101);
+        thread.Comments.Add(new() { Id = 2, ThreadId = 101, Author = new() { Id = "other" }, Body = "First reply" });
+        thread.Comments.Add(new() { Id = 3, ThreadId = 101, Author = new() { Id = "other" }, Body = "Another reply" });
+        var replies = await service.CheckActivityAsync(TestPrUrl, true, true);
+        Assert.Equal("Metadata offline", replies.MetadataError);
+        Assert.Null(replies.DiscussionError);
+        Assert.Equal([101], replies.Comments);
+        Assert.Equal(3, _store.Load(saved.Id)!.Threads.Items.Single(t => t.Id == 101).Comments.Count);
+
+        provider.MetadataOffline = false;
+        provider.BeforeThreads = () => throw new HttpRequestException("Discussions offline");
+        provider.PullRequest.Reviewers.Single(r => r.Id == "me").Vote = -5;
+        var votes = await service.CheckActivityAsync(TestPrUrl, true, true);
+        Assert.Equal("Discussions offline", votes.DiscussionError);
+        Assert.Null(votes.MetadataError);
+        Assert.True(votes.ReviewersChanged);
+        var result = _store.Load(saved.Id)!;
+        Assert.Equal(VoteValue.WaitForAuthor, result.Vote);
+        Assert.Equal(3, result.Threads.Items.Single(t => t.Id == 101).Comments.Count);
+        Assert.Equal(0, provider.GetChangedFilesCalls);
+    }
+
+    [Fact]
     public async Task ApprovedDiscussionDecisionChecksTheExchangeBeforeAnyRemoteWrite()
     {
         var session = CreateAndSaveSession();
@@ -849,6 +892,7 @@ public class ReviewServiceTests : IDisposable
         public IterationMeta Iteration { get; set; } = new();
         public List<CommentThread> Threads { get; set; } = [];
         public int GetPullRequestCalls { get; private set; }
+        public bool MetadataOffline { get; set; }
         public int GetChangedFilesCalls { get; private set; }
         public int GetThreadsCalls { get; private set; }
         public int CreateThreadCalls { get; private set; }
@@ -863,6 +907,7 @@ public class ReviewServiceTests : IDisposable
         public Task<PullRequest> GetPullRequestAsync(int prId, CancellationToken ct = default)
         {
             GetPullRequestCalls++;
+            if (MetadataOffline) throw new HttpRequestException("Metadata offline");
             return Task.FromResult(PullRequest);
         }
 

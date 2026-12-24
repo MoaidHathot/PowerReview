@@ -48,7 +48,10 @@ public sealed partial class InboxService
         var checkedAt = previous?.ActivityCheckedAt;
         var conversation = previous?.ConversationFingerprint;
         var mentions = previous?.Mentions ?? [];
-        var origin = previous?.ReviewerOrigin;
+        // A fast listing can see a new direct assignment before a paced activity
+        // probe. A previous team membership says nothing about who added me.
+        var origin = previous?.ReviewerOrigin is "manual" or "automatic" && Names.Equals(c.Me, previous.MyId) &&
+            previous.Reviewers.Any(r => Names.Equals(c.Me, r.Id)) ? previous.ReviewerOrigin : null;
         if (probe)
         {
             try

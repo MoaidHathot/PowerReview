@@ -21,6 +21,7 @@ public sealed class Program : Window
     private Task _arrangements = Task.CompletedTask;
     private StudioDesk _desk = null!;
     private bool _closing;
+    private bool _closed;
     private readonly string? _capture;
     private readonly string? _config;
     private int _exitCode;
@@ -72,7 +73,7 @@ public sealed class Program : Window
         };
         Closing += async (_, e) =>
         {
-            if (_closing) { e.Cancel = !_stop.IsCancellationRequested || _active.Count != 0; return; }
+            if (_closing) { e.Cancel = !_closed; return; }
             e.Cancel = true;
             if (_publishing != 0)
             {
@@ -99,6 +100,7 @@ public sealed class Program : Window
             }
             foreach (var d in _desks.Values) await d.DisposeAsync();
             _web.Dispose();
+            _closed = true;
             _ = Dispatcher.BeginInvoke(Close);
         };
     }

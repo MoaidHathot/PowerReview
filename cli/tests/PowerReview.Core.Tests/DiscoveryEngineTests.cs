@@ -19,6 +19,7 @@ public sealed class DiscoveryEngineTests : IDisposable
     private readonly SessionStore _sessions;
     private readonly Dictionary<int, string> _repos = new() { [1] = "all", [2] = "all", [3] = "personal", [4] = "outside", [5] = "outside", [6] = "personal", [7] = "outside", [8] = "outside", [9] = "personal" };
     private readonly HashSet<int> _assigned = [2, 4, 6];
+    private readonly HashSet<int> _teamOnly = [];
     private readonly HashSet<int> _authored = [2, 7];
     private readonly HashSet<int> _mentioned = [5, 9];
     private bool _offline, _threadsOffline;
@@ -60,7 +61,8 @@ public sealed class DiscoveryEngineTests : IDisposable
         createdBy = new { id = _authored.Contains(id) ? "me" : "other", displayName = "Same Name" },
         lastMergeSourceCommit = new { commitId = "abc" },
         lastMergeTargetCommit = new { commitId = "xyz" },
-        reviewers = _assigned.Contains(id) ? new[] { new { id = "me", displayName = "Same name", isRequired = id == 6 } } : [],
+        reviewers = _assigned.Contains(id) ? new[] { new { id = "me", displayName = "Same name", isRequired = id == 6 } } :
+            _teamOnly.Contains(id) ? [new { id = "team", displayName = "Team", isRequired = false }] : [],
     };
 
     private string Respond(HttpRequestMessage request)
@@ -97,6 +99,21 @@ public sealed class DiscoveryEngineTests : IDisposable
         else if (query["searchCriteria.maxTime"] != null) ids = [8, 5];
         else Interlocked.Increment(ref _projectScans);
         return JsonSerializer.Serialize(new { value = ids.Skip(offset).Take(int.Parse(query["$top"]!)).Select(Row) });
+    }
+
+    [Fact]
+    public async Task NewIndividualAssignmentNeverInheritsATeamOriginBetweenActivityProbes()
+    {
+        _config.Providers.AzDo.Profiles[0].Teams = ["team"];
+        _teamOnly.Add(1);
+        var query = new DiscoveryQuery("org", "proj", Refresh: "fast");
+        var prior = (await _inbox.DiscoverAsync(query)).Items.Single(i => i.Id == 1);
+        Assert.Equal("team", prior.ReviewerOrigin);
+        _assigned.Add(1);
+        var direct = (await _inbox.DiscoverAsync(query)).Items.Single(i => i.Id == 1);
+        Assert.Contains("assigned", direct.Reasons);
+        Assert.Equal("unknown", direct.ReviewerOrigin);
+        Assert.Equal(0, _threadCalls);
     }
 
     [Fact]

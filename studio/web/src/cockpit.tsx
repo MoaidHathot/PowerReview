@@ -764,10 +764,15 @@ export default function Cockpit({
     showInline(id)
     hover([id])
   }
-  async function refresh() {
+  async function refresh(loadLatest = false) {
+    if (busy) return
     wait(true)
     try {
       const updated = await api<View>('refresh', { url })
+      if (loadLatest) {
+        base(undefined)
+        dest(undefined)
+      }
       install(updated)
       liveReview.updated(updated)
       setWarning(updated.warning)
@@ -1128,7 +1133,7 @@ export default function Cockpit({
           title="Refresh review · F5"
           className={local ? 'icon' : 'outline'}
           disabled={busy}
-          onClick={refresh}
+          onClick={() => refresh()}
         >
           <RefreshCw className={busy ? 'spin' : ''} />
           {!local && 'Refresh PR'}
@@ -1192,14 +1197,22 @@ export default function Cockpit({
       {!local && (
         <LiveBar
           live={liveReview}
-          refresh={refresh}
+          refresh={() => refresh(true)}
           details={() => selectPanel('Details')}
           go={(id) => {
             const target = comments.find((c) => c.id === `thread:${id}`)
             if (target) {
               selectPanel('Discuss')
               showAuthors('Everyone')
-              only(false)
+              const path = paths.resolve(target.file)
+              if (!path) only(false)
+              presentation.cards('Discuss', undefined, path).update((old) => ({
+                ...old,
+                minimized: old.minimized?.filter((k) => k !== target.id),
+                replies: { ...old.replies, [target.id]: true },
+                inline:
+                  layout === 'markers' ? { ...old.inline, [target.id]: { surface: 'source' } } : old.inline,
+              }))
               navigate(target)
             } else notify('Return to the latest comparison to view this discussion.')
           }}
@@ -1250,7 +1263,9 @@ export default function Cockpit({
                         if (from && from >= (n || s.iteration.id)) base(undefined)
                       }}
                     >
-                      <option value="">v{s.iteration.id} · latest</option>
+                      <option value="">
+                        v{s.iteration.id} · {liveReview.newer ? 'loaded' : 'latest'}
+                      </option>
                       {versions
                         .filter((i) => i.id !== s.iteration.id)
                         .map((i) => (

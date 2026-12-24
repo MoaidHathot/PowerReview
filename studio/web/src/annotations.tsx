@@ -49,7 +49,7 @@ export function identify(message: any, me?: string): AuthorKind {
   if (author?.kind === 'external_ai') return 'external_ai'
   // Old snapshots predate provider descriptors. Require both the service name
   // and the assistant's signature; prose alone cannot change a person's badge.
-  if (/^GitOps \(Git LowPriv\)$/i.test(author?.name || '') && author?.kind !== 'person')
+  if (!author?.kind && /^GitOps \(Git LowPriv\)$/i.test(author?.name || ''))
     return /PR Assistant/i.test(message.body) && /AI Code Review/i.test(message.body)
       ? 'external_ai'
       : 'automation'
