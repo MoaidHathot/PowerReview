@@ -841,8 +841,9 @@ export function SettingsDialog({
         ) : (
           <>
             <p>
-              Choose research sources. Studio reads your global OpenCode definitions and signs in separately.
-              Results go to the selected agent and private run record.
+              A checkmark lets Studio use a source. Test checks its research tools. Studio uses your global
+              OpenCode definitions with its own enablement and sign-in. Results go to the agent and private run
+              record.
             </p>
             {setup.connection_warning && <div className="warning">{setup.connection_warning}</div>}
             <div className="source-list">
@@ -864,14 +865,25 @@ export function SettingsDialog({
                         }
                       />
                       <span>
-                        <b>{s.name}</b>
-                        <small>
-                          {s.missing
-                            ? 'Missing ' + s.missing
-                            : state?.connected
-                              ? `${state.tools.length} tools available`
-                              : state?.reason ||
-                                `${s.transport}${s.disabled_in_open_code ? ' · disabled in OpenCode' : ''}`}
+                        <b>{s.name}</b>{' '}
+                        <span className="badge">
+                          {s.transport === 'local' ? 'Local process' : 'Remote service'}
+                        </span>
+                        <small
+                          role="status"
+                          className={state?.connected ? 'green' : state?.reason || s.missing ? 'red' : ''}
+                        >
+                          {state?.loading ? (
+                            'Checking tools…'
+                          ) : s.missing ? (
+                            'Missing ' + s.missing
+                          ) : state?.connected ? (
+                            <>
+                              Connected · <span>{state.tools.length} tools available</span>
+                            </>
+                          ) : (
+                            state?.reason || (enabled ? 'Enabled in Studio · not tested' : 'Off in Studio')
+                          )}
                         </small>
                       </span>
                     </label>

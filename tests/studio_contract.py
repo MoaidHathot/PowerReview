@@ -20,6 +20,8 @@ DOT = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0
 
 
 def fixture_mcp():
+    if os.environ.get('STUDIO_EXPECT_MCP_CWD') and not Path('opencode.jsonc').is_file():
+        raise RuntimeError('MCP started outside the configured working folder')
     """Simulate the two response formats offered by installed research tools."""
     for line in sys.stdin:
         command = json.loads(line)
@@ -780,6 +782,8 @@ def main():
             (tools/'studio-fixture.cmd').write_text(f'@"{sys.executable}" "{Path(__file__).resolve()}" --mcp\n')
             server = dict(type='local', command=['studio-fixture'],
                           environment={'PATH': str(tools) + ';' + 'C:\\long-test-path;' * 520})
+        server.update(cwd='{env:XDG_CONFIG_HOME}/opencode')
+        server.setdefault('environment',{})['STUDIO_EXPECT_MCP_CWD']='true'
         settings = dict(mcp=dict(servers={'zakira-replay':server, 'calendar':dict(type='remote', disabled=True,
                         url='https://example.org/{env:STUDIO_FAKE_TENANT}/calendar', oauth={}), 'other':server}))
         (root/'opencode').mkdir()

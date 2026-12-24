@@ -52,9 +52,14 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                 MsalUiRequiredException or Mofta7Exception { Error: AuthError.InteractionRequired or AuthError.AccountChanged } => "Sign in required",
                 Mofta7Exception m => "Authentication: " + m.Error,
                 MsalException msal => "Sign-in failed: " + msal.ErrorCode,
-                OperationCanceledException => "Connection timed out",
+                OperationCanceledException => "Connection timed out. Check the service, then retry.",
                 ArgumentException or FileNotFoundException => e.Message,
-                _ => $"Connection failed ({e.GetType().Name})"
+                UnauthorizedAccessException => "Access denied. Check permissions for the configured command and working folder.",
+                HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden } => "Access denied. Check your account and service permissions.",
+                HttpRequestException => "Service unreachable. Check your network and the server URL, then retry.",
+                IOException or System.ComponentModel.Win32Exception when client.Info.Transport == "local" =>
+                    "The local server could not start or closed its connection. Check its command, working folder and dependencies.",
+                _ => "The server did not finish setup. Check its definition and retry."
             });
         }
     }
@@ -145,8 +150,15 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                     if (node != null) vars["PLAYWRIGHT_NODEJS_PATH"] = node;
                 }
                 var path = vars.FirstOrDefault(p => p.Key.Equals("PATH", StringComparison.OrdinalIgnoreCase)).Value;
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                var cwd = Expand(_definition.Optional("cwd") ?? home);
+                if (cwd == "~") cwd = home;
+                if (cwd.StartsWith("~/", StringComparison.Ordinal) || cwd.StartsWith("~\\", StringComparison.Ordinal))
+                    cwd = Path.Combine(home, cwd[2..]);
+                if (!Directory.Exists(cwd))
+                    throw new ArgumentException($"Working folder unavailable. Check mcp.servers.{Info.Name}.cwd and its environment variables.");
                 return new StdioClientTransport(new() { Name = Info.Name, Command = LocalMcpCommand.Resolve(argv[0], path), Arguments = argv[1..],
-                    EnvironmentVariables = vars, WorkingDirectory = _definition.Optional("cwd") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) });
+                    EnvironmentVariables = vars, WorkingDirectory = cwd });
             }
             var endpoint = new Uri(Expand(_definition.Required("url")));
             if (endpoint.Scheme != "https") throw new ArgumentException("Use HTTPS for connected sources.");
