@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Settings** show the running version. From a local checkout with the published 0.9.0 payload, close any previous Studio window and run:
+The title bar and **Settings** show the running version. From a local checkout with the published 0.10.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.9.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.10.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -38,11 +38,28 @@ Choose **All changes** in the viewer toolbar to scroll through all matching file
 
 **Review coverage** beside the sync indicator opens a breakdown for the loaded iteration. A finished PowerReviewer run is matched to the exact comparison. Partial runs, scoped runs with excluded parts, earlier results and work in progress have separate labels. The breakdown also shows PowerReview assessments, agent file checkpoints, and your own file progress. Azure votes can carry over between pushes. A vote or a discussion is evidence of activity, not proof that someone reviewed the entire iteration. **AI ready** means there is a report you haven't opened yet.
 
+## Finding your next action
+
+On the loaded Azure comparison, **Discuss** opens on **Needs my attention**. This combines **Action required** and **Needs review**. Select **All discussions** for the full list or use the filter below the two buttons. File and author filters still apply.
+
+| View | What it includes |
+| --- | --- |
+| Action required | Drafts waiting for approval or submission, and recommended replies, likes or status changes. A thread marked Fixed can still have a reopen recommendation. |
+| Needs review | Personal replies and mentions, uncertain judgments, changed discussions or drafts that need rechecking. |
+| Waiting on others | Conversations waiting for a response and discussions already represented by a local draft. |
+| Done | Addressed or closed discussions without outstanding work, plus items you have marked reviewed. |
+| Snoozed | Reminders for later. Use **Restore** to bring one back early. |
+| Assessment issues | Invalid citations, unmatched source or incomplete reassessments. Inspect the reason separately from the Azure status. |
+
+**Mark reviewed** hides an item locally until the discussion, relevant code or assessment changes. The alarm clock lets you defer it for one hour or until 9 AM tomorrow. Restore a mark under **Done**. These choices are stored with the workspace layout, separately from file progress, unread acknowledgments and approvals. **Draft reopen** and similar shortcuts create local proposals; review and submit them explicitly.
+
+Studio checks saved citations against the pinned source when an older assessment was downgraded for citation formatting. A recovered opinion is marked **Rechecked against the saved snapshot**. Inspect the file-and-line link for its source. The original report, receipts and drafts remain historical records.
+
 ## Working at a line
 
 - **Find** with **Ctrl+F** or the magnifier. Select Source, Original or Rendered, use Enter/Shift+Enter to move through matches, and Esc to close. Rendered search works across inline formatting.
 - **My comments** includes your published comments and replies and personal drafts in any state. **My threads** is for threads you started. Use the external-link icon next to a published comment or reply to open its Azure discussion.
-- **Earlier line** means the source position is from another iteration and Studio cannot confirm a matching position here. It says nothing about the validity of the comment or the presence of unread replies. **Fixed**, **Active**, and other thread statuses reflect the last Azure sync. Open the PowerReviewer disclosure on the card to see the selected run's separate assessment; **Thread changed** identifies an earlier exchange.
+- **Earlier line** means the source position is from another iteration and Studio cannot confirm a matching position here. It says nothing about the validity of the comment or the presence of unread replies. **Fixed**, **Active**, and other thread statuses reflect the last Azure sync. Open the PowerReviewer disclosure on the card to see the latest matching assessment for the thread; **Thread changed** identifies an earlier exchange.
 - **Ask about thread** includes the opening concern, replies, current status and selected code version. Expand **Review context & choose focus** to inspect the transcript and focus one reply, or use **Ask about reply** directly. A long exchange may be abbreviated; the opening, focused message and newest reply take priority. Suggested questions fill the input for editing. Sending a question starts a private conversation.
 - **Mention someone** by typing `@` and choosing a PR participant. For other people, type two or more characters and click **Search organization** (Azure DevOps Services, with directory read access). Use the arrow keys and Enter or Tab. A selected name is stored as Azure's `@<identity-id>` and displayed by name. Unresolved identities show their identifier on hover.
 - **Read a thread**: the marker number matches the card. Blue indicates your own notes and comments; a person indicates another reviewer. Sparkles identify PowerReviewer, a robot identifies external AI and a gear identifies automation. Hover for the author and range. Old snapshots can have unknown authors. **Refresh PR** retrieves tracked positions and identity metadata from Azure.
@@ -187,6 +204,7 @@ python tests/studio_annotations.py
 python tests/studio_navigation.py
 python tests/studio_activity.py
 python tests/studio_thread.py
+python tests/studio_attention.py
 python tests/studio_stream.py
 python tests/studio_policy.py --browser
 pwsh -NoProfile -File tests/studio_publish.ps1
