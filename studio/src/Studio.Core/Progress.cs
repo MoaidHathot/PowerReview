@@ -22,6 +22,8 @@ public sealed partial class StudioDesk
         public DateTimeOffset? Started { get; private set; }
         public int Attempts { get; private set; }
         private string? _iteration;
+        private string? _comparison, _source;
+        private int? _reviewed, _total, _excluded;
         private int _waitSeconds;
         public bool Incomplete { get; private set; }
         private bool _checkedReport;
@@ -100,9 +102,11 @@ public sealed partial class StudioDesk
                     if (run.Completed) _plan = run.Report.Plan;
                     else _plan = LegacyPlan(run, _planned);
                 }
-                if (_plan != null && run.HasSubject && _locations == null)
+                if (_locations == null && run.HasSubject)
                 {
                     var subject = run.Subject;
+                    _comparison = subject.Version;
+                    _source = subject.Metadata.GetValueOrDefault("source");
                     _iteration = subject.Metadata.GetValueOrDefault("iteration");
                     _locations = subject.Parts.ToDictionary(p => p.Id, p =>
                         Path.GetFileName(p.Location.Resource) + (p.Location.Start is int line ? $":{line}" : ""));
@@ -111,6 +115,10 @@ public sealed partial class StudioDesk
                 {
                     var report = run.Report;
                     _checkedReport = true;
+                    _comparison = report.Version;
+                    _reviewed = report.Coverage.Count(p => p.State == CoverageState.Reviewed);
+                    _excluded = report.Coverage.Count(p => p.State == CoverageState.Excluded);
+                    _total = report.Coverage.Length;
                     _iteration ??= run.HasSubject ? run.Subject.Metadata.GetValueOrDefault("iteration") : null;
                     Incomplete = report.Conclusion == "incomplete" || report.Limitations.Length > 0 ||
                         report.Coverage.Any(p => p.State is CoverageState.Outstanding or CoverageState.Unavailable);
@@ -126,7 +134,8 @@ public sealed partial class StudioDesk
                 var detail = new { phase = _phase, last = _last, planned = _planned, restored = _restored, completed = slices.Count(s => s.state == "done"),
                     active = _tasks.Where(k => k.Value is "running" or "retrying").Select(k => k.Key).ToArray(),
                     whole = _tasks.GetValueOrDefault("whole"), agents = _agents, tools = _tools, experiments = _experiments, retries = _retries,
-                    iteration = _iteration, waitSeconds = _waitSeconds, intent = _plan?.Intent, slices };
+                    iteration = _iteration, comparison = _comparison, source = _source, reviewed = _reviewed, total = _total,
+                    excluded = _excluded, waitSeconds = _waitSeconds, intent = _plan?.Intent, slices };
                 if (finished) _finished = detail;
                 return (detail, _terminal, _last);
             }

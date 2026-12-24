@@ -95,6 +95,7 @@ export type Defaults = Partial<Settings> & {
   repositories?: Record<string, string>
 }
 export type Profile = {
+  scratch_csharp?: boolean
   name: string
   agents: string[]
   planning: string
@@ -133,6 +134,7 @@ export type Setup = {
   open_code_file: string
   connection_warning?: string
   default_profile: string
+  has_bindings?: boolean
   profiles: Profile[]
   defaults: Defaults
   projects: string[]
@@ -185,6 +187,7 @@ export type Voter = {
   has_declined?: boolean
 }
 export type Row = {
+  source?: string
   url: string
   title: string
   number?: number
@@ -235,6 +238,11 @@ export type Assignment = {
 }
 export type Progress = {
   iteration?: string
+  comparison?: string
+  source?: string
+  reviewed?: number
+  excluded?: number
+  total?: number
   wait_seconds: number
   restored: number
   phase: string
@@ -427,6 +435,7 @@ export function rows(data: Inbox): Row[] {
       mine: s.mine,
       draftCount: s.draft_count,
       iteration: s.iteration || v?.iteration,
+      source: s.source,
       fresh: false,
     })
   }
@@ -462,7 +471,12 @@ export function rows(data: Inbox): Row[] {
       detail: pr.health_reason || pr.reasons.map(pretty).join(' · '),
       vote: pr.stale && saved ? saved.vote : (pr.vote ?? saved?.vote),
       stale: pr.stale,
-      iteration: data.iterations?.[pr.url] || saved?.iteration || v?.iteration,
+      source: pr.commit || saved?.source,
+      iteration:
+        data.iterations?.[pr.url] ||
+        (pr.commit && saved?.source !== pr.commit && v?.source !== pr.commit
+          ? undefined
+          : saved?.iteration || v?.iteration),
       fresh: !v?.at && !pr.last_reviewed && !saved,
     })
   }

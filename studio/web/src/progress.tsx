@@ -151,7 +151,11 @@ export function JobSummary({ job, open }: { job: Job; open: () => void }) {
         </>
       )}
       {p && !!p.active.length && active(job) && <span className="active-count">{p.active.length} running</span>}
-      {job.warnings?.length ? <span className="badge coral">{job.warnings.length} source issues</span> : null}
+      {job.warnings?.length ? (
+        <span className="badge coral">
+          {job.warnings.length} source {job.warnings.length === 1 ? 'issue' : 'issues'}
+        </span>
+      ) : null}
       <span className="grow crop">{job.error || (!active(job) && job.activity)}</span>
       <Elapsed job={job} />
       <span>Details →</span>

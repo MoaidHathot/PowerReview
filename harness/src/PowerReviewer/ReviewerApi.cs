@@ -64,18 +64,24 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
         if (snapshot == null && UrlParser.DetectProvider(url) != ProviderType.Local)
             url = (await reviews.OpenAsync(url, repo, ct: ct)).Session.PullRequest.Url;
         var session = reviews.Session(url);
-        identity["module"] = "pr";
+        profile = ProfileFor(session,profile);
+        // Pin both endpoints now. A concurrently refreshed session must not silently replace this selection.
+        snapshot ??= (await reviews.PrepareReviewSnapshotAsync(url, expectedSource: session.Iteration.SourceCommit,
+            expectedTarget: session.Iteration.TargetCommit, ct: ct)).Id;
+        return new(new("pr", session.PullRequest.Url, platform.Workspace, snapshot, since), profile, delivery);
+    }
+
+    public string ProfileFor(ReviewSession? session, string? requested = null)
+    {
+        var identity = new Dictionary<string,string> { ["workspace"] = platform.Workspace, ["module"] = session == null ? "article" : "pr" };
+        if (session == null) return config.Select(identity,requested);
         identity["organization"] = session.Provider.Organization;
         identity["project"] = session.Provider.Project;
         identity["repository"] = session.Provider.Repository;
         identity["provider"] = session.Provider.Type.ToString();
         identity["target_branch"] = session.PullRequest.TargetBranch;
         if (session.Git.RepoPath != null) identity["path"] = Path.GetFullPath(session.Git.RepoPath);
-        profile = config.Select(identity, profile);
-        // Pin both endpoints now. A concurrently refreshed session must not silently replace this selection.
-        snapshot ??= (await reviews.PrepareReviewSnapshotAsync(url, expectedSource: session.Iteration.SourceCommit,
-            expectedTarget: session.Iteration.TargetCommit, ct: ct)).Id;
-        return new(new("pr", session.PullRequest.Url, platform.Workspace, snapshot, since), profile, delivery);
+        return config.Select(identity,requested);
     }
 
     public async Task<ReviewRequest> ReviewNextAsync(string runId, bool full, DeliveryMode delivery, CancellationToken ct)

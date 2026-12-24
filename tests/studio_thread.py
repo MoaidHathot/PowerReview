@@ -11,6 +11,10 @@ from studio_contract import browser, CAPTURES, Desk, seed_azure
 def exercise(page, click, screen):
     page.locator('.subject',has_text='#4242').click()
     card=page.locator('.comments [data-comment="thread:12"]')
+    page.locator('.coverage-chip',has_text='v10 · No review recorded').wait_for()
+    page.get_by_label('Review coverage',exact=True).click()
+    page.locator('.coverage-body',has_text='2 current reviewer votes').wait_for()
+    screen('no-review-recorded');page.get_by_title('Close dialog').click()
     card.locator('.badge',has_text='Fixed').first.wait_for()
     card.get_by_text('Earlier line · v4').wait_for()
     assert 'No confirmed position in v10' in card.inner_text()

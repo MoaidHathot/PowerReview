@@ -87,13 +87,14 @@ public sealed partial class StudioDesk : IAsyncDisposable
             var budget = p.Budget ?? new();
             return new { name, agents = (p.Agents ?? []).Keys.Concat(Specialists.Keys).Distinct().ToArray(),
                 planning = p.Strategy?.Planning ?? PlanningMode.Adaptive, experiments = p.Experiments != null,
+                scratchCsharp = p.Experiments is {Runner:"local"} e && e.ScratchRecipes?.ContainsKey("csharp") == true,
                 agent.Model, agent.Effort, agent.Runtime, budget.Seconds, budget.AgentSeconds, budget.Parallelism,budget.MaxAgents,budget.MaxTools,
                 automatic = (p.Strategy?.PlannerSpecialists?.Select(s => s.Role) ?? Specialists.Keys.Where(k => k != "editor")).ToArray(),
                 required = p.Strategy?.Specialists?.Select(s => s.Role).ToArray() ?? [] };
         });
         return new { _files.Workspace, settings = Settings, workspaces = ConfigLoader.Workspaces(Platform),
             projects = Projects(), _files.ConfigPath, _files.OpenCodeFile, _files.Reviewer.DefaultProfile,
-            defaults = _files.Defaults, profiles, sources = personal.Connections, connectionWarning = personal.Warning, Version, Build };
+            defaults = _files.Defaults, profiles, hasBindings = _files.Reviewer.Bindings is {Length:>0}, sources = personal.Connections, connectionWarning = personal.Warning, Version, Build };
     }
 
     private async Task<object> InboxAsync(bool refresh, bool automatic, CancellationToken ct)

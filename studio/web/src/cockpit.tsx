@@ -69,6 +69,7 @@ import { Submission } from './publication'
 import { JobSummary, RunLimits, when } from './progress'
 import { ThreadDecisions } from './thread-decisions'
 import { LiveBar, useLiveReview } from './live-review'
+import { ReviewCoverage } from './coverage'
 import { Mentions, useDirectory } from './mentions'
 import { Vote } from './inbox-actions'
 
@@ -1086,6 +1087,19 @@ export default function Cockpit({
       </button>
     </>
   )
+  const coverage = (
+    <ReviewCoverage
+      view={view}
+      jobs={jobs}
+      newer={liveReview.newer}
+      progress={track}
+      openRun={(id) => {
+        selectPanel('Agent')
+        pickRun(id)
+        markSeen(id)
+      }}
+    />
+  )
   const cockpit = (
     <main className="cockpit">
       <div className="review-head">
@@ -1192,11 +1206,13 @@ export default function Cockpit({
             </button>
           </>
         )}
+        {local && coverage}
         {local && <span className="badge">Local only</span>}
       </div>
       {warning && <div className="warning">{warning}</div>}
       {!local && (
         <LiveBar
+          children={coverage}
           live={liveReview}
           refresh={() => refresh(true)}
           details={() => selectPanel('Details')}

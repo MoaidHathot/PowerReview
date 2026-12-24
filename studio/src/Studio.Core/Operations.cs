@@ -26,6 +26,11 @@ public sealed partial class StudioDesk
         switch (method)
         {
             case "init": return await InitAsync();
+            case "profile_preview":
+                if (p.Optional("previous") is { } previous) return RunFor(Url(), previous).Header.Request.Profile;
+                // Resolve repository bindings using the same metadata as a run, without fetching, queuing or preparing a snapshot.
+                if (IsDocument(Url())) return _api.ProfileFor(null);
+                return Reviews.GetSession(Url())?.Session is { } saved ? _api.ProfileFor(saved) : "";
             case "settings":
                 _files.Set(Value<Preferences>(p, "settings"), p.TryGetProperty("defaults", out var defaults) && defaults.ValueKind != JsonValueKind.Null
                     ? Value<Defaults>(p, "defaults") : null);

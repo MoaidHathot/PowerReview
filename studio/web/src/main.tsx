@@ -50,6 +50,7 @@ import {
   type View,
 } from './api'
 import { Mark, Avatar, WindowButtons, Empty, Loading, SearchBox, Toast } from './ui'
+import { reportLabel } from './coverage'
 import { ReviewDialog, OpenDialog, SettingsDialog, type QueueTarget } from './dialogs'
 import { Dates, VoteSummary, DiscardSessions } from './inbox-actions'
 import { JobLinks, JobSummary, ProgressDialog, type OpenJob } from './progress'
@@ -775,15 +776,22 @@ function App() {
                                 <span className="badge ready-badge">
                                   <Sparkles />
                                   {result.incomplete ? 'Partial AI' : 'AI ready'}
+                                  {result.progress?.iteration && ` · v${result.progress.iteration}`}
                                 </span>
                                 <small className="purple">
-                                  {r.unread ? `${r.unread} unread` : 'View results →'}
+                                  {reportLabel(r, result).startsWith('Earlier')
+                                    ? 'Earlier version'
+                                    : r.unread
+                                      ? `${r.unread} unread`
+                                      : 'View results →'}
                                 </small>
                               </>
                             ) : running ? (
                               <span className="badge violet">
                                 <LoaderCircle className="spin" />
-                                {running.state === 'queued' ? 'Queued' : 'Reviewing'}
+                                {running.state === 'queued'
+                                  ? 'Queued'
+                                  : `Reviewing${running.progress?.iteration ? ` v${running.progress.iteration}` : ''}`}
                               </span>
                             ) : r.status === 'completed' ? (
                               <span className="badge violet">Merged</span>
@@ -811,7 +819,7 @@ function App() {
                             )}
                             {recent && !running && !result && (
                               <small className={'crop ' + (recent.error ? 'red' : 'purple')}>
-                                AI · {pretty(recent.state)}
+                                {reportLabel(r, recent)}
                               </small>
                             )}
                           </button>

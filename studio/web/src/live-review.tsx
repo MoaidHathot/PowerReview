@@ -157,11 +157,13 @@ export function useLiveReview(
 }
 
 export function LiveBar({
+  children,
   live,
   go,
   refresh,
   details,
 }: {
+  children?: React.ReactNode
   live: ReturnType<typeof useLiveReview>
   go: (id: number) => void
   refresh: () => void
@@ -180,6 +182,7 @@ export function LiveBar({
       : live.problem
   return (
     <div className="live-bar" aria-live="polite">
+      {children}
       <span
         className={'live-state ' + live.status.toLowerCase()}
         title={

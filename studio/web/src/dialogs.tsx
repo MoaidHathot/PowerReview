@@ -183,20 +183,28 @@ export function OpenDialog({
 export type QueueTarget = Pick<Row, 'title' | 'url' | 'local' | 'file'>
 const strategies: Record<string, string> = {
   adaptive:
-    'The planner groups related changes by behavior. It can assign several specialists, then checks findings independently.',
+    'An AI planner groups related behavior and can choose specialists. A good starting point for changes across files.',
   related:
-    'Group changes by shared code and references without a model planning step. A whole-change pass and verification still run.',
+    'Groups code by shared symbols and references. Skips the AI planner while keeping focused passes across files.',
   whole_only:
-    'Review the whole change together. Skips planned groups; large changes may exceed one assignment’s input budget. Verification still runs.',
+    'Starts with one overview instead of planned groups. Best for small changes. Large diffs may only be partly covered.',
 }
-const delivery: Record<string, string> = {
-  drafts:
-    'Save a PowerReview assessment plus editable drafts for verified, shareable findings. You approve and submit them separately.',
-  assessment: 'Record the review outcome and coverage in PowerReview without creating drafts.',
-  report:
-    'Keep the report under Agent. Compare with existing discussions, but do not record a PowerReview assessment or drafts.',
-  independent:
-    'Form a separate opinion without consulting prior discussions or assessments. Save only the report under Agent.',
+const strategyLabels: Record<string, string> = {
+  adaptive: 'Adaptive',
+  related: 'Related changes',
+  whole_only: 'Whole subject',
+}
+const delivery: Record<string, [string, string]> = {
+  drafts: [
+    'Assessment + drafts',
+    'Record the verdict and coverage. Prepare editable, shareable feedback for your approval.',
+  ],
+  assessment: ['Assessment only', 'Record the verdict and coverage in PowerReview. Create no comment drafts.'],
+  report: ['Report only', 'Use prior feedback for context. Save just the private report in Agent.'],
+  independent: [
+    'Independent review',
+    'Get a fresh opinion without prior discussions or assessments. Save just the private report.',
+  ],
 }
 export function ReviewDialog({
   targets,
@@ -231,7 +239,14 @@ export function ReviewDialog({
     [busy, wait] = useState(false),
     [again, setAgain] = useState(!!retry?.since_run),
     [error, fail] = useState('')
-  const chosen = setup.profiles.find((p) => p.name === (profile || setup.default_profile)) || setup.profiles[0]
+  const auto = useLoad(async () => {
+    if (again && previous) return api<string>('profile_preview', { url: targets[0].url, previous })
+    if (!setup.has_bindings) return setup.default_profile
+    if (targets.length !== 1) return ''
+    return api<string>('profile_preview', { url: targets[0].url })
+  }, [again, previous, targets[0].url, setup])
+  const resolved = (!again && profile) || auto.value
+  const chosen = setup.profiles.find((p) => p.name === (resolved || setup.default_profile)) || setup.profiles[0]
   const agents = chosen.agents.filter((a) => a !== 'default')
   const planning = strategy || chosen.planning
   const connectionsState = useLoad<string[]>(
@@ -289,22 +304,31 @@ export function ReviewDialog({
         </div>
         {previous && !targets[0].file && (
           <label className="check">
-            <input type="checkbox" checked={again} onChange={(e) => setAgain(e.target.checked)} /> Re-review
-            changes since the selected run
+            <input
+              type="checkbox"
+              checked={again}
+              onChange={(e) => {
+                setAgain(e.target.checked)
+                if (e.target.checked && mode === 'independent') setMode('report')
+                resetOverrides()
+              }}
+            />{' '}
+            Re-review changes since the selected run
           </label>
         )}
-        <div className="fields">
+        <div className="fields setup-pair">
           <label>
             Review profile
             <select
-              value={profile}
+              aria-label="Review profile"
+              value={again ? auto.value || '' : profile}
               disabled={again}
               onChange={(e) => {
                 setProfile(e.target.value)
                 resetOverrides()
               }}
             >
-              <option value="">Automatic · repository rules</option>
+              <option value="">Automatic · {auto.value || 'repository rules'}</option>
               {setup.profiles.map((p) => (
                 <option value={p.name} key={p.name}>
                   {p.name}
@@ -314,15 +338,50 @@ export function ReviewDialog({
           </label>
           <label>
             Strategy
-            <select value={strategy} onChange={(e) => setStrategy(e.target.value)}>
-              <option value="">Profile default</option>
-              <option value="adaptive">Adaptive + verification</option>
-              <option value="related">Related changes</option>
-              <option value="whole_only">Whole subject</option>
+            <select aria-label="Strategy" value={strategy} onChange={(e) => setStrategy(e.target.value)}>
+              <option value="">
+                Profile default · {resolved ? strategyLabels[chosen.planning] : 'Automatic'}
+              </option>
+              {Object.entries(strategyLabels).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </select>
           </label>
         </div>
-        <small>{strategies[planning]}</small>
+        <div className="fields setup-guide">
+          <div>
+            <b>{resolved ? chosen.name : 'Repository rules'}</b>
+            <p>
+              {!resolved
+                ? `Resolved when the review opens. Previewing ${chosen.name} defaults.`
+                : chosen.scratch_csharp
+                  ? 'Lets the agent run generated C# in a scratch folder using dotnet. The model still runs through your provider.'
+                  : chosen.experiments
+                    ? 'Includes configured experiment commands.'
+                    : chosen.name === 'quick' && chosen.planning === 'whole_only'
+                      ? 'A leaner review preset. Skips planned groups by default.'
+                      : 'Sets the model, tools, specialists and limits. You can override them for this run.'}
+            </p>
+          </div>
+          <div>
+            <b>{strategyLabels[planning]}</b>
+            <p>{strategies[planning]}</p>
+          </div>
+        </div>
+        <details className="strategy-guide">
+          <summary>Compare strategies</summary>
+          {Object.entries(strategies).map(([key, text]) => (
+            <p key={key}>
+              <b>{strategyLabels[key]}</b> · {text}
+            </p>
+          ))}
+          <p>
+            All three include a whole-change pass and independent verification of candidate findings. Additional
+            specialists can run with any strategy.
+          </p>
+        </details>
         <div className="specialist-controls">
           <label>
             Specialist
@@ -373,24 +432,33 @@ export function ReviewDialog({
             setEffort(value)
           }}
         />
-        <label>
-          Deliver to
-          <select value={mode} onChange={(e) => setMode(e.target.value)}>
-            {!targets.every((t) => t.file) && (
-              <>
-                <option value="drafts">PowerReview · assessment and local drafts</option>
-                <option value="assessment">PowerReview · assessment only</option>
-              </>
-            )}
-            <option value="report">Report only</option>
-            {!again && <option value="independent">Independent · hide prior feedback</option>}
-          </select>
-        </label>
-        <small>
-          {filesOnly
-            ? 'Save a private document report under Agent. No PR assessment or publication.'
-            : delivery[mode]}
-        </small>
+        {filesOnly ? (
+          <div className="summary-box">Private document report · saved in Agent</div>
+        ) : (
+          <div className="delivery-options" role="radiogroup" aria-label="Review output">
+            <b>What should Studio save?</b>
+            <small>Every option saves a report in Agent. Only you can post feedback.</small>
+            <div className="delivery-grid">
+              {Object.entries(delivery)
+                .filter(([key]) => !again || key !== 'independent')
+                .map(([key, [label, text]]) => (
+                  <label key={key}>
+                    <input
+                      type="radio"
+                      name="delivery"
+                      value={key}
+                      checked={mode === key}
+                      onChange={() => setMode(key)}
+                    />
+                    <span>
+                      <b>{label}</b>
+                      <small>{text}</small>
+                    </span>
+                  </label>
+                ))}
+            </div>
+          </div>
+        )}
         <details className="time-budget" open={!!retry || long}>
           <summary>
             Time limits · {total / 60} min total · {individual / 60} min per assignment
@@ -486,8 +554,12 @@ export function ReviewDialog({
             </button>
           </div>
         ) : null}
-        {setup.profiles.find((p) => p.name === (profile || setup.default_profile))?.experiments && (
-          <p className="warning">This profile permits experiments, including configured local commands.</p>
+        {chosen.experiments && (
+          <p className="warning">
+            {chosen.scratch_csharp
+              ? 'Runs C# as your Windows user, outside a sandbox. Use only with trusted input.'
+              : 'This profile permits experiments, including configured local commands.'}
+          </p>
         )}
         {error && <p className="warning">{error}</p>}
         <p className="hint">

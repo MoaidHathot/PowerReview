@@ -808,6 +808,88 @@ dialog:has(.snippet-editor) .dialog-content {
 .live-state.live {
   color: var(--green);
 }
+.live-bar .coverage-chip,
+.review-head .coverage-chip {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  background: var(--wash);
+  color: var(--soft);
+  font-size: 11.5px;
+  font-weight: 580;
+  padding: 4px 8px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.coverage-chip svg,
+.coverage-body h4 svg {
+  width: 15px;
+  height: 15px;
+}
+.coverage-chip.complete {
+  color: var(--green);
+}
+.coverage-chip.running,
+.coverage-chip:hover {
+  color: var(--accent);
+  background: var(--tint);
+}
+.coverage-body {
+  line-height: 1.55;
+  font-size: 13px;
+  color: var(--soft);
+  padding: 2px 5px 12px;
+  max-height: 68vh;
+}
+.coverage-body p {
+  margin: 5px 0;
+}
+.coverage-body h4 {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: 20px 0 6px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.coverage-intro,
+.coverage-entry {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  line-height: 1.55;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.coverage-intro {
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 15px;
+}
+.coverage-entry {
+  border: 1px solid var(--line);
+  margin-bottom: 6px;
+  color: var(--ink);
+}
+.coverage-body small {
+  font-size: 12px;
+  display: block;
+  color: var(--soft);
+}
+button.coverage-entry:hover {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.coverage-entry svg,
+.coverage-intro svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--accent);
+}
 .live-state.throttled {
   color: var(--red);
 }
