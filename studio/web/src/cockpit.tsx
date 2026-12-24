@@ -898,6 +898,13 @@ export default function Cockpit({
   const [grading, grade] = useState<Comment>()
   const actions: CardActions = {
     destination: to || s.iteration.id,
+    judgments:
+      !compare && board?.report?.version === view.comparison && board.report.run_id === runId
+        ? board.report.thread_reviews
+        : undefined,
+    evidence: (id) => {
+      if (runId) showProof({ run: runId, evidence: id })
+    },
     historic: (c) => {
       const iteration = originalIteration(c)
       if (!iteration || !c.file) {

@@ -198,6 +198,15 @@ export function Composer({
 }
 
 export type CardActions = {
+  judgments?: {
+    thread_id: number
+    thread_version: string
+    outcome: string
+    reason: string
+    private?: boolean
+    evidence: string[]
+  }[]
+  evidence: (id: string) => void
   destination?: number
   replies: Record<string, boolean>
   setReplies: (id: string, open: boolean) => void
@@ -261,6 +270,9 @@ export function Card({
   const root = thread && a.mineOnly ? messages[0] : undefined
   const threadId = thread ? d.id : d.thread_id
   const kind = root ? identify(root, identity) : authorKind(c)
+  const judgment = thread ? a.judgments?.find((r) => r.thread_id === d.id) : undefined
+  const changedSince =
+    judgment && (!judgment.thread_version || judgment.thread_version !== a.view.thread_versions?.[d.id])
   const mappedVersion = d.tracking?.tracked_iteration || d.tracking?.original_iteration
   const status = thread
     ? pretty(c.status)
@@ -606,6 +618,28 @@ export function Card({
                 )}
               </section>
             ))}
+          {judgment && (
+            <details className="thread-check" onClick={(e) => e.stopPropagation()}>
+              <summary>
+                <Sparkles /> PowerReviewer ·{' '}
+                {changedSince
+                  ? 'Thread changed'
+                  : judgment.outcome === 'needs_human'
+                    ? 'Needs human review'
+                    : pretty(judgment.outcome)}
+              </summary>
+              <small>
+                Reviewed v{a.destination} · {judgment.private ? 'Private · ' : ''}
+                {changedSince ? 'Based on an earlier exchange' : 'AI assessment, separate from Azure status'}
+              </small>
+              <p>{judgment.reason}</p>
+              {!!judgment.evidence?.length && (
+                <button className="text-btn" onClick={() => a.evidence(judgment.evidence[0])}>
+                  Inspect evidence
+                </button>
+              )}
+            </details>
+          )}
           <div className="comment-actions">
             {draft && !local && (
               <button

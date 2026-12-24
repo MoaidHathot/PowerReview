@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Settings** show the running version. From a local checkout with the published 0.7.0 payload, close any previous Studio window and run:
+The title bar and **Settings** show the running version. From a local checkout with the published 0.8.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.7.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.8.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -32,10 +32,18 @@ The title bar and **Settings** show the running version. From a local checkout w
 6. **Approve** on a draft marks it ready locally. **Edited** shows the original and subsequent wording. **Unapprove** returns an approved item to editing. A reply, like/unlike, or thread status change is also a draft. For an outdated draft select the current passage to re-anchor and review it again. **Submit review** lets you approve drafts and select the exact items to publish. **Vote** is independent, with approve, approve with suggestions, wait for author, reject and reset. Review the selected PR before confirming either operation.
 7. The back arrow exits the review and keeps saved drafts. The bookmark saves a session for later. The trash button in **Review history** removes a local session after confirmation, including Studio notes and conversations, and follows PowerReview's cleanup rules. Original files, published threads and separate PowerReviewer investigation records are retained. Local reviews have no publication or voting controls.
 
+## Reading a whole change
+
+Choose **All changes** in the viewer toolbar to scroll through all matching files on one page. Studio loads nearby diffs as you scroll. Each file has a sticky header with its path, added and removed line counts, review checkbox, and **Open file** action. Click the header name to collapse or expand a file. Use the file tree to jump, the filters to narrow the list, or **One file** for the focused reader. Very large files have a bounded internal viewport. Your choice is saved per workspace.
+
+**Review coverage** beside the sync indicator opens a breakdown for the loaded iteration. A finished PowerReviewer run is matched to the exact comparison. Partial runs, scoped runs with excluded parts, earlier results and work in progress have separate labels. The breakdown also shows PowerReview assessments, agent file checkpoints, and your own file progress. Azure votes can carry over between pushes. A vote or a discussion is evidence of activity, not proof that someone reviewed the entire iteration. **AI ready** means there is a report you haven't opened yet.
+
 ## Working at a line
 
 - **Find** with **Ctrl+F** or the magnifier. Select Source, Original or Rendered, use Enter/Shift+Enter to move through matches, and Esc to close. Rendered search works across inline formatting.
 - **My comments** includes your published comments and replies and personal drafts in any state. **My threads** is for threads you started. Use the external-link icon next to a published comment or reply to open its Azure discussion.
+- **Earlier line** means the source position is from another iteration and Studio cannot confirm a matching position here. It says nothing about the validity of the comment or the presence of unread replies. **Fixed**, **Active**, and other thread statuses reflect the last Azure sync. Open the PowerReviewer disclosure on the card to see the selected run's separate assessment; **Thread changed** identifies an earlier exchange.
+- **Ask about thread** includes the opening concern, replies, current status and selected code version. Expand **Review context & choose focus** to inspect the transcript and focus one reply, or use **Ask about reply** directly. A long exchange may be abbreviated; the opening, focused message and newest reply take priority. Suggested questions fill the input for editing. Sending a question starts a private conversation.
 - **Mention someone** by typing `@` and choosing a PR participant. For other people, type two or more characters and click **Search organization** (Azure DevOps Services, with directory read access). Use the arrow keys and Enter or Tab. A selected name is stored as Azure's `@<identity-id>` and displayed by name. Unresolved identities show their identifier on hover.
 - **Read a thread**: the marker number matches the card. Blue indicates your own notes and comments; a person indicates another reviewer. Sparkles identify PowerReviewer, a robot identifies external AI and a gear identifies automation. Hover for the author and range. Old snapshots can have unknown authors. **Refresh PR** retrieves tracked positions and identity metadata from Azure.
 - **Jump to code**: click a card, its file and line link, or focus the card and press Enter. Studio opens the target file and reveals the range on the correct side of the comparison. Buttons, links, and text selection inside a card keep their normal behavior. When a stale annotation has a known earlier revision, **Open original iteration** shows it there. Return to latest to re-anchor a stale draft.
@@ -97,6 +105,17 @@ Keep the CLI process running until it finishes. Open Studio during the run or af
 
 ### Choosing a review
 
+**Profile** chooses a set of defaults and capabilities. **Automatic** matches repository rules, falling back to your default profile. The built-in **quick** profile uses a whole-subject pass by default. **local-csharp** allows generated C# experiments via `dotnet run --file` in a scratch folder under your Windows account. It uses your configured model provider. **Strategy** changes how the work is divided; **Profile default** uses the profile's strategy.
+
+| What to save | Use prior feedback | Report in Agent | PowerReview assessment | Editable drafts |
+| --- | --- | --- | --- | --- |
+| Assessment + drafts | Yes | Yes | Yes | Eligible feedback |
+| Assessment only | Yes | Yes | Yes | No |
+| Report only | Yes | Yes | No | No |
+| Independent review | No | Yes | No | No |
+
+An assessment records the verdict, coverage and counts for that comparison. Only explicit submission publishes feedback to Azure.
+
 - **My discussions**: during a collaborative PR review, PowerReviewer compares your published feedback and the subsequent conversation to the current snapshot. Check the verdicts under **Agent**. A resolved thread can still be flagged as unresolved in code. **Assessment and drafts** stages eligible replies, reopen/resolve/close actions and likes as separate suggestions. Review their evidence and approve or discard each one. Only explicitly selected, approved actions are applied by **Submit review**. If the discussion or revision changes, reassess it. Independent reviews skip discussions.
 - **Time limits** also lets you set agent and tool call allowances separately. New reviews default to 256 agent calls and 512 tool calls across all attempts. The optional **Large review** preset raises these to at least 512/1024. Resuming a run retains its original cumulative allowances. More calls can increase costs. Report limitations include the reason a stage stopped; partial coverage is flagged even if confirmed findings exist. Documented Azure delay and backoff time is credited to the overall clock up to 25% of the budget or 15 minutes, whichever is smaller.
 - **Adaptive** uses a planner to group related changes and can choose multiple roles. **Related changes** groups by shared symbols without a model planning step. **Whole subject** omits planned groups. A whole-change pass and independent verification are part of normal reviews; coverage can be incomplete if a change exceeds input limits.
@@ -137,6 +156,7 @@ All `studio.json` fields can be set from **Preferences**. The **Startup & paths*
 - `refresh_minutes`: 0 for manual inbox refresh or up to 1440. **F5** refreshes the visible inbox or review. `concurrency`: 1–12 simultaneous subjects per workspace. `theme`: `light` or `dark`. Preferences saved in the UI override these defaults per workspace.
 - `discussion_seconds` (30–86400) and `metadata_seconds` (60–86400): independent open-PR intervals. Set either to 0 to disable it. Existing manual-only workspaces (`refresh_minutes: 0`) inherit 0 for both unless explicitly configured. Set all three intervals to 0 for fully manual refresh.
 - `comment_layout`: `mixed`, `sidebar`, `inline`, `floating` or `markers`. `current_file_only`: `true` to start filtered to the current file. Choose defaults in **Startup & paths**. Saved workspace arrangements take precedence.
+- `continuous_changes`: `true` to start PR and Git comparisons in **All changes**. The default is `false` (**One file**).
 - `connections`: allowed OpenCode sources. The global `opencode/opencode.json` (or `.jsonc`) is read under `XDG_CONFIG_HOME` or `~/.config`; `POWERREVIEWER_OPENCODE_CONFIG` can override it. Studio reads the V2 `mcp.servers` definitions, supports `{env:NAME}`, and does not load a PR checkout's connector configuration. A reviewer's `open_code_servers` can further limit the selection. `[]` disables imported tools.
 
 Studio has its own enablement and sign-in. In **Connections** choose sources, use **Sign in** to authorize the Microsoft services (calendar, enghub, m365-copilot, mail, me, teams, workiq-remote), and **Test** for zakira-recall and zakira-replay. This works independently of OpenCode's `disabled` flag and credential store. The Entra definitions need a public client, loopback redirect, scope, authority metadata URL and the tenant environment variables in your global configuration. Mofta7.Core coordinates account-bound silent renewals between jobs on the same target. PowerReviewer CLI and Studio retain their existing OS-protected MSAL persistence. Only explicit sign-in opens a browser. Review setup checks enabled research catalogs and flags missing definitions, failed probes and required sign-ins. Warnings stay attached to the queue entry. The configured Zakira commands may require `dnx`, their own media/browser dependencies, and a Node executable on PATH if their Playwright driver has no embedded Node.
@@ -155,6 +175,8 @@ python tests/studio_contract.py --browser
 python tests/studio_annotations.py
 python tests/studio_navigation.py
 python tests/studio_activity.py
+python tests/studio_thread.py
+python tests/studio_stream.py
 pwsh -NoProfile -File tests/studio_publish.ps1
 pwsh -File studio/Publish.ps1 -SmokeTest
 ```

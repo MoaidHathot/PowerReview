@@ -65,7 +65,11 @@ export function ReviewCoverage({
     }))
     .filter((a) => a.count)
   const state = full
-    ? 'AI reviewed'
+    ? running
+      ? 'AI reviewed · Re-review running'
+      : recorded?.incomplete
+        ? 'AI reviewed · Latest run partial'
+        : 'AI reviewed'
     : running
       ? 'AI reviewing'
       : recorded

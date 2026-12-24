@@ -699,7 +699,8 @@ def external_review_contract(work,env,url,snapshot):
             reply=stage('reply',body='Proposed reply from follow-up')
             path=work/'PowerReview/powerreviewer/runs'/live/'report.json'
             synthetic=json.loads(path.read_text(encoding='utf8'))
-            decision=dict(thread_id=13,thread_version='fixture',thread_state='WontFix',original_iteration=1,
+            version=d.request('session',url=url)['thread_versions']['13']
+            decision=dict(thread_id=13,thread_version=version,thread_state='WontFix',original_iteration=1,
                 subject='Consider the other case.',outcome='still_applies',confidence=.94,reason='Missing guard.',
                 location=dict(resource='Checkout.cs',start=6,end=6,aspect='right'),evidence=['p1'],action='reopen',
                 reply='Proposed reply from follow-up',target_comment=None)
@@ -719,6 +720,13 @@ def decision_ui(page,click,screen):
     page.locator('.ready-counter').wait_for()
     page.get_by_title('View AI results').click()
     page.get_by_text('Closed in Azure · concern remains',exact=True).wait_for()
+    # A prior complete review and a newer partial review cover this same version.
+    page.locator('.coverage-chip',has_text='AI reviewed · Latest run partial').wait_for()
+    page.locator('.inspector-tabs button',has_text='Discuss').click()
+    check=page.locator('.comment[data-comment="thread:13"] .thread-check')
+    check.locator('summary').click();assert 'Missing guard.' in check.inner_text()
+    assert 'Thread changed' not in check.inner_text()
+    page.locator('.inspector-tabs button',has_text='Agent').click()
     page.get_by_text('Review incomplete',exact=True).first.wait_for()
     page.locator('.limit-reason summary').click()
     assert 'Agent call limit reached (64)' in page.locator('.limit-reason').inner_text()

@@ -24,7 +24,7 @@ export function ThreadDecisions({
     (r: any) => !fileThreads || fileThreads.has(r.thread_id),
   )
   if (!rows.length) return null
-  const current = report.version === actions.view.comparison
+  const sameCode = report.version === actions.view.comparison
   const decisions = rows.filter(
     (r) =>
       r.action !== 'none' ||
@@ -42,6 +42,8 @@ export function ThreadDecisions({
         )}
       </div>
       {shown.map((r) => {
+        const current =
+          sameCode && !!r.thread_version && r.thread_version === actions.view.thread_versions?.[r.thread_id]
         const thread = comments.find((c) => c.id === `thread:${r.thread_id}`)
         const mismatch =
           ['fixed', 'closed', 'wontfix', 'bydesign'].includes(r.thread_state.toLowerCase()) &&
@@ -62,7 +64,7 @@ export function ThreadDecisions({
               {r.private ? 'Private · ' : ''}
               {Math.round(r.confidence * 100)}% confidence · {r.evidence.length}{' '}
               {r.evidence.length === 1 ? 'citation' : 'citations'}
-              {!current && ' · Older comparison'}
+              {!current && (sameCode ? ' · Discussion changed' : ' · Older comparison')}
             </small>
             {thread && (
               <button className="text-btn" onClick={() => open(thread)}>
@@ -118,7 +120,9 @@ export function ThreadDecisions({
                           ? 'Discarded'
                           : op.status === 'submitted'
                             ? 'Submitted'
-                            : 'Outdated'}
+                            : sameCode
+                              ? 'Discussion changed'
+                              : 'Earlier comparison'}
                     </small>
                   )}
                 </div>

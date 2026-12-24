@@ -138,7 +138,8 @@ export function Submission({ url, preview, revision, drafts, write, load, close 
       </div>
       {!!blocked.length && (
         <div className="warning">
-          Blocked operations are excluded. Check outdated anchors, linked fixes or uncertain submissions.
+          Blocked items are excluded. Check changed discussions, earlier line locations or unconfirmed
+          submissions.
         </div>
       )}
       {error && <div className="warning">{error}</div>}

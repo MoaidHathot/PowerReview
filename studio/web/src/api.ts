@@ -369,6 +369,7 @@ export type Chat = {
 }
 export type View = {
   session: any
+  thread_versions?: Record<number, string>
   layout?: import('./layout').Layout
   reportId?: string
   document: boolean
