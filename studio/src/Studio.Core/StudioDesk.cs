@@ -344,6 +344,28 @@ public sealed partial class StudioDesk : IAsyncDisposable
         return session;
     }
 
+    // Local attention is narrower than publication's exact comparison check.
+    // A push touching another file must not wake a reviewed discussion. Never
+    // persist bodies or names in layout preferences, only the opaque stamp.
+    private static Dictionary<string,string>? AttentionVersions(ReviewSession session)
+    {
+        if (session.Provider.Type != ProviderType.AzDo) return null;
+        var versions = new Dictionary<string,string>();
+        var files = session.Files.DistinctBy(f=>f.Path).ToDictionary(f=>f.Path);
+        string? Revision(string? path) => path != null && files.TryGetValue(path,out var file) &&
+            !string.IsNullOrEmpty(file.ObjectId) ? file.ObjectId : session.Iteration.SourceCommit;
+        foreach (var thread in session.Threads.Items.Where(t=>!t.IsDeleted))
+            versions[$"thread:{thread.Id}"] = ReviewJson.Hash(new {
+                owner = session.LocalIdentity?.Id, thread.Id, thread.Status, thread.FilePath, code = Revision(thread.FilePath),
+                messages = thread.Comments.Where(m=>!m.IsDeleted).Select(m=>new {m.Id,m.ParentCommentId,author=m.Author.Id, m.Body,m.UpdatedAt})
+            });
+        foreach (var (id,d) in session.DraftOperations.Where(pair=>pair.Value.Status!=DraftStatus.Submitted))
+            versions[id] = ReviewJson.Hash(new { id, d.Status, d.Outdated, d.UpdatedAt, d.Body, d.FilePath, d.LineStart, d.LineEnd,
+                thread = d.ThreadId == null ? null : versions.GetValueOrDefault($"thread:{d.ThreadId}"),
+                code = d.ThreadId == null ? Revision(d.FilePath) : null });
+        return versions;
+    }
+
     private object View(string url, bool visit, string? warning = null)
     {
         var s = Session(url);
@@ -351,6 +373,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
             s.Iteration.Id, DateTimeOffset.UtcNow.ToString("O"), visits.GetValueOrDefault(url)?.Saved ?? false));
         return new { session = s, document = IsDocument(url), capabilities = IsDocument(url) ? null : ReviewService.Capabilities(s),
             threadVersions = s.Threads.Items.Where(t=>!t.IsDeleted).ToDictionary(t=>t.Id,t=>SessionService.DiscussionVersion(s,t)),
+            attentionVersions = AttentionVersions(s),
             layout = visit || warning != null ? _files.Layout(url) : null,
             warning, comparison = ReviewService.ComparisonId(s), saved = _files.Visits.GetValueOrDefault(url)?.Saved == true };
     }

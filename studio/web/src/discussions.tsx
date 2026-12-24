@@ -18,6 +18,15 @@ import {
 } from 'lucide-react'
 import { ago, external, nameOf, pretty, type Anchor, type Comment, type Chat, type View } from './api'
 import { MentionInput } from './mentions'
+import {
+  AttentionRow,
+  citationLabel,
+  evidenceProblem,
+  judgmentLabel,
+  type Attention,
+  type Judgment,
+} from './attention'
+import type { AttentionMark } from './layout'
 import { Markdown } from './markdown'
 import { annotationTitle, lines, tone, identify, authorKind, authorKinds, AuthorIcon } from './annotations'
 
@@ -198,15 +207,10 @@ export function Composer({
 }
 
 export type CardActions = {
-  judgments?: {
-    thread_id: number
-    thread_version: string
-    outcome: string
-    reason: string
-    private?: boolean
-    evidence: string[]
-  }[]
-  evidence: (id: string) => void
+  judgments: Map<number, Judgment>
+  attention: Map<string, Attention>
+  markAttention: (id: string, mark?: AttentionMark) => void
+  evidence: (run: string, id: string, locator?: string) => void
   destination?: number
   replies: Record<string, boolean>
   setReplies: (id: string, open: boolean) => void
@@ -270,7 +274,8 @@ export function Card({
   const root = thread && a.mineOnly ? messages[0] : undefined
   const threadId = thread ? d.id : d.thread_id
   const kind = root ? identify(root, identity) : authorKind(c)
-  const judgment = thread ? a.judgments?.find((r) => r.thread_id === d.id) : undefined
+  const judgment = thread ? a.judgments.get(d.id) : undefined
+  const priority = a.attention.get(c.id)
   const changedSince =
     judgment && (!judgment.thread_version || judgment.thread_version !== a.view.thread_versions?.[d.id])
   const mappedVersion = d.tracking?.tracked_iteration || d.tracking?.original_iteration
@@ -359,6 +364,7 @@ export function Card({
         (minimized ? ' minimized' : '')
       }
       data-comment={c.id}
+      data-attention={priority?.bucket}
       data-tone={tone(c)}
       data-anchored={!!c.file}
       tabIndex={c.file ? 0 : undefined}
@@ -500,6 +506,14 @@ export function Card({
               </button>
             )}
           </div>
+          {priority && !mode && (
+            <AttentionRow
+              value={priority}
+              like={(comment) => a.write('reaction', { thread: d.id, comment, reaction: 'like' })}
+              save={(mark) => a.markAttention(c.id, mark)}
+              propose={(status) => a.write('state', { thread: d.id, status })}
+            />
+          )}
           {finding && (
             <small>
               {pretty(d.concern.severity)} · {pretty(d.concern.category)} · {Math.round(d.confidence * 100)}%
@@ -621,23 +635,37 @@ export function Card({
           {judgment && (
             <details className="thread-check" onClick={(e) => e.stopPropagation()}>
               <summary>
-                <Sparkles /> PowerReviewer ·{' '}
-                {changedSince
-                  ? 'Thread changed'
-                  : judgment.outcome === 'needs_human'
-                    ? 'Needs human review'
-                    : pretty(judgment.outcome)}
+                <Sparkles /> PowerReviewer · {changedSince ? 'Thread changed' : judgmentLabel(judgment)}
               </summary>
               <small>
                 Reviewed v{a.destination} · {judgment.private ? 'Private · ' : ''}
-                {changedSince ? 'Based on an earlier exchange' : 'AI assessment, separate from Azure status'}
+                {changedSince
+                  ? 'Based on an earlier exchange'
+                  : judgment.revalidated
+                    ? 'Rechecked against the saved snapshot'
+                    : 'AI assessment, separate from Azure status'}
               </small>
-              <p>{judgment.reason}</p>
-              {!!judgment.evidence?.length && (
-                <button className="text-btn" onClick={() => a.evidence(judgment.evidence[0])}>
-                  Inspect evidence
-                </button>
+              {judgment.evidence_issue && (
+                <p className="assessment-diagnostic">{evidenceProblem(judgment.evidence_issue)}</p>
               )}
+              <p>
+                {judgment.evidence_issue && 'Unverified assessment: '}
+                {judgment.reason}
+              </p>
+              {judgment.evidence.map((id) => {
+                const label = citationLabel(judgment, id)
+                return (
+                  <button
+                    key={id}
+                    className="text-btn"
+                    title="Inspect evidence"
+                    onClick={() => a.evidence(judgment.run, id, label)}
+                  >
+                    <Link />
+                    {label}
+                  </button>
+                )
+              })}
             </details>
           )}
           <div className="comment-actions">

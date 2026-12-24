@@ -323,7 +323,22 @@ export type Anchor = {
   text?: string
   origin?: 'source' | 'preview'
 }
+export type ThreadJudgment = {
+  thread_id: number
+  target_comment?: number
+  thread_version: string
+  outcome: string
+  action: string
+  reason: string
+  private?: boolean
+  evidence: string[]
+  evidence_issue?: string
+  revalidated?: boolean
+  citations?: { id: string; file?: string; lines?: string; side?: string }[]
+}
 export type Run = {
+  judgments?: ThreadJudgment[]
+  version?: string
   id: string
   iteration?: string
   reviewer: string
@@ -385,6 +400,7 @@ export type Chat = {
 export type View = {
   session: any
   thread_versions?: Record<number, string>
+  attention_versions?: Record<string, string>
   layout?: import('./layout').Layout
   reportId?: string
   document: boolean

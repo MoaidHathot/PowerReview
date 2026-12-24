@@ -10,6 +10,7 @@ from studio_contract import browser, CAPTURES, Desk, seed_azure
 
 def layout(page, click, screen):
     page.locator('.subject').filter(has_text='#4242').click()
+    page.get_by_role('button',name='All discussions',exact=False).click()
     a = page.locator('.comments [data-comment="thread:12"]')
     b = page.locator('.comments [data-comment="thread:17"]')
     page.locator('.modified .pin').first.wait_for()
@@ -65,6 +66,7 @@ def layout(page, click, screen):
 
 def reopen(page, click, screen):
     page.locator('.subject').filter(has_text='#4242').click()
+    page.get_by_role('button',name='All discussions',exact=False).click()
     page.locator('.floating-note .minimized').wait_for()
     page.locator('.floating-note').get_by_title('Expand comment').click()
     page.locator('.floating-note').get_by_text('Show 1 reply').wait_for()

@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace PowerReviewer.Strategies;
 
 public sealed record FollowUpCheck(FollowUpOutcome Outcome, FollowUpAction Action, string Reason,
-    double Confidence, string[] Evidence, string? CurrentFinding = null, string? Message = null);
+    double Confidence, string[] Evidence, string? CurrentFinding = null, string? Message = null, ThreadCitation[]? Citations = null);
 
 public sealed partial class VerifiedReview
 {
@@ -57,7 +57,8 @@ public sealed partial class VerifiedReview
                     Reassess this reviewer's earlier issue against the NEW snapshot. Read relevant pinned source if needed.
                     Check the original trigger, changes and replies. A resolution, author claim, declined fix or moved line alone does not establish correctness.
                     Distinguish addressed, partially_addressed, still_applies, regressed, obsolete and needs_human.
-                    Cite only CURRENT part or observation IDs. If the evidence is missing return needs_human, action none.
+                    Cite only CURRENT part or observation IDs. Put file, side and lines separately in citations.
+                    If the evidence is missing return needs_human, action none.
                     Link current_finding only for the same underlying issue. Suggest reply for new evidence on an active discussion,
                     reopen for a resolved or declined discussion only with strong contrary evidence, new_comment for a distinct new actionable change,
                     otherwise none. For a reply/reopen include concise author-facing message. Never act on a thread yourself.
@@ -76,15 +77,11 @@ public sealed partial class VerifiedReview
                 restricted |= response.Private;
                 var decision = response.Value;
                 var current = findings.FirstOrDefault(f => f.Id == decision.CurrentFinding && !f.Private && f.State == FindingState.Confirmed);
-                var valid = parts.Select(p => p.Id).Concat(currentTrials.Select(t => t.Id)).ToHashSet();
-                foreach (var id in response.Evidence)
-                {
-                    var observation = context.Run.GetEvidence(id);
-                    if (observation.Tool is "part_read" or "source_read" or "source_search" or "experiment") valid.Add(id);
-                    if (observation.Tool == "part_read") valid.Add(observation.Result.Source);
-                }
-                var reliable = decision.Confidence >= _settings.MinimumConfidence && decision.Evidence.Length > 0 &&
-                    decision.Evidence.All(valid.Contains);
+                var sources = new ThreadEvidence(context.Subject, parts, currentTrials.Concat(response.Evidence.Select(context.Run.GetEvidence)));
+                var proof = sources.Check(prior.CurrentLocation ?? prior.Concern.Location,
+                    decision.Evidence.Select(id => new ThreadCitation(id)).Concat(decision.Citations ?? []));
+                restricted |= sources.Restricted;
+                var reliable = decision.Confidence >= _settings.MinimumConfidence && proof.Issue == null;
                 var outcome = reliable ? decision.Outcome : FollowUpOutcome.NeedsHuman;
                 var action = FollowUpAction.None;
                 if (!restricted && prior.State == FindingState.Confirmed && prior.Concern.Severity >= _settings.MinimumSeverity &&
@@ -100,9 +97,18 @@ public sealed partial class VerifiedReview
                         _ => FollowUpAction.None
                     };
                 }
+                var explanation = proof.Issue switch
+                {
+                    "missing" => "No supporting source was cited. ",
+                    "unrelated_source" => "No matching current source for this file. ",
+                    "not_source" => "A reference did not contain usable code. ",
+                    not null => "A citation could not be verified. ",
+                    null when !reliable => "Below the confidence threshold. ",
+                    _ => ""
+                };
                 results.Add(new(prior.Key, prior.Concern.Title, current?.Id, outcome, action,
-                    reliable ? decision.Reason : "Insufficient current evidence. " + decision.Reason, decision.Confidence,
-                    decision.Evidence.Where(valid.Contains).Distinct().ToArray(), feedback?.Thread, feedback?.ThreadState,
+                    explanation + decision.Reason, decision.Confidence,
+                    proof.Ids, feedback?.Thread, feedback?.ThreadState,
                     action is FollowUpAction.Reopen or FollowUpAction.Reply ? decision.Message : null, trials.ToArray(), restricted));
             }
             catch (Exception ex) when (Recoverable(ex))

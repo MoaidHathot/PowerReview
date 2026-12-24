@@ -11,6 +11,7 @@ export const layouts = {
 }
 export type Placement = { surface: Surface | 'panel'; group?: string[] }
 export type Point = [number, number]
+export type AttentionMark = { version: string; assessment?: string; until?: number }
 export type BookmarkPosition = { line: number; bottom: boolean; left?: number }
 type Deck = {
   inline?: Record<string, Placement>
@@ -32,6 +33,7 @@ type Panes = {
   treeWidth?: number
 }
 type Review = {
+  attention?: Record<string, AttentionMark>
   file?: string
   files?: Record<string, string>
   readers?: Record<string, Reader>
@@ -117,6 +119,14 @@ export function useReviewLayout(url: string, view: View, from?: number, to?: num
     [key, schedule],
   )
   return {
+    attention: review.attention,
+    markAttention: (id: string, mark?: AttentionMark) =>
+      setReview((old) => {
+        const attention = { ...old.attention }
+        if (mark) attention[id] = mark
+        else delete attention[id]
+        return { ...old, attention }
+      }),
     comparison,
     panes,
     layout,

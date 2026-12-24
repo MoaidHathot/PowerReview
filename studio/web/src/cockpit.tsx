@@ -72,6 +72,15 @@ import { JobSummary, RunLimits, when } from './progress'
 import { ThreadDecisions } from './thread-decisions'
 import { LiveBar, useLiveReview } from './live-review'
 import { ReviewCoverage } from './coverage'
+import {
+  attentionFilter,
+  buckets,
+  classify,
+  needed,
+  useAttentionTime,
+  type Bucket,
+  type Judgment,
+} from './attention'
 import { Mentions, useDirectory } from './mentions'
 import { Vote } from './inbox-actions'
 
@@ -163,7 +172,7 @@ export default function Cockpit({
     only = (fileOnly: boolean) => options({ fileOnly })
   const [authors, showAuthors] = useState('Everyone')
   const [panel, tab] = useState(initial.reportId ? 'Agent' : 'Discuss'),
-    [filter, filterBy] = useState('All'),
+    [discussionFilter, filterBy] = useState(initial.capabilities?.remote ? attentionFilter : 'All'),
     [selection, select] = useState<Anchor>(),
     [creating, compose] = useState(false)
   const [chosen, focus] = useState(''),
@@ -208,6 +217,9 @@ export default function Cockpit({
   }, [initial])
   const historic = !!to && to !== s?.iteration.id,
     compare = !!from || historic
+  const triage = !local && !compare && panel === 'Discuss'
+  const attentionMode = discussionFilter === attentionFilter || Object.hasOwn(buckets, discussionFilter)
+  const filter = panel !== 'Discuss' || (!triage && attentionMode) ? 'All' : discussionFilter
   const files: any[] = compare ? historicalFiles || [] : s?.files || []
   const paths = useMemo(() => {
     const aliases = new Map<string, string>()
@@ -286,7 +298,7 @@ export default function Cockpit({
     return () => {
       live = false
     }
-  }, [url, stamp, s?.assessments?.length, rev, working?.run, working?.state])
+  }, [url, stamp, s?.assessments?.length, view.comparison, rev, working?.run, working?.state])
   useEffect(() => {
     setBoard(undefined)
     if (!runId) return
@@ -430,6 +442,9 @@ export default function Cockpit({
       if (item.kind === 'draft' && item.raw.thread_id && !item.file) {
         // Reply/status drafts point at an existing thread, not a new Azure anchor.
         const thread = all.find((c) => c.id === `thread:${item.raw.thread_id}`)
+        if (thread) {
+          item.file = thread.file
+        }
         if (thread && !thread.stale) {
           const { file, side, start, end, col_start, col_end } = thread
           Object.assign(item, { file, side, start, end, col_start, col_end })
@@ -474,6 +489,24 @@ export default function Cockpit({
   )
   const drafts = comments.filter((c) => c.kind === 'draft'),
     pending = drafts.filter((c) => c.status === 'pending')
+  const judgments = useMemo(() => {
+    const result = new Map<number, Judgment>()
+    if (!compare)
+      for (const run of runs) {
+        if (run.version !== view.comparison) continue
+        for (const row of run.judgments ?? [])
+          if (!result.has(row.thread_id)) result.set(row.thread_id, { ...row, run: run.id })
+      }
+    return result
+  }, [runs, view.comparison, compare])
+  const attentionTime = useAttentionTime(presentation.attention)
+  const attention = useMemo(
+    () =>
+      !local && !compare
+        ? classify(view, comments, judgments, presentation.attention, attentionTime)
+        : new Map(),
+    [local, compare, view, comments, judgments, presentation.attention, attentionTime],
+  )
   function originalIteration(c: Comment): number | undefined {
     if (doc) return
     const n =
@@ -526,6 +559,9 @@ export default function Cockpit({
     if (authors === 'Automation') return kind === 'automation' || kind === 'system'
     return authors === 'Everyone' || kind === 'unknown'
   }
+  const scope = triage ? toDisplay.filter((c) => (!fileOnly || c.file === file) && matchesAuthor(c)) : []
+  const attentionCount = scope.filter((c) => needed(attention.get(c.id))).length
+  const countOf = (bucket: Bucket) => scope.filter((c) => attention.get(c.id)?.bucket === bucket).length
   const filtered = useMemo(
     () =>
       toDisplay
@@ -533,6 +569,8 @@ export default function Cockpit({
           (c) =>
             matchesAuthor(c) &&
             (filter === 'All' ||
+              (filter === attentionFilter && needed(attention.get(c.id))) ||
+              (triage && attention.get(c.id)?.bucket === filter) ||
               (filter === 'Drafts' && c.kind === 'draft') ||
               (filter === 'To me' && c.toMe) ||
               (filter === 'Other replies' && c.unread && !c.toMe) ||
@@ -559,7 +597,7 @@ export default function Cockpit({
           (a, b) =>
             paths.index(a.file) - paths.index(b.file) || (a.file && a.file === b.file ? compareLines(a, b) : 0),
         ),
-    [toDisplay, paths, authors, filter, s.local_identity?.id],
+    [toDisplay, paths, authors, filter, s.local_identity?.id, attention, triage],
   )
   const currentFile = filtered.filter((c) => c.file === file)
   const visible = fileOnly ? currentFile : filtered
@@ -647,7 +685,6 @@ export default function Cockpit({
     }
     tab(name)
     inspect(true)
-    filterBy('All')
     ask(undefined)
     if (name !== 'Discuss') compose(false)
   }
@@ -834,6 +871,7 @@ export default function Cockpit({
       if (['create', 'reply', 'state', 'reaction', 'reanchor', 'restore'].includes(action)) {
         selectPanel('Discuss')
         if (action !== 'create') filterBy('Drafts')
+        else if (filter !== attentionFilter) filterBy('All')
         showAuthors('Everyone')
         if (action !== 'create' || !args.file) only(false)
         focus(result.id)
@@ -898,13 +936,21 @@ export default function Cockpit({
   const [grading, grade] = useState<Comment>()
   const actions: CardActions = {
     destination: to || s.iteration.id,
-    judgments:
-      !compare && board?.report?.version === view.comparison && board.report.run_id === runId
-        ? board.report.thread_reviews
-        : undefined,
-    evidence: (id) => {
-      if (runId) showProof({ run: runId, evidence: id })
+    judgments,
+    attention,
+    markAttention: (id, mark) => {
+      presentation.markAttention(id, mark)
+      highlight([])
+      if (chosen === id) focus('')
+      notify(
+        !mark
+          ? 'Restored to discussion list'
+          : mark.until
+            ? 'Reminder saved · See Snoozed'
+            : 'Marked reviewed locally · See Done to restore',
+      )
     },
+    evidence: (run, evidence, locator) => showProof({ run, evidence, locator }),
     historic: (c) => {
       const iteration = originalIteration(c)
       if (!iteration || !c.file) {
@@ -946,6 +992,7 @@ export default function Cockpit({
       const linked = comments.find((c) => c.id === id || c.draftId === id)
       if (linked) {
         selectPanel('Discuss')
+        filterBy('All')
         only(false)
         navigate(linked)
       } else notify('The original draft was discarded.')
@@ -1333,6 +1380,7 @@ export default function Cockpit({
             const target = comments.find((c) => c.id === `thread:${id}`)
             if (target) {
               selectPanel('Discuss')
+              filterBy('All')
               showAuthors('Everyone')
               const path = paths.resolve(target.file)
               if (!path) only(false)
@@ -1698,6 +1746,7 @@ export default function Cockpit({
             </details>
             <span>{short(diff?.right.revision || '')}</span>
             <span>
+              {eligible.length !== inFile.length ? `${eligible.length} of ` : ''}
               {inFile.length} {inFile.length === 1 ? 'comment' : 'comments'}
             </span>
           </div>
@@ -1905,39 +1954,65 @@ export default function Cockpit({
                       ))}
                   </div>
                 ) : (
-                  <div className="discuss-bar">
-                    <select
-                      aria-label="Filter comments"
-                      value={filter}
-                      onChange={(e) => filterBy(e.target.value)}
-                    >
-                      {[
-                        'All',
-                        'To me',
-                        'Other replies',
-                        'My threads',
-                        'My comments',
-                        'My resolved',
-                        'Unresolved',
-                        'Resolved',
-                        'Won’t fix',
-                        'Drafts',
-                        'Approved',
-                      ].map((f) => (
-                        <option key={f}>{f}</option>
-                      ))}
-                    </select>
-                    <span className="grow" />
-                    {arrows}
-                    <button
-                      className="icon"
-                      title="Add draft"
-                      disabled={historic}
-                      onClick={() => create(selection)}
-                    >
-                      <Plus />
-                    </button>
-                  </div>
+                  <>
+                    {triage && (
+                      <div className="attention-scope" role="group" aria-label="Discussion inbox">
+                        <button
+                          aria-pressed={filter === attentionFilter}
+                          onClick={() => filterBy(attentionFilter)}
+                          title="Your next actions and decisions"
+                        >
+                          Needs my attention <span>{attentionCount}</span>
+                        </button>
+                        <button aria-pressed={filter === 'All'} onClick={() => filterBy('All')}>
+                          All discussions <span>{scope.length}</span>
+                        </button>
+                      </div>
+                    )}
+                    <div className="discuss-bar">
+                      <select
+                        aria-label="Filter comments"
+                        value={filter}
+                        onChange={(e) => filterBy(e.target.value)}
+                      >
+                        {triage && (
+                          <optgroup label="Attention">
+                            <option value={attentionFilter}>Actions & review · {attentionCount}</option>
+                            {(Object.keys(buckets) as Bucket[]).map((key) => (
+                              <option value={key} key={key}>
+                                {buckets[key]} · {countOf(key)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {[
+                          'All',
+                          'To me',
+                          'Other replies',
+                          'My threads',
+                          'My comments',
+                          'My resolved',
+                          'Unresolved',
+                          'Resolved',
+                          'Won’t fix',
+                          'Drafts',
+                          'Approved',
+                        ].map((f) => (
+                          <option key={f}>{f}</option>
+                        ))}
+                      </select>
+                      <span className="grow" />
+                      {arrows}
+                      <button
+                        className="icon"
+                        title="Add draft"
+                        disabled={historic}
+                        onClick={() => create(selection)}
+                      >
+                        <Plus />
+                      </button>
+                    </div>
+                  </>
                 )}
                 <div className="comment-scope">
                   <div className="segmented">
@@ -2041,10 +2116,17 @@ export default function Cockpit({
                       actions={actions}
                       open={(c) => {
                         selectPanel('Discuss')
+                        filterBy('All')
                         only(false)
                         navigate(c)
                       }}
                     />
+                  )}
+                  {triage && filter === attentionFilter && countOf('issues') > 0 && (
+                    <button className="assessment-issues-link" onClick={() => filterBy('issues')}>
+                      {countOf('issues')} assessment {countOf('issues') === 1 ? 'issue' : 'issues'} · Inspect
+                      separately <ChevronRight />
+                    </button>
                   )}
                   {layout === 'markers' && (
                     <p className="hint">Click a numbered marker to read its discussion.</p>
@@ -2084,16 +2166,25 @@ export default function Cockpit({
                     !creating &&
                     !showDecisions &&
                     (toDisplay.length || (panel === 'Agent' && board?.report?.thread_reviews?.length) ? (
-                      <Empty icon={MessageSquare} title="No matches in this view">
+                      <Empty
+                        icon={MessageSquare}
+                        title={
+                          filter === attentionFilter
+                            ? 'Nothing needs your attention here'
+                            : 'No matches in this view'
+                        }
+                      >
                         <button
                           className="text-btn"
                           onClick={() => {
-                            filterBy('All')
+                            if (!fileOnly && authors === 'Everyone') filterBy('All')
                             showAuthors('Everyone')
                             only(false)
                           }}
                         >
-                          Show all files and authors
+                          {fileOnly || authors !== 'Everyone'
+                            ? 'Show all files and authors'
+                            : 'All discussions'}
                         </button>
                       </Empty>
                     ) : (

@@ -50,7 +50,7 @@ public sealed partial class VerifiedReview
                     (original.Confidence < (settings?.MinimumConfidence ?? .75) ? "low_confidence" : null);
                 // Never treat a policy rejection as a formatting problem. Only
                 // a verified, located citation qualifies for a restored verdict.
-                if (issue == null && !original!.Evidence.Any(e => e.Contains(':'))) issue = "not_verified";
+                if (issue == null && original!.Evidence?.Any(e => e.Contains(':')) != true) issue = "not_verified";
                 var outcome = issue == null ? original!.Outcome : FollowUpOutcome.NeedsHuman;
                 var restricted = row.Private || step?.Private == true || sources.Restricted;
                 var active = row.ThreadState is "Active" or "Pending";
@@ -100,7 +100,7 @@ public sealed partial class VerifiedReview
                 saved = ReviewJson.Read<AgentResult<ThreadChecks>>(json);
             }
             catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { continue; }
-            if (saved.Value.Checks.All(c => c != null && c.Evidence.All(e => e != null)) && saved.Evidence.All(id => id != null)) yield return saved;
+            if (saved.Value.Checks.All(c => c != null && c.Evidence?.All(e => e != null) == true) && saved.Evidence.All(id => id != null)) yield return saved;
         }
     }
 }

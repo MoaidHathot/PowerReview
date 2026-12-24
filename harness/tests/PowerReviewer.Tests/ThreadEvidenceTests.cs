@@ -20,6 +20,11 @@ public sealed class ThreadEvidenceTests
         Assert.Equal(new("p6", FileName, "105,139-147", "right"), Assert.Single(actual.Citations));
         Assert.Equal(actual.Citations, sources.Check(Thread, [new("p6", FileName, "105,139-147", "right")]).Citations);
         Assert.Null(sources.Check(Thread, [new("p6")]).Issue);
+        var structured = ReviewJson.Read<ThreadCheck>("""
+            {"thread_id":7,"outcome":"addressed","action":"none","confidence":0.97,"reason":"Found it.",
+             "citations":[{"id":"p6","file":"deploy/container-app/modules/application.bicep","lines":"105,139-147","side":"right"}]}
+            """);
+        Assert.Equal(actual.Citations,sources.Check(Thread,structured.References()).Citations);
     }
 
     [Theory]

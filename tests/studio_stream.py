@@ -10,11 +10,16 @@ from studio_contract import browser, CAPTURES, Desk, seed_azure
 def stream(page,click,screen):
     def frames():
         page.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(done))))')
-    def revealed(selector):
-        page.wait_for_function('''selector=>{const stream=document.querySelector('.change-stream').getBoundingClientRect();
-            const line=document.querySelector('.current .modified '+selector)?.getBoundingClientRect();
-            return line && line.top>=stream.top+40 && line.bottom<=stream.bottom}''',arg=selector)
+    def revealed(selector,text):
+        # Monaco recycles view-line nodes when an unchanged region opens. Check
+        # the decoration and the rendered target together after that reflow.
+        page.wait_for_function('''([selector,text])=>{const stream=document.querySelector('.change-stream').getBoundingClientRect();
+            const block=document.querySelector('.change-block.current .modified');
+            const line=block?.querySelector(selector)?.getBoundingClientRect();
+            const code=Array.from(block?.querySelectorAll('.view-line')||[]).find(n=>n.innerText.includes(text))?.getBoundingClientRect();
+            return [line,code].every(r=>r&&r.height>0&&r.top>=stream.top+45&&r.bottom<=stream.bottom)}''',arg=[selector,text])
     page.locator('.subject',has_text='#4242').click()
+    page.get_by_role('button',name='All discussions',exact=False).click()
     page.locator('.canvas.split .modified .view-line').first.wait_for()
     click('All changes')
     scroll=page.locator('.change-stream')
@@ -43,9 +48,7 @@ def stream(page,click,screen):
     destination=blocks.nth(4)
     target=destination.locator('.modified .view-line',has_text='value102').first
     target.wait_for();destination.locator('.modified .focus-strip').first.wait_for();frames()
-    revealed('.focus-strip')
-    rect=target.bounding_box();host=scroll.bounding_box()
-    assert host['y']+40 <= rect['y'] <= host['y']+host['height']-12, (rect,host)
+    revealed('.focus-strip','value102')
     destination.locator('.modified .pin').first.click()
     destination.locator('.code-thread .comment').wait_for();frames()
     screen('stream-jump')
@@ -53,9 +56,7 @@ def stream(page,click,screen):
     page.keyboard.press('Control+f')
     page.get_by_label('Find in file').fill('value38')
     destination.locator('.modified .file-hit.current').first.wait_for();frames()
-    revealed('.file-hit.current')
-    hit=destination.locator('.modified .file-hit.current').first.bounding_box()
-    assert host['y']+45<=hit['y']<host['y']+host['height'], (hit,host)
+    revealed('.file-hit.current','value38')
     page.keyboard.press('Escape')
     page.locator('.file-name',has_text='05.cs').click()
     destination.locator('.open-file').click()
@@ -64,9 +65,7 @@ def stream(page,click,screen):
     click('All changes')
     page.locator('.comments [data-comment="thread:14"] .markdown p').first.click()
     blocks.nth(2).locator('.modified .focus-strip').first.wait_for()
-    revealed('.focus-strip')
-    folded=blocks.nth(2).locator('.modified .view-line',has_text='value41').first.bounding_box()
-    assert host['y']+45<=folded['y']<host['y']+host['height'],(folded,host)
+    revealed('.focus-strip','value41')
     page.locator('.file-name',has_text='06.md').click()
     blocks.nth(5).locator('.stream-stats').wait_for();frames()
     page.get_by_label('Inline',exact=True).click()

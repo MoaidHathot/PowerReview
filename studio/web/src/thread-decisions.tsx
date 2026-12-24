@@ -3,6 +3,7 @@ import { Check, MessageSquare, Trash2 } from 'lucide-react'
 import { pretty, type Comment } from './api'
 import { Markdown } from './markdown'
 import type { CardActions } from './discussions'
+import { citationLabel, evidenceProblem, isDiagnostic, judgmentLabel } from './attention'
 
 export function ThreadDecisions({
   report,
@@ -27,20 +28,27 @@ export function ThreadDecisions({
   const sameCode = report.version === actions.view.comparison
   const decisions = rows.filter(
     (r) =>
-      r.action !== 'none' ||
-      ['regressed', 'still_applies', 'partially_addressed', 'needs_human'].includes(r.outcome),
+      sameCode &&
+      !!r.thread_version &&
+      r.thread_version === actions.view.thread_versions?.[r.thread_id] &&
+      !isDiagnostic(r) &&
+      (r.action !== 'none' ||
+        ['regressed', 'still_applies', 'partially_addressed', 'needs_human'].includes(r.outcome)),
   )
-  const shown = all || !decisions.length ? rows : decisions
+  const shown = all ? rows : decisions
   return (
     <section className="thread-decisions">
       <div className="heading">
         <b>My discussions · {rows.length}</b>
-        {!!decisions.length && decisions.length !== rows.length && (
+        {decisions.length !== rows.length && (
           <button className="text-btn" onClick={() => showAll(!all)}>
             {all ? 'Show recommendations' : 'Show all'}
           </button>
         )}
       </div>
+      {!shown.length && (
+        <small>No current recommendations. Show all to inspect earlier checks and assessment issues.</small>
+      )}
       {shown.map((r) => {
         const current =
           sameCode && !!r.thread_version && r.thread_version === actions.view.thread_versions?.[r.thread_id]
@@ -51,15 +59,20 @@ export function ThreadDecisions({
         return (
           <article className="comment thread-verdict" key={r.thread_id}>
             <div className="byline">
-              <span className={mismatch ? 'badge coral' : 'badge violet'}>{pretty(r.outcome)}</span>
+              <span className={mismatch ? 'badge coral' : 'badge violet'}>{judgmentLabel(r)}</span>
               <span>
                 {r.thread_state}
                 {r.original_iteration ? ` · v${r.original_iteration}` : ''}
               </span>
             </div>
-            {mismatch && <b className="red">Closed in Azure · concern remains</b>}
+            {mismatch && current && <b className="red">Closed in Azure · concern remains</b>}
+            {r.evidence_issue && <p className="assessment-diagnostic">{evidenceProblem(r.evidence_issue)}</p>}
+            {r.revalidated && <small>Rechecked against the saved snapshot</small>}
             <blockquote>{r.subject}</blockquote>
-            <p>{r.reason}</p>
+            <p>
+              {r.evidence_issue && 'Unverified assessment: '}
+              {r.reason}
+            </p>
             <small>
               {r.private ? 'Private · ' : ''}
               {Math.round(r.confidence * 100)}% confidence · {r.evidence.length}{' '}
@@ -77,7 +90,7 @@ export function ThreadDecisions({
                 Evidence{' '}
                 {r.evidence.map((id: string, i: number) => (
                   <button className="text-btn" key={id} title={id} onClick={() => evidence(id)}>
-                    {id.length > 12 ? `Source ${i + 1}` : id}
+                    {r.citations?.length ? citationLabel(r, id) : id.length > 12 ? `Source ${i + 1}` : id}
                   </button>
                 ))}
               </div>

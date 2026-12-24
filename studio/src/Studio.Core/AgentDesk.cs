@@ -129,7 +129,7 @@ public sealed partial class StudioDesk
 
     private object Runs(string url)
     {
-        var current = ReviewService.ComparisonId(Session(url));
+        var current = !IsDocument(url) && Reviews.GetSession(url)?.Session is { } session ? ReviewService.ComparisonId(session) : null;
         var assessed = new HashSet<int>();
         return StoredReviews().Where(r => SameSubject(r.Address, url)).Select(review =>
         {
@@ -139,8 +139,11 @@ public sealed partial class StudioDesk
             // Discuss follows the newest assessment per thread, regardless of
             // which older or independent report is being inspected in Agent.
             ThreadJudgment[]? judgments = null;
-            if (report?.Version == current && report.ThreadReviews is {Length:>0} checks && checks.Any(c=>!assessed.Contains(c.ThreadId)))
-                judgments = _api.DisplayReport(run,report).ThreadReviews?.Where(t=>assessed.Add(t.ThreadId)).ToArray();
+            if (current != null && report?.Version == current && report.ThreadReviews is {Length:>0} checks && checks.Any(c=>!assessed.Contains(c.ThreadId)))
+            {
+                report = _api.DisplayReport(run, report);
+                judgments = report.ThreadReviews?.Where(t=>assessed.Add(t.ThreadId)).ToArray();
+            }
             var origins = new Dictionary<string, object>();
             if (report != null)
             {

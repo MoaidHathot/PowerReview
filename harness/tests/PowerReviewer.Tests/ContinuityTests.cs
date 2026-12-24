@@ -35,7 +35,7 @@ public sealed class ContinuityTests : IAgentRuntime, IReviewHistorySource, IRevi
         Assert.Equal(_status, input.RootElement.GetProperty("feedback").Required("thread_state"));
         Assert.Contains("Addressed", a.Input);
         return Task.FromResult(new AgentResponse(ReviewJson.Write(new FollowUpCheck(FollowUpOutcome.StillApplies, _request,
-            "The current line still returns seconds.", .98, [_cite ? "p1" : "old-part"], Message: "The new code still returns seconds."))));
+            "The current line still returns seconds.", .98, [_cite ? "p1: Orders.cs:1" : "old-part"], Message: "The new code still returns seconds."))));
     }
 
     private Task<ReviewReport> Review() => new ReviewHarness(new(_dir), new("test", new(), new(), "test"), [this], new VerifiedReview(),
@@ -52,6 +52,7 @@ public sealed class ContinuityTests : IAgentRuntime, IReviewHistorySource, IRevi
         var report = await Review();
         var follow = Assert.Single(report.FollowUps!);
         Assert.Equal(FollowUpOutcome.StillApplies, follow.Outcome);
+        Assert.Equal(["p1"],follow.Evidence);
         Assert.Equal(state, follow.ThreadState);
         var draft = Assert.Single(report.Drafts);
         Assert.Equal("thread:14", draft.ReplyTo);

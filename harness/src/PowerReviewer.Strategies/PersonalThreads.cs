@@ -3,9 +3,9 @@ using System.Collections.Concurrent;
 namespace PowerReviewer.Strategies;
 
 public sealed record ThreadCheck(int ThreadId, FollowUpOutcome Outcome, ThreadAction Action,
-    string Reason, double Confidence, string[] Evidence, string? Reply = null, ThreadCitation[]? Citations = null)
+    string Reason, double Confidence, string[]? Evidence = null, string? Reply = null, ThreadCitation[]? Citations = null)
 {
-    public IEnumerable<ThreadCitation> References() => Evidence.Select(id => new ThreadCitation(id)).Concat(Citations ?? []);
+    public IEnumerable<ThreadCitation> References() => (Evidence ?? []).Select(id => new ThreadCitation(id)).Concat(Citations ?? []);
 }
 public sealed record ThreadChecks(ThreadCheck[] Checks);
 internal sealed record CitationRepair(int ThreadId, ThreadCitation[] Citations);
@@ -62,7 +62,7 @@ public sealed partial class VerifiedReview
                             .DistinctBy(m => m.Id).OrderBy(m => m.Id).Select(m => m with { Body = ChangeMap.Clip(m.Body, 900) })
                     })
                 }, ct, validate: x => x.Checks.Length == batch.Length && x.Checks.All(v => v != null &&
-                    v.Confidence is >= 0 and <= 1 && !string.IsNullOrWhiteSpace(v.Reason) && v.Evidence.All(e => e != null)) &&
+                    v.Confidence is >= 0 and <= 1 && !string.IsNullOrWhiteSpace(v.Reason) && (v.Evidence ?? []).All(e => e != null)) &&
                     x.Checks.Select(v => v.ThreadId).ToHashSet().SetEquals(batch.Select(t => t.Id)), toolLimit: 4,
                     reserveAgents: context.Budget.MaxAgents > 4 ? 1 : 0);
                 var reads = response.Evidence.Select(context.Run.GetEvidence).ToArray();

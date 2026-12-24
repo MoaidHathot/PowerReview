@@ -1166,6 +1166,146 @@ button.coverage-entry:hover {
   padding: 6px 0 0;
   font-size: 12px;
 }
+.attention-scope {
+  display: flex;
+  flex: none;
+  gap: 3px;
+  padding: 3px;
+  margin: 10px 10px 0;
+  background: var(--wash);
+  border-radius: 9px;
+}
+.attention-scope button {
+  min-width: 0;
+  flex: 1;
+  font-size: 11.5px;
+  gap: 5px;
+  white-space: nowrap;
+  padding: 6px 3px;
+  color: var(--soft);
+  font-weight: 550;
+}
+.attention-scope button:first-child {
+  flex: 1.33;
+}
+.attention-scope button span {
+  font-size: 10px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: var(--tint);
+}
+.attention-scope button[aria-pressed='true'] {
+  background: var(--sheet);
+  color: var(--accent);
+  box-shadow: var(--shadow);
+}
+.attention-scope + .discuss-bar {
+  padding: 6px 10px 2px;
+}
+.attention-scope + .discuss-bar select {
+  width: min(57%, 215px);
+  font-size: 12px;
+  padding: 6px 5px;
+}
+.attention-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  padding: 6px 8px;
+  background: var(--wash);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--soft);
+  border-radius: 8px;
+  cursor: auto;
+}
+.attention-row button {
+  font-size: 11px;
+  padding: 3px;
+  gap: 3px;
+}
+.attention-row svg,
+.assessment-issues-link svg,
+.thread-check button svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.attention-reason {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+.attention-row.action .attention-reason {
+  color: var(--accent);
+}
+.attention-row.review .attention-reason,
+.attention-row.issues .attention-reason {
+  color: light-dark(#864813, #ffbd75);
+}
+.attention-row.done .attention-reason {
+  color: var(--green);
+}
+.remind-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  height: 23px;
+  border-radius: 5px;
+}
+.remind-control:hover,
+.remind-control:focus-within {
+  background: var(--tint);
+  color: var(--accent);
+}
+.remind-control select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+}
+.assessment-issues-link {
+  display: flex;
+  font-size: 11px;
+  font-weight: 570;
+  justify-content: space-between;
+  width: 100%;
+  gap: 6px;
+  color: var(--soft);
+  padding: 7px 8px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.thread-check button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin-right: 10px;
+}
+.assessment-diagnostic {
+  font-weight: 580;
+  color: light-dark(#864813, #ffbd75);
+}
+@container (max-width:335px) {
+  .attention-scope button {
+    font-size: 10.5px;
+    gap: 3px;
+  }
+  .attention-scope {
+    margin-inline: 7px;
+  }
+  .attention-row {
+    padding-inline: 5px;
+  }
+}
 .chat-focus .thread-opening {
   color: var(--soft);
   margin-top: 6px;

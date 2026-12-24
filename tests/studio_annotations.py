@@ -22,6 +22,7 @@ def exercise(page, click, screen):
         assert 0 <= bar['x'] <= page.viewport_size['width'] - bar['width']
 
     page.locator('.subject').filter(has_text='#4242').click()
+    page.get_by_role('button',name='All discussions',exact=False).click()
     code = page.locator('.modified')
     code.locator('.pin.ai').wait_for()
     page.keyboard.press('Control+f');page.get_by_label('Find in file').fill('item083')

@@ -337,6 +337,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             page.locator('html[data-theme=light]').wait_for()
             page.locator('.subject').filter(has_text='#4242').click()
             page.get_by_text('The order may be empty.',exact=True).wait_for()
+            page.get_by_role('button',name='All discussions',exact=False).click()
             gitops=page.locator('[data-comment="thread:14"]')
             gitops.get_by_text('External AI',exact=True).wait_for()
             gitops.locator('summary').click();gitops.locator('strong').get_by_text('About the review').wait_for()
@@ -737,6 +738,7 @@ def decision_ui(page,click,screen):
     # A prior complete review and a newer partial review cover this same version.
     page.locator('.coverage-chip',has_text='AI reviewed · Latest run partial').wait_for()
     page.locator('.inspector-tabs button',has_text='Discuss').click()
+    page.get_by_role('button',name='All discussions',exact=False).click()
     check=page.locator('.comment[data-comment="thread:13"] .thread-check')
     check.locator('summary').click();assert 'Missing guard.' in check.inner_text()
     assert 'Thread changed' not in check.inner_text()
