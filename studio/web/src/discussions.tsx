@@ -403,7 +403,7 @@ export function Card({
             ? 'Thread changed'
             : local
               ? 'File changed'
-              : 'Check location'
+              : 'Older version'
       : ready
         ? 'Approved'
         : local && draft
@@ -463,8 +463,8 @@ export function Card({
     )
   }
   const composer = { memory, write: a.write, focus: !memory.seat || memory.seat === seat }
-  // One file on screen needs no name on every card.
-  const several = a.view.session.files.length > 1 || !placed
+  // A comment shown in its file, or in a review of a single file, needs no name for it.
+  const named = !inline && (a.view.session.files.length > 1 || !placed)
   return (
     <article
       className={
@@ -557,7 +557,7 @@ export function Card({
           <div className="where">
             {c.ordinal && (
               <button
-                className="annotation-index"
+                className={`annotation-index ${tone(c)}${c.place ? ' tentative' : ''}`}
                 title={`${inline ? 'Hide from the text' : 'Show in the text'} · ${annotationTitle(c)}`}
                 onClick={() => a.inline(c)}
               >
@@ -573,7 +573,7 @@ export function Card({
               }
               onClick={() => (thread && c.stale && a.originalIteration(c) ? a.historic?.(c) : a.focus(c))}
             >
-              {(several || !c.start) && (
+              {(named || !c.start) && (
                 <span className="crop">{c.file ? a.fileName(c.file) : 'The whole pull request'}</span>
               )}
               {c.start && (
@@ -698,7 +698,7 @@ export function Card({
                 {a.historic && written && (
                   <button
                     className="text-btn"
-                    title={`Open original iteration · v${written}`}
+                    title={`Open v${written}, the version this was written on`}
                     onClick={() => a.historic?.(c)}
                   >
                     <History />
@@ -748,7 +748,7 @@ export function Card({
             <div className="reanchor">
               <MapPin />
               {c.atOrigin ? (
-                'Viewing the original passage. Return to latest to re-anchor this draft.'
+                'This is the original passage. Return to the latest version to move the draft.'
               ) : c.place && !a.reanchor ? (
                 <>
                   <span>

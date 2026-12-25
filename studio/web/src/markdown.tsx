@@ -20,6 +20,10 @@ import {
 } from './annotations'
 
 const byteLength = (s: string) => new TextEncoder().encode(s).length
+// Passages are marked in the colour of whoever comments on them, like the numbers.
+const clearPassages = (css?: Map<string, unknown>) => {
+  for (const name of [...(css?.keys() ?? [])]) if (/^(comment|current)-/.test(name)) css!.delete(name)
+}
 function point(source: string, starts: number[], at: number) {
   let lo = 0,
     hi = starts.length
@@ -338,9 +342,7 @@ export function Markdown({
       ),
     ).map((el) => ({ el, start: startOf(el, source), end: Number(el.dataset.prEnd) }))
     const update = () => {
-      const regular: Range[] = [],
-        ai: Range[] = [],
-        hot: Range[] = [],
+      const marked = new Map<string, Range[]>(),
         pins = new Map<number, { items: Comment[]; top: number }>()
       passages.current.clear()
       const marks: ((Anchor & { id?: string }) | Comment)[] =
@@ -354,6 +356,10 @@ export function Markdown({
         if (!c.start || ('kind' in c && !located(c)) || c.side !== 'right') continue
         const from = offset(source, starts, c.start, c.col_start || 1),
           to = offset(source, starts, c.end || c.start, c.col_end)
+        const hot = !c.id || (hovered?.length ? hovered.includes(c.id) : focus?.id === c.id),
+          name = `${hot ? 'current' : 'comment'}-${'kind' in c ? tone(c) : 'selection'}`,
+          ranges = marked.get(name) ?? []
+        marked.set(name, ranges)
         let first = true
         for (const { el, start, end } of leaves) {
           if (end <= from || start >= to) continue
@@ -366,12 +372,7 @@ export function Markdown({
             r.setStart(content.firstChild, Math.min(len, Math.max(0, from - start)))
             r.setEnd(content.firstChild, Math.min(len, Math.max(0, to - start)))
           }
-          ;(!c.id || (hovered?.length ? hovered.includes(c.id) : focus?.id === c.id)
-            ? hot
-            : 'ai' in c && c.ai
-              ? ai
-              : regular
-          ).push(r)
+          ranges.push(r)
           const passage = c.id ? (passages.current.get(c.id) ?? []) : []
           if (c.id && passage.length < 24) passages.current.set(c.id, [...passage, r])
           if (first && 'kind' in c) {
@@ -390,13 +391,15 @@ export function Markdown({
           pin(Math.max(0, Math.round(y - box.parentElement!.getBoundingClientRect().top - 12)), c)
         }
       }
-      const css = CSS as any,
+      const css = (CSS as any).highlights,
         H = (window as any).Highlight
-      if (css.highlights && H) {
-        css.highlights.set('comments', new H(...regular))
-        css.highlights.set('ai-comments', new H(...ai))
-        css.highlights.set('current-comment', new H(...hot))
-      }
+      clearPassages(css)
+      if (css && H)
+        for (const [name, ranges] of marked) {
+          const passage = new H(...ranges)
+          passage.priority = name.startsWith('current') ? 1 : 0
+          css.set(name, passage)
+        }
       save([...pins.values()])
     }
     update()
@@ -404,9 +407,7 @@ export function Markdown({
     observer.observe(box)
     return () => {
       observer.disconnect()
-      ;(CSS as any).highlights?.delete('comments')
-      ;(CSS as any).highlights?.delete('ai-comments')
-      ;(CSS as any).highlights?.delete('current-comment')
+      clearPassages((CSS as any).highlights)
     }
   }, [html, source, comments, focus, selection, hovered, threads?.length])
   useEffect(() => {

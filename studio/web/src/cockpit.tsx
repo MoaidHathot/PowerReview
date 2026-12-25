@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlignLeft,
   ArrowDown,
   ArrowDownWideNarrow,
   ArrowUp,
+  BetweenHorizontalStart,
   Bookmark,
   BookOpenText,
   Braces,
@@ -23,6 +24,7 @@ import {
   PanelLeft,
   PanelRight,
   PanelRightOpen,
+  PictureInPicture2,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -86,7 +88,7 @@ import { Confirm, type QueueTarget } from './dialogs'
 import { Card, commentsFor, Composer, type CardActions, type Write } from './discussions'
 import { Editor, type StreamSize } from './editor'
 import { Explorer } from './explorer'
-import { layouts, useReviewLayout } from './layout'
+import { layoutChoice, layouts, useReviewLayout, type CommentLayout, type LayoutChoice } from './layout'
 import { Leads } from './leads'
 import { LiveState, useLiveReview } from './live-review'
 import { Mentions, useDirectory } from './mentions'
@@ -210,9 +212,11 @@ export default function Cockpit({
   const updateReader: typeof presentation.updateReader = (change, path) =>
     continuous ? options({ streamReader: { ...reader, ...change } }) : presentation.updateReader(change, path)
   // One changed file needs no list, and opening it there says nothing about others.
+  // Nor can its comments be narrowed down to it: the rest is about the whole review.
   const lone = initial.session.files.length === 1,
-    left = lone ? !!panes.single : (panes.left ?? true)
-  const { width, treeWidth, right = true, fileOnly = false, sort = 'relevance' } = panes
+    left = lone ? !!panes.single : (panes.left ?? true),
+    fileOnly = !lone && !!panes.fileOnly
+  const { width, treeWidth, right = true, sort = 'relevance' } = panes
   const {
     mode = continuous ? 'split' : isMarkdown(file) ? 'both' : initial.document ? 'code' : 'split',
     wrap = !continuous && (isMarkdown(file) || initial.document),
@@ -1066,8 +1070,12 @@ export default function Cockpit({
           selectPanel('Discuss')
           filterBy(triage || panel !== 'Discuss' ? attentionFilter : 'All')
         } else ask(undefined)
-        if (!facets.voices.includes('you')) hear(everyone)
-        if (action !== 'create' || !args.file) only(false)
+        // What was just written is yours, so a filter on someone else would hide it.
+        // A draft that only moved keeps its author and its place in the list.
+        const moved = action === 'reanchor',
+          yours = { voices: [{ key: 'you' }] } as Comment
+        if (!moved && !heard(yours, facets)) hear(everyone)
+        if (action === 'restore' || (action === 'create' && !args.file)) only(false)
         focus(result.id)
         if (action === 'state' || action === 'reaction')
           notify('Saved as a draft. Approve and submit to apply on Azure.')
@@ -1382,7 +1390,8 @@ export default function Cockpit({
               {same.map((c) => (
                 <button
                   key={c.id}
-                  className={c.id === expanded.id ? 'on' : ''}
+                  className={`annotation-index ${tone(c)}${c.place ? ' tentative' : ''}`}
+                  aria-pressed={c.id === expanded.id}
                   title={annotationTitle(c)}
                   onClick={() => marker(c.id, surface, inline?.group, expanded.id)}
                 >
@@ -1860,7 +1869,7 @@ export default function Cockpit({
             <ChevronRight />
           </button>
         )}
-        {layout === 'markers' && <p className="hint">Click a numbered marker to read its discussion.</p>}
+        {layout === 'markers' && <p className="hint">Click a number in the text to read its comment.</p>}
         {sections.map((section) => {
           const open = !section.title || isOpen(section)
           const rows = section.items
@@ -1900,7 +1909,7 @@ export default function Cockpit({
                     didn’t change. Their drafts can stay with them.
                   </span>
                   <button className="outline small" onClick={() => void keepSettled(settled)}>
-                    Keep all {settled.length}
+                    {settled.length === 2 ? 'Keep both' : `Keep all ${settled.length}`}
                   </button>
                 </div>
               )}
@@ -1935,7 +1944,11 @@ export default function Cockpit({
                       onMouseEnter={() => hover([c.id], false)}
                       onMouseLeave={() => hover([], false)}
                     >
-                      {c.ordinal && <i className="annotation-index">{c.ordinal}</i>}
+                      {c.ordinal && (
+                        <i className={`annotation-index ${tone(c)}${c.place ? ' tentative' : ''}`}>
+                          {c.ordinal}
+                        </i>
+                      )}
                       {/* Who started it and who had the last word */}
                       {[...new Map(lastWords(c).map((v) => [v.key, v])).values()].map((v) => (
                         <AuthorFace key={v.key} kind={v.kind} name={v.name} id={v.id} org={org} size={20} />
@@ -2483,6 +2496,12 @@ export default function Cockpit({
   )
 }
 
+const layoutIcons: Record<LayoutChoice, ReactNode> = {
+  sidebar: <PanelRight />,
+  inline: <BetweenHorizontalStart />,
+  floating: <PictureInPicture2 />,
+  markers: <i className="annotation-index">1</i>,
+}
 /** Where comments live on screen. Used now and then, so it stays behind one button. */
 function Arrange({
   layout,
@@ -2496,8 +2515,8 @@ function Arrange({
   float,
   reset,
 }: {
-  layout: keyof typeof layouts
-  choose: (layout: keyof typeof layouts) => void
+  layout: CommentLayout
+  choose: (layout: LayoutChoice) => void
   any: boolean
   canInline: boolean
   changed: boolean
@@ -2526,38 +2545,51 @@ function Arrange({
       </button>
       {open && (
         <Panel anchor={owner} close={() => set(false)} label="Arrange comments" className="arrange" align="end">
-          <label>
-            Show comments
-            <select
-              data-autofocus
-              aria-label="Comment layout"
-              title="Preferred comment layout"
-              value={layout}
-              onChange={(e) => choose(e.target.value as keyof typeof layouts)}
+          <fieldset>
+            <legend>Where comments live</legend>
+            {(Object.keys(layouts) as LayoutChoice[]).map((key) => {
+              const [label, hint] = layouts[key],
+                on = key === layoutChoice(layout)
+              return (
+                <label key={key} className={on ? 'on' : ''}>
+                  <input
+                    type="radio"
+                    name="comment-layout"
+                    value={key}
+                    checked={on}
+                    data-autofocus={on || undefined}
+                    onChange={() => choose(key)}
+                  />
+                  {layoutIcons[key]}
+                  <span>
+                    {label}
+                    <small>{hint}</small>
+                  </span>
+                </label>
+              )
+            })}
+          </fieldset>
+          <div className="arrange-actions" role="group" aria-label="The comments listed now">
+            <small>The comments listed now</small>
+            <button
+              title="Show every listed comment on this file under its line"
+              disabled={!canInline}
+              onClick={act(inline)}
             >
-              {Object.entries(layouts).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="arrange-actions">
+              All in the text
+            </button>
+            <button
+              title="Float every listed comment in a stack you can move"
+              disabled={!any}
+              onClick={act(float)}
+            >
+              All floating
+            </button>
             <button disabled={!any} onClick={act(minimize)}>
               Minimize all
             </button>
             <button disabled={!any} onClick={act(expand)}>
               Expand all
-            </button>
-            <button
-              title="Show all matching comments inline for the current file"
-              disabled={!canInline}
-              onClick={act(inline)}
-            >
-              Inline all
-            </button>
-            <button title="Float all filtered comments in a movable stack" disabled={!any} onClick={act(float)}>
-              Float all
             </button>
           </div>
           {changed && (

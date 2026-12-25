@@ -44,7 +44,7 @@ def layout(page, click, screen):
     click('Code')
     page.locator('.file-name',has_text='A.cs').click()
     a.wait_for();assert page.locator('.comments .comment').count()==3
-    arrange(page,'Inline all')
+    arrange(page,'All in the text')
     page.locator('.code-thread').nth(2).wait_for(state='attached')
     page.locator('.code-thread [data-comment="thread:12"]').wait_for()
     page.locator('.code-thread [data-comment="thread:12"]').get_by_text('Hide replies').click()
@@ -89,7 +89,7 @@ def reopen(page, click, screen):
     assert not page.locator('.comments [data-comment="thread:17"]').count()
     page.locator('.pin.external_ai').first.click()
     page.locator('.inline-thread [data-comment="thread:17"]').wait_for()
-    arrange(page,layout='mixed')
+    arrange(page,layout='sidebar')
     listen(page,'PowerReviewer','GitOps (Git LowPriv)')
     page.keyboard.press('Alt+ArrowDown')
     page.locator('.file.chosen',has_text='A.cs').wait_for()
@@ -126,7 +126,7 @@ def reopen(page, click, screen):
                             return r.right<=innerWidth && r.bottom<=innerHeight}''')
     screen('compact-stack')
     click('Return all')
-    arrange(page,layout='mixed')
+    arrange(page,layout='sidebar')
     page.get_by_title('Close PR view').click()
 
 

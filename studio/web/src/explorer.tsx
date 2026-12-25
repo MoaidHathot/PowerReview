@@ -85,7 +85,9 @@ export function Explorer(p: Props) {
               {dir !== '/' && (
                 <button className="dir" title={dir} aria-expanded={!closed} onClick={() => p.fold(dir)}>
                   {closed ? <ChevronRight /> : <ChevronDown />}
-                  <span>{dir}</span>
+                  <span>
+                    <bdi>{dir}</bdi>
+                  </span>
                 </button>
               )}
               {!closed &&

@@ -122,7 +122,7 @@ export type Settings = {
 }
 export type Defaults = Partial<Settings> & {
   workspace?: string
-  comment_layout?: keyof typeof import('./layout').layouts
+  comment_layout?: import('./layout').CommentLayout
   comment_sort?: import('./triage').Sort
   current_file_only?: boolean
   continuous_changes?: boolean

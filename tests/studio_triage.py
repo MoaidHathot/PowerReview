@@ -189,7 +189,7 @@ def in_text(page, click, screen):
     pin = paper.locator('.paper-pin[data-marker="new-1"]')
     raw, rendered = page.locator('.code-thread [data-comment="new-1"]'), page.locator('.paper-thread [data-comment="new-1"]')
     # The number toggles the comment, in both texts at once, whatever the layout.
-    for layout in ('sidebar', 'mixed', 'markers'):
+    for layout in ('sidebar', 'markers'):
         arrange(page, layout=layout)
         pin.click()
         raw.wait_for()
@@ -202,7 +202,16 @@ def in_text(page, click, screen):
         assert pin.get_attribute('aria-expanded') == 'false' and not number.count()
         assert not rendered.count() and not page.locator('.pin-trail').count()
         assert card(page, 'new-1').count() == (layout != 'markers')
+    arrange(page, layout='inline')
+    raw.wait_for()
+    pin.click()
+    card(page, 'new-1').wait_for()
+    assert not raw.count() and not rendered.count(), 'The same number hides a comment that started in the text'
     arrange(page, layout='sidebar')
+    # The words of a comment carry the colour of whoever wrote it.
+    passages = page.evaluate('[...CSS.highlights].filter(([n])=>/^(comment|current)-/.test(n)).map(([n,h])=>[n,Array.from(h,String).join(" ")])')
+    assert any(name.endswith('-ai') and 'Step 4' in words for name, words in passages), passages
+    assert any(name.endswith('-you') and 'Step 1' in words for name, words in passages), passages
     # One comment, two copies: what is written in one is in the other, and the cursor stays put.
     card(page, 'thread:12').hover()
     status = card(page, 'thread:12').locator('.badge').bounding_box()
@@ -226,6 +235,14 @@ def in_text(page, click, screen):
     paper.locator('.paper-thread textarea').wait_for()
     assert page.locator('.inline-thread textarea').count() == 1
     click('Cancel')
+    # A file with nothing to compare it to gets the whole width.
+    page.locator('.file-name', has_text='New.cs').click()
+    page.locator('.modified .view-line', has_text='fresh').first.wait_for()
+    assert page.locator('.modified').bounding_box()['width'] > page.locator('.source-pane').bounding_box()['width'] * .9
+    page.locator('.file-name', has_text='Checkout.cs').click()
+    page.locator('.modified .view-line', has_text='var stock').first.wait_for()
+    assert page.locator('.modified').bounding_box()['width'] < page.locator('.source-pane').bounding_box()['width'] * .6
+    page.locator('.file-name', has_text='Guide.md').click()
     # From another file, the card takes you there and opens in place.
     card(page, 'principal').get_by_label('Show in the text').click()
     page.locator('.file.chosen', has_text='Checkout.cs').wait_for()
@@ -296,12 +313,12 @@ def lines(page, click, screen):
 
 THEN = ['# Plan', '', 'Check the stock before the order is paid.', '', 'Repeat this step.', 'Then close the order.', '',
         'Send one message to the customer when the parcel leaves the building.', '', 'Remove the old queue.', '']
-NOW = ['# Plan', '', 'Start with the easy part.', 'Repeat this step.', 'Pack the goods.', '', 'Check the stock before the order is paid.', '', 'Repeat this step.',
+NOW = ['# Plan', '', 'Start with the easy part.', 'Repeat this step.', 'Pack the goods.', '', '  Check the stock before the order is paid.', '', 'Repeat this step.',
        'Then close the order.', '', 'Send one short message to the customer as soon as the parcel leaves the building.', '']
 
 
 def places(desk, url):
-    """A push outdated four drafts on one file. Two passages only moved, one was reworded, one is gone."""
+    """A push outdated four drafts on one file. Two passages only moved or were indented, one was reworded, one is gone."""
     def scenario(page, click, screen):
         page.locator('.sidebar button', has_text='Review history').click()
         page.locator('.subject', has_text='#4260').click()
@@ -323,14 +340,18 @@ def places(desk, url):
         page.evaluate(SETTLE)
         assert page.evaluate(LEAD, 'reworded')['where'] == 'here'
         screen('triage-places')
-        # What the filter hides is left alone.
+        # What the filter hides is left alone, and moving a draft doesn't change the filter.
         listen(page, 'Principal Engineer')
-        assert not section(page, 'earlier').get_by_role('button', name='Keep all', exact=False).count()
-        listen(page)
-        section(page, 'earlier').get_by_role('button', name='Keep all 2').click()
-        page.locator('.toast', has_text='2 drafts moved to v3').wait_for()
-        assert section(page, 'review').locator('.comment').count() == 3
+        page.get_by_role('button', name='Current file', exact=True).click()
+        assert not section(page, 'earlier').locator('.aside-note').count()
         card(page, 'reworded').get_by_role('button', name='Move it there').click()
+        section(page, 'review').locator('[data-comment="reworded"].chosen').wait_for()
+        assert page.locator('.voice[aria-label="Principal Engineer"]').get_attribute('aria-pressed') == 'true'
+        assert page.get_by_role('button', name='Current file', exact=True).get_attribute('aria-pressed') == 'true'
+        page.get_by_role('button', name='Current file', exact=True).click()
+        listen(page)
+        section(page, 'earlier').get_by_role('button', name='Keep both').click()
+        page.locator('.toast', has_text='2 drafts moved to v3').wait_for()
         page.locator('.comment-group[data-section=review] .comment').nth(3).wait_for()
         assert page.locator('.preview-pane .paper-pin.tentative').count() == 0
         ops = desk.request('session', url=url)['session']['draft_operations']
@@ -370,7 +391,8 @@ def main():
         (root / 'Plan.md').write_text('\n'.join(NOW))
         (root / 'Checkout.cs').write_text(''.join(f'var stock{n} = {n};\n' for n in range(1, 91)))
         (root / 'Guide.md').write_text('# Checkout guide\n\n' + ''.join(f'Step {n} is short.\n\n' for n in range(1, 90)))
-        git('add', 'Checkout.cs', 'Guide.md', 'Plan.md')
+        (root / 'New.cs').write_text('var fresh = true;\n')
+        git('add', 'Checkout.cs', 'Guide.md', 'New.cs', 'Plan.md')
         path = cfg / 'sessions/azdo_example_team_commerce_4242.json'
         d = Desk(env)
         try:
@@ -410,6 +432,7 @@ def main():
             s['threads'] = {'items': []}
             s['draft_operations'] = {key: draft(name, 'Plan.md', line, f'About line {line}.', outdated=True, reviewed_commit=earlier)
                                      for key, line, name in (('moved', 3, 'Security Expert'), ('repeated', 5, 'Principal Engineer'), ('reworded', 8, 'Principal Engineer'), ('gone', 10, 'Principal Engineer'))}
+            s['draft_operations']['reworded']['line_end'] = 9  # The blank line after it is no part of the match.
             s['draft_operations']['twin'] = draft('Security Expert', 'prod/Plan.md', 2, 'The same step in production.')
             s['files'].append(dict(next(f for f in s['files'] if f['path'] == 'Plan.md'), path='prod/Plan.md'))
             (path.parent / f"{s['id']}.json").write_text(json.dumps(s), encoding='utf-8')

@@ -15,6 +15,31 @@ export function centerStreamLine(pane: editor.ICodeEditor, line: number) {
     Math.max(85, stream.clientHeight * 0.32)
 }
 
+/** Bring a line of the long page into view, and again whenever folded code around
+ * it opens or its file changes height. The reader's next move ends that. */
+function holdStreamLine(pane: editor.ICodeEditor, line: number) {
+  const node = pane.getDomNode(),
+    stream = node?.closest<HTMLElement>('.change-stream')
+  if (!node || !stream) return
+  let frame = 0
+  const center = () => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => centerStreamLine(pane, line))
+  }
+  const size = new ResizeObserver(center)
+  size.observe(node)
+  const folds = pane.onDidChangeHiddenAreas(center)
+  const moves = ['wheel', 'pointerdown', 'keydown']
+  const release = () => {
+    cancelAnimationFrame(frame)
+    size.disconnect()
+    folds.dispose()
+    for (const move of moves) stream.removeEventListener(move, release, true)
+  }
+  for (const move of moves) stream.addEventListener(move, release, { capture: true, passive: true })
+  return release
+}
+
 // Match across inline Markdown formatting, but never across paragraphs, table
 // cells or embedded discussions. Highlight ranges without rewriting the DOM.
 function renderedMatches(paper: HTMLElement, text: string, sensitive: boolean) {
@@ -89,18 +114,15 @@ export function FileFind({
           options: { inlineClassName: i === index ? 'file-hit current' : 'file-hit' },
         })),
       )
-      let frame = 0
+      let release: (() => void) | undefined
       if (matches[index]) {
         const range = matches[index].range
         pane.setPosition(range.getStartPosition())
         pane.revealRangeInCenter(range)
-        if (pane.getDomNode()?.closest('.change-stream'))
-          frame = requestAnimationFrame(() => {
-            frame = requestAnimationFrame(() => centerStreamLine(pane, range.startLineNumber))
-          })
+        release = holdStreamLine(pane, range.startLineNumber)
       }
       return () => {
-        cancelAnimationFrame(frame)
+        release?.()
         marks.clear()
       }
     }

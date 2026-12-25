@@ -546,8 +546,12 @@
 }
 @media (max-width: 1420px) {
   .pr-row {
-    --columns: 16px minmax(0, 1fr) minmax(108px, 12%) minmax(136px, 15%) minmax(150px, 21%) 62px;
+    --columns: 16px minmax(0, 1fr) minmax(108px, 12%) minmax(152px, 15%) minmax(150px, 21%) 62px;
     column-gap: 14px;
+  }
+  /* Five faces fit in the column. */
+  .pr-row .signatures {
+    gap: 0;
   }
   .of-mine .pr-row {
     --columns: 16px minmax(0, 1fr) 104px minmax(150px, 18%) minmax(150px, 21%) 62px;
@@ -559,15 +563,19 @@
 }
 @media (max-width: 1120px) {
   .home {
-    grid-template-columns: 176px minmax(0, 1fr);
+    grid-template-columns: 188px minmax(0, 1fr);
   }
   .pr-row {
-    --columns: 16px minmax(0, 1fr) 30px 124px minmax(120px, 20%) 58px;
+    --columns: 16px minmax(0, 1fr) 26px 150px minmax(104px, 18%) 54px;
     column-gap: 10px;
   }
-  .pr-row .person .crop,
-  .labels > button:nth-of-type(2) {
+  .pr-row .person .crop {
     display: none;
+  }
+  /* Only the photo fits here. The heading keeps its place, or the others would move over. */
+  .board:not(.of-mine) .labels > :nth-child(3) {
+    overflow: hidden;
+    visibility: hidden;
   }
   .keys {
     display: none;

@@ -231,7 +231,7 @@ export function ChangeStream(props: Props) {
     box.scrollTop = block.offsetTop - 8
     // A deferred alignment can expand an unchanged region after the editor's
     // initial reveal. Keep the requested line anchored through those reflows,
-    // but hand control back as soon as the reader scrolls or clicks.
+    // but hand control back as soon as the reader scrolls, clicks or searches.
     const settle = () => {
       if (!explicit.current || !block.isConnected) return
       const target = props.jump && block.querySelector<HTMLElement>('.focus-strip')
@@ -258,6 +258,7 @@ export function ChangeStream(props: Props) {
       tabIndex={0}
       aria-label="All changed files"
       onWheelCapture={follow}
+      onInputCapture={follow}
       onKeyDownCapture={follow}
       onPointerDownCapture={follow}
       onScroll={(e) => {

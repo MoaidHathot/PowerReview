@@ -32,7 +32,7 @@ jobs:
         timeout-minutes: 15
         shell: pwsh
         run: |
-          foreach ($suite in 'contract','workbench','annotations','navigation','activity','thread','attention','stream','changes','policy') {
+          foreach ($suite in 'contract','workbench','annotations','navigation','activity','thread','attention','stream','changes','policy','triage') {
             python "tests/studio_$suite.py" --browser
             if ($LASTEXITCODE) { throw "studio_$suite failed." }
           }

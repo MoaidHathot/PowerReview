@@ -21,7 +21,7 @@ internal static partial class Passages
         string[] old = Lines(before), now = Lines(after);
         if (start < 1 || end < start || end > old.Length) return null;
         var block = old[(start - 1)..end];
-        if (block.All(string.IsNullOrWhiteSpace)) return null;
+        if (block.All(l => l.Length == 0)) return null;
         var home = start - 1;
 
         // Repeated lines look alike. The lines around them say which one is meant.
@@ -59,10 +59,15 @@ internal static partial class Passages
             if (at < 0 || likeness < score || likeness == score && best >= 0 && Math.Abs(at - home) >= Math.Abs(best - home)) continue;
             (score, best) = (likeness, at);
         }
-        return score < Alike ? null : new(best + 1, best + block.Length, false);
+        if (score < Alike) return null;
+        int first = best, last = best + block.Length - 1;
+        while (first < last && now[first].Length == 0) first++;
+        while (last > first && now[last].Length == 0) last--;
+        return new(first + 1, last + 1, false);
     }
 
-    private static string[] Lines(string text) => text.ReplaceLineEndings("\n").Split('\n').Select(l => l.TrimEnd()).ToArray();
+    // Indenting a passage doesn't change what it says.
+    private static string[] Lines(string text) => text.ReplaceLineEndings("\n").Split('\n').Select(l => l.Trim()).ToArray();
     private static string Line(string[] lines, int at) => at < 0 ? "\0start" : at >= lines.Length ? "\0end" : lines[at];
     private static IEnumerable<string> Words(string line) => Word().Matches(line).Select(m => m.Value.ToLowerInvariant());
     private static Dictionary<string, int> Count(IEnumerable<string> words) => words.GroupBy(w => w).ToDictionary(g => g.Key, g => g.Count());

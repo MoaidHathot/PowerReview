@@ -3,13 +3,18 @@ import { api, report, type Mode, type View } from './api'
 import type { Surface } from './annotations'
 import type { Sort } from './triage'
 
+/** Where comments live until someone places them one by one. */
 export const layouts = {
-  mixed: 'Mixed',
-  sidebar: 'Sidebar',
-  inline: 'Inline',
-  floating: 'Floating',
-  markers: 'Markers only',
-}
+  sidebar: ['In the panel', 'Beside the code'],
+  inline: ['In the text', 'Under the lines they are about'],
+  floating: ['Floating', 'In a stack you can move'],
+  markers: ['Numbers only', 'Click one to read its comment'],
+} as const
+export type LayoutChoice = keyof typeof layouts
+// `mixed` is an older name for the panel. Arrangements saved under it stay valid.
+export type CommentLayout = LayoutChoice | 'mixed'
+export const layoutChoice = (layout: CommentLayout = 'mixed'): LayoutChoice =>
+  layout === 'mixed' ? 'sidebar' : layout
 export type Placement = { surface: Surface | 'panel'; group?: string[] }
 export type Point = [number, number]
 export type AttentionMark = { version: string; assessment?: string; until?: number }
@@ -27,7 +32,7 @@ type Reader = { mode?: Mode; wrap?: boolean; hidden?: boolean }
 type Panes = {
   continuous?: boolean
   streamReader?: Reader
-  layout?: keyof typeof layouts
+  layout?: CommentLayout
   fileOnly?: boolean
   left?: boolean
   /** The file list in a review with a single file. */

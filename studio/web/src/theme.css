@@ -993,7 +993,7 @@ dialog.wide {
   width: min(760px, 92vw);
 }
 dialog::backdrop {
-  background: color-mix(in srgb, var(--frame) 40%, #000c);
+  background: color-mix(in srgb, color-mix(in srgb, var(--frame) 40%, #000) 58%, transparent);
 }
 .dialog-content {
   display: flex;

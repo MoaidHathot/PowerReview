@@ -240,7 +240,8 @@ export function Editor({
       const d = monaco.editor.createDiffEditor(box.current, {
         ...common,
         originalEditable: false,
-        renderSideBySide: mode === 'split',
+        // A new file has nothing to sit beside, so it gets the whole width.
+        renderSideBySide: mode === 'split' && !diff.left.missing,
         useInlineViewWhenSpaceIsLimited: false,
         renderOverviewRuler: false,
         diffWordWrap: wrap ? 'on' : 'off',

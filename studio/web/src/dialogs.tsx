@@ -32,7 +32,7 @@ import {
 import { Modal } from './ui'
 import { ModelPicker } from './model-picker'
 import { RepositorySettings } from './inbox-repositories'
-import { layouts } from './layout'
+import { layoutChoice, layouts, type LayoutChoice } from './layout'
 import { sorts, type Sort } from './triage'
 
 export function OpenDialog({
@@ -799,10 +799,10 @@ export function SettingsDialog({
               <label>
                 Default comment layout
                 <select
-                  value={startup.comment_layout ?? 'mixed'}
-                  onChange={(e) => changeDefaults({ comment_layout: e.target.value as keyof typeof layouts })}
+                  value={layoutChoice(startup.comment_layout)}
+                  onChange={(e) => changeDefaults({ comment_layout: e.target.value as LayoutChoice })}
                 >
-                  {Object.entries(layouts).map(([key, label]) => (
+                  {Object.entries(layouts).map(([key, [label]]) => (
                     <option key={key} value={key}>
                       {label}
                     </option>
