@@ -120,6 +120,24 @@ public class SessionServiceTests : IDisposable
         Assert.Throws<SessionServiceException>(() => peer.RecordAssessment("s", result, [], updated.Revision));
     }
 
+    [Fact]
+    public async Task ManyCanSaveAndReadTheSameSnapshotAtOnce()
+    {
+        var session = new ReviewSession { Id = "s", Files = [new() { Path = "x" }] };
+        for (int round = 0; round < 60; round++)
+        {
+            session.PullRequest.Title = "Round " + round;
+            using var start = new Barrier(8);
+            var ids = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Factory.StartNew(() =>
+            {
+                start.SignalAndWait();
+                var id = _store.SaveSnapshot(new(session.Id, _store.Workspace, null, "c", session.Provider,
+                    session.PullRequest, session.Iteration, session.Files.ToArray(), null, [], null));
+                return _store.ReadSnapshot(session.Id, id).PullRequest.Title + id;
+            }, TaskCreationOptions.LongRunning)));
+            Assert.Single(ids.Distinct());
+        }
+    }
     [Theory]
     [InlineData(ThreadStatus.Fixed)]
     [InlineData(ThreadStatus.ByDesign)]

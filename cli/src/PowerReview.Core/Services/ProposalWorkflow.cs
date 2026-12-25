@@ -161,6 +161,8 @@ public sealed partial class ProposalService
             RedirectStandardInput = true
         };
         foreach (var arg in command.Skip(1)) start.ArgumentList.Add(arg);
+        // Running tests is no reason for a new .NET SDK to add its tools folder to the user's registered PATH.
+        start.Environment["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"] = "false";
         using var proc = Process.Start(start) ?? throw new ProposalServiceException("Could not start tests.");
         proc.StandardInput.Close();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
