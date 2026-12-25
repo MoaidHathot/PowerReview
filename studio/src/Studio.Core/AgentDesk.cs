@@ -164,6 +164,15 @@ public sealed partial class StudioDesk
         }).ToArray();
     }
 
+    // What the page shows of one review. Its events and evidence are hundreds of
+    // files; they are read when somebody opens them.
+    private object ReportFor(string url, string id)
+    {
+        var run = RunFor(url, id);
+        return new { status = new { run = run.Header }, version = run.HasSubject ? run.Subject.Version : null,
+            report = run.Completed ? _api.DisplayReport(run) : null };
+    }
+
     // One damaged or incompatible report must not hide every other review of this PR.
     private static ReviewReport? ReadReport(ReviewRun run)
     {

@@ -75,20 +75,22 @@ public sealed partial class StudioDesk
         // A run exists on disk a moment before the queue learns its ID. Until then
         // it would look like somebody else reviewing the same pull request.
         var starting = jobs.Where(j => j.State == "running" && j.Run == null).ToArray();
-        var views = jobs.Select(j => (j.Created, View: Describe(j, seen))).ToList();
-        foreach (var review in reviews)
+        (DateTimeOffset Created, object View)? External(StoredReview review)
         {
-            if (owned.Contains(review.Header.Id)) continue;
             try
             {
-                if (starting.Any(j => review.Header.Started >= j.Started && SameSubject(review.Address, j.Assignment.Address))) continue;
+                if (starting.Any(j => review.Header.Started >= j.Started && SameSubject(review.Address, j.Assignment.Address))) return null;
                 var job = review.AsExternalJob();
-                views.Add((job.Created, Describe(job, seen, review)));
+                return (job.Created, Describe(job, seen, review));
             }
             catch (Exception ex) when (ex is IOException or JsonException or ArgumentException)
-            { /* A missing or incompatible report shouldn't hide the entire queue. */ }
+            { return null; /* A missing or incompatible report shouldn't hide the entire queue. */ }
         }
-        return views.OrderByDescending(row => row.Created).Select(row => row.View).ToArray();
+        // A review that hasn't been summed up yet means reading hundreds of small files.
+        var own = jobs.AsParallel().AsOrdered().Select((DateTimeOffset Created, object View)? (j) => (j.Created, Describe(j, seen))).ToArray();
+        var others = reviews.Where(r => !owned.Contains(r.Header.Id)).AsParallel().AsOrdered().Select(External).ToArray();
+        return own.Concat(others).OfType<(DateTimeOffset Created, object View)>()
+            .OrderByDescending(row => row.Created).Select(row => row.View).ToArray();
     }
 
     private object MarkSeen(string id)

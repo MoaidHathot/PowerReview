@@ -124,7 +124,7 @@ public sealed partial class StudioDesk
             case "resume": return ResumeJob(Id(),p);
             case "retry": return _queue.Enqueue(_queue.Items.Single(i => i.Id == Id()).Assignment);
             case "runs": return Runs(Url());
-            case "report": return _api.Workbench(RunFor(Url(), Id()).Header.Id);
+            case "report": return ReportFor(Url(), Id());
             case "evidence": return EvidenceFor(Url(), Id(), p.Optional("finding"), p.Optional("evidence"));
             case "rate": return RunFor(Url(), Id()).Rate(p.Required("finding"), Value<RatingKind>(p, "rating"), note: p.Optional("note"));
             case "conversation": return _files.Conversation(Url(), Topic());
