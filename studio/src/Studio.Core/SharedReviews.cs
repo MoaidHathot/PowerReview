@@ -64,32 +64,31 @@ public sealed partial class StudioDesk
         }
     }
 
+    // Describing every review can take a while the first time. Never hold the index
+    // for it: opening a pull request needs that too.
     private object[] QueueViews()
     {
-        lock (_runIndexGate)
+        var seen = _files.Read<HashSet<string>>("seen-reviews", []);
+        var reviews = StoredReviews();
+        var jobs = _queue.Items;
+        var owned = jobs.Select(j => j.Run).ToHashSet();
+        // A run exists on disk a moment before the queue learns its ID. Until then
+        // it would look like somebody else reviewing the same pull request.
+        var starting = jobs.Where(j => j.State == "running" && j.Run == null).ToArray();
+        var views = jobs.Select(j => (j.Created, View: Describe(j, seen))).ToList();
+        foreach (var review in reviews)
         {
-            var seen = _files.Read<HashSet<string>>("seen-reviews", []);
-            var reviews = StoredReviews();
-            var jobs = _queue.Items;
-            var owned = jobs.Select(j => j.Run).ToHashSet();
-            // A run exists on disk a moment before the queue learns its ID. Until then
-            // it would look like somebody else reviewing the same pull request.
-            var starting = jobs.Where(j => j.State == "running" && j.Run == null).ToArray();
-            var views = jobs.Select(j => (j.Created, View: Describe(j, seen))).ToList();
-            foreach (var review in reviews)
+            if (owned.Contains(review.Header.Id)) continue;
+            try
             {
-                if (owned.Contains(review.Header.Id)) continue;
-                try
-                {
-                    if (starting.Any(j => review.Header.Started >= j.Started && SameSubject(review.Address, j.Assignment.Address))) continue;
-                    var job = review.AsExternalJob();
-                    views.Add((job.Created, Describe(job, seen, review)));
-                }
-                catch (Exception ex) when (ex is IOException or JsonException or ArgumentException)
-                { /* A missing or incompatible report shouldn't hide the entire queue. */ }
+                if (starting.Any(j => review.Header.Started >= j.Started && SameSubject(review.Address, j.Assignment.Address))) continue;
+                var job = review.AsExternalJob();
+                views.Add((job.Created, Describe(job, seen, review)));
             }
-            return views.OrderByDescending(row => row.Created).Select(row => row.View).ToArray();
+            catch (Exception ex) when (ex is IOException or JsonException or ArgumentException)
+            { /* A missing or incompatible report shouldn't hide the entire queue. */ }
         }
+        return views.OrderByDescending(row => row.Created).Select(row => row.View).ToArray();
     }
 
     private object MarkSeen(string id)

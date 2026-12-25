@@ -724,9 +724,13 @@ def external_review_contract(work,env,url,snapshot):
         if '--browser' in sys.argv:browser(d,url,None,CAPTURES,scenario=review_ui)
         else:d.request('review_seen',id=run)
     finally:d.close()
+    # A finished review is summed up once. Later starts never go through its events again.
+    events=next(work.glob(f'**/runs/{run}/events'));events.rename(events.with_name('read'))
     d=Desk(env)
     try:
-        assert not d.request('queue')[0]['ready']
+        again=d.request('queue')[0]
+        assert not again['ready'] and again['progress']==job['progress'] and again['started']==job['started'] and again['ended']==job['ended'],(again,job)
+        events.with_name('read').rename(events)
         (work/'block').touch()
         p=subprocess.Popen([*cli,'review',*args],env=dict(env,STUDIO_RECOVERY_TEST=str(work)),cwd=work,
                            stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf-8')

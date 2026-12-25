@@ -25,7 +25,7 @@ export type RunActions = {
 
 const completedAt = (job: Job) => Date.parse(job.ended || job.created)
 /** What the AI is doing, or last did, for each pull request. */
-export function useRuns(jobs: Job[]) {
+export function useRuns(jobs: Job[], known: boolean) {
   return useMemo(() => {
     const running = new Map<string, Job>(),
       latest = new Map<string, Job>(),
@@ -43,8 +43,10 @@ export function useRuns(jobs: Job[]) {
       latest: (url: string) => running.get(subjectKey(url)) ?? latest.get(subjectKey(url)),
       ready: (url: string) => (reports.get(subjectKey(url))?.ready ? reports.get(subjectKey(url)) : undefined),
       report: (url: string) => reports.get(subjectKey(url)),
+      /** False until the first answer. An empty list says nothing before that. */
+      known,
     }
-  }, [jobs])
+  }, [jobs, known])
 }
 export type Runs = ReturnType<typeof useRuns>
 

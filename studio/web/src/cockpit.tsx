@@ -154,6 +154,7 @@ const modes: Record<Mode, [string, any]> = {
 }
 const closed = ['closed', 'fixed', 'wont_fix', 'by_design']
 const emptyMarkers: Comment[] = []
+const noRuns: Run[] = []
 const panels = ['Discuss', 'Agent', 'Activity', 'Details']
 const clean = (s: string) => s?.replace(/^refs\/heads\//, '')
 const isMarkdown = (path: string) => /\.(md|markdown|mdown|mdx)$/i.test(path)
@@ -253,7 +254,8 @@ export default function Cockpit({
     [busy, wait] = useState(false),
     [preview, submitPreview] = useState<any>(),
     [vote, voting] = useState('')
-  const [runs, setRuns] = useState<Run[]>([]),
+  const [found, setRuns] = useState<Run[]>(),
+    runs = found ?? noRuns,
     [chosenRun, pickRun] = useState(initial.reportId || ''),
     [board, setBoard] = useState<any>(),
     [rev, bump] = useState(0),
@@ -280,6 +282,9 @@ export default function Cockpit({
   const historic = !!to && to !== s.iteration.id,
     compare = !!from || historic
   const triage = !local && !compare && panel === 'Discuss'
+  // The reviews say which older drafts still matter. Until they have been read, any
+  // order or number would be a guess that changes a moment later.
+  const checking = !found && (triage || panel === 'Agent')
   const attentionMode = discussionFilter === attentionFilter || Object.hasOwn(buckets, discussionFilter)
   const filter = panel !== 'Discuss' || (!triage && attentionMode) ? 'All' : discussionFilter
   const files: any[] = compare ? historicalFiles || [] : s.files || []
@@ -383,7 +388,10 @@ export default function Cockpit({
         .then((data) => {
           if (current()) setRuns(data)
         })
-        .catch(report)
+        .catch((e) => {
+          if (current()) setRuns((old) => old ?? noRuns)
+          report(e)
+        })
     },
     [url, stamp, s.assessments?.length, view.comparison, rev, working?.run, working?.state],
   )
@@ -609,20 +617,21 @@ export default function Cockpit({
     [local, compare, view, comments, judgments, presentation.attention, attentionTime, later],
   )
   // Older drafts that still matter: find the lines they were written about in this version.
-  const dated = compare
-    ? ''
-    : comments
-        .filter(
-          (c) =>
-            c.kind === 'draft' &&
-            c.stale &&
-            c.start &&
-            c.raw.operation_type === 'comment' &&
-            attention.get(c.id)?.bucket !== 'aside',
-        )
-        .map((c) => c.id)
-        .join('\n')
-  const [found, foundPlaces] = useState<{ of?: string; at: Record<string, Place> }>({ at: {} })
+  const dated =
+    compare || !found
+      ? ''
+      : comments
+          .filter(
+            (c) =>
+              c.kind === 'draft' &&
+              c.stale &&
+              c.start &&
+              c.raw.operation_type === 'comment' &&
+              attention.get(c.id)?.bucket !== 'aside',
+          )
+          .map((c) => c.id)
+          .join('\n')
+  const [placed, foundPlaces] = useState<{ of?: string; at: Record<string, Place> }>({ at: {} })
   useInputs(
     (current) => {
       if (!dated) return
@@ -636,7 +645,7 @@ export default function Cockpit({
     [dated, view.comparison],
   )
   // Discarding or moving one draft says nothing about where the others are.
-  const places = found.of === view.comparison ? found.at : undefined
+  const places = placed.of === view.comparison ? placed.at : undefined
   const news = useMemo(() => unseen(view.changes), [view.changes])
   const fresh = useMemo(() => {
     const result = new Map<number, Set<number>>()
@@ -689,7 +698,9 @@ export default function Cockpit({
         if (historic) return false
         return c.side !== 'left' || (c.raw.base_iteration || undefined) === from
       })
-      .sort(compareLines)
+      // Older drafts are found a moment later. They count on from the others, so no
+      // number that is already on screen changes.
+      .sort((a, b) => Number(!!a.place) - Number(!!b.place) || compareLines(a, b))
     for (const c of available) {
       const list = map.get(c.file!) ?? []
       list.push({ ...c, ordinal: list.length + 1 })
@@ -757,7 +768,7 @@ export default function Cockpit({
     if (lasting(s.key)) options({ sections: { ...panes.sections, [s.key]: open } })
     else foldFile((old) => ({ ...old, [s.key]: open }))
   }
-  const reachable = sections.filter((s) => !s.title || isOpen(s)).flatMap((s) => s.items)
+  const reachable = checking ? [] : sections.filter((s) => !s.title || isOpen(s)).flatMap((s) => s.items)
   const markers = useMemo(() => {
     const ids = new Set(filtered.map((c) => c.id))
     return new Map([...anchored].map(([path, items]) => [path, items.filter((c) => ids.has(c.id))]))
@@ -1455,6 +1466,7 @@ export default function Cockpit({
       view={view}
       jobs={jobs}
       job={progressJob}
+      checking={!ai.known || !found}
       newer={liveReview.newer}
       progress={track}
       openRun={(id) => {
@@ -1539,7 +1551,7 @@ export default function Cockpit({
     return comment ? [{ comment, at }] : []
   })
   const panelCount: Record<string, [number, string]> = {
-    Discuss: [comments.filter((c) => !setAside(c)).length, ''],
+    Discuss: [local || found ? comments.filter((c) => !setAside(c)).length : 0, ''],
     Agent: [findings.length, ''],
     Activity: [news.length, 'need'],
   }
@@ -1759,7 +1771,7 @@ export default function Cockpit({
                 onClick={() => filterBy(attentionFilter)}
                 title="Everything waiting for your answer or decision"
               >
-                Needs me <span>{attentionCount}</span>
+                Needs me <span>{checking ? '' : attentionCount}</span>
               </button>
               <button
                 className={filter === 'All' ? 'on' : ''}
@@ -1768,7 +1780,7 @@ export default function Cockpit({
                 aria-label="All discussions"
                 title="Every discussion and draft"
               >
-                All <span>{scope.filter((c) => !setAside(c)).length}</span>
+                All <span>{checking ? '' : scope.filter((c) => !setAside(c)).length}</span>
               </button>
             </div>
           ) : (
@@ -1788,7 +1800,7 @@ export default function Cockpit({
               title={fileOnly ? 'Show comments from every file' : `Show only comments on ${fileName(file)}`}
               onClick={() => only(!fileOnly)}
             >
-              This file <span>{currentFile.filter((c) => !setAside(c)).length}</span>
+              This file <span>{checking ? '' : currentFile.filter((c) => !setAside(c)).length}</span>
             </button>
           )}
           <span className="grow" />
@@ -1871,7 +1883,8 @@ export default function Cockpit({
           </button>
         )}
         {layout === 'markers' && <p className="hint">Click a number in the text to read its comment.</p>}
-        {sections.map((section) => {
+        {checking && <Loading text="Checking what the AI reviewed…" />}
+        {(checking ? [] : sections).map((section) => {
           const open = !section.title || isOpen(section)
           const rows = section.items
             .map((item) => byId.get(item.id) ?? item)
@@ -1977,7 +1990,8 @@ export default function Cockpit({
               {f.message && <blockquote>{f.message}</blockquote>}
             </div>
           ))}
-        {!visible.some((c) => !setAside(c)) &&
+        {!checking &&
+          !visible.some((c) => !setAside(c)) &&
           !creating &&
           !showDecisions &&
           (toDisplay.length || (panel === 'Agent' && board?.report?.thread_reviews?.length) ? (

@@ -38,6 +38,7 @@ export function AiStatus({
   newer,
   openRun,
   progress,
+  checking,
 }: {
   view: View
   jobs: Job[]
@@ -46,6 +47,8 @@ export function AiStatus({
   newer?: number
   openRun: (run: string) => void
   progress: (id: string) => void
+  /** Nobody knows yet what was reviewed. */
+  checking: boolean
 }) {
   const [open, setOpen] = useState(false)
   const s = view.session,
@@ -131,7 +134,9 @@ export function AiStatus({
             ? 'AI review unfinished'
             : latest?.progress?.iteration
               ? `Last AI · v${latest.progress.iteration}`
-              : 'No AI review yet'
+              : checking
+                ? 'Checking AI reviews…'
+                : 'No AI review yet'
   const detail = working ? (
     <>
       <Elapsed job={job!} short />

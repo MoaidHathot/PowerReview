@@ -71,7 +71,8 @@ type OpenOptions = { reportId?: string; documentPath?: string; title?: string; n
 // review is being parsed. Wait for each answer, so a slow one is never thrown
 // away in favour of the next, and callers always see a list newer than their call.
 function useJobs(generation: React.RefObject<number>, finished: () => void) {
-  const [jobs, set] = useState<Job[]>([])
+  const [jobs, set] = useState<Job[]>([]),
+    [known, learn] = useState(false)
   const seen = useRef<Map<string, Job> | null>(null),
     complete = useRef<string | undefined>(undefined),
     pull = useRef({ busy: false, waiting: [] as (() => void)[] }),
@@ -96,6 +97,7 @@ function useJobs(generation: React.RefObject<number>, finished: () => void) {
         }
       seen.current = new Map(list.map((j) => [j.id, j]))
       set((previous) => (JSON.stringify(previous) === JSON.stringify(list) ? previous : list))
+      learn(true)
       const key = list
         .filter((j) => j.state === 'complete')
         .map((j) => j.id)
@@ -113,6 +115,7 @@ function useJobs(generation: React.RefObject<number>, finished: () => void) {
   }, [])
   const reset = useCallback(() => {
     set([])
+    learn(false)
     seen.current = null
     complete.current = undefined
   }, [])
@@ -145,7 +148,7 @@ function useJobs(generation: React.RefObject<number>, finished: () => void) {
       document.removeEventListener('visibilitychange', now)
     }
   }, [working, load])
-  return { jobs, load, reset }
+  return { jobs, known, load, reset }
 }
 
 function App() {
@@ -219,13 +222,14 @@ function App() {
   }, [])
   const {
     jobs,
+    known: jobsKnown,
     load: loadJobs,
     reset: resetJobs,
   } = useJobs(generation, () => {
     setStamp((v) => v + 1)
     void refresh(false)
   })
-  const runs = useRuns(jobs)
+  const runs = useRuns(jobs, jobsKnown)
 
   // One history for lists and reviews, so Back always means "where I was".
   const travel = useCallback((next: Place, record = true) => {

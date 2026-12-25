@@ -6,10 +6,36 @@ public sealed partial class StudioDesk
 {
     private readonly ConcurrentDictionary<string, RunTrace> _traces = [];
 
+    /// <summary>What a finished review came to. A review has hundreds of event files; reading this instead
+    /// keeps Studio's start independent of how many reviews there ever were.</summary>
+    private sealed record TraceSummary(int Format, int Sequence, DateTime Report, string? Terminal, DateTimeOffset Last,
+        DateTimeOffset? Started, int Attempts, bool Incomplete, JsonElement Detail)
+    {
+        public const int Current = 1;
+        public static DateTime ReportOf(ReviewRun run) => File.GetLastWriteTimeUtc(Path.Combine(run.Path, "report.json"));
+
+        // A resumed review has more events than this knows, and may write its report again.
+        public bool Covers(ReviewRun run) => Report == ReportOf(run) && (Terminal == "completed" || !run.Events(Sequence).Any());
+    }
+
+    private RunTrace TraceOf(string run)
+    {
+        var key = "trace-" + run;
+        TraceSummary? known = null;
+        try { known = _files.Read<TraceSummary?>(key, null); }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { /* Work it out again. */ }
+        return new(known, summary =>
+        {
+            try { _files.Write(key, summary); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* The next start can do it. */ }
+        });
+    }
+
     // The harness writes immutable numbered events. Read only the new tail when
     // the UI refreshes. Do not stream prompts, evidence bodies or private inputs.
-    private sealed class RunTrace
+    private sealed class RunTrace(TraceSummary? known, Action<TraceSummary> keep)
     {
+        private TraceSummary? _known = known is { Format: TraceSummary.Current } ? known : null;
         private readonly Lock _gate = new();
         private readonly Dictionary<string, string> _tasks = [];
         private readonly Dictionary<string, string> _roles = [];
@@ -34,6 +60,16 @@ public sealed partial class StudioDesk
         {
             lock (_gate)
             {
+                if (_known is { } summary)
+                {
+                    if (finished && summary.Covers(run))
+                    {
+                        (Started, Attempts, Incomplete) = (summary.Started, summary.Attempts, summary.Incomplete);
+                        return (summary.Detail, summary.Terminal, summary.Last);
+                    }
+                    // Read it again from the start.
+                    (_known, Started, Attempts, Incomplete) = (null, null, 0, false);
+                }
                 if (finished && _finished != null && (_terminal == "completed" || !run.Events(_sequence).Any()))
                     return (_finished, _terminal, _last);
                 _finished = null;
@@ -136,7 +172,12 @@ public sealed partial class StudioDesk
                     whole = _tasks.GetValueOrDefault("whole"), agents = _agents, tools = _tools, experiments = _experiments, retries = _retries,
                     iteration = _iteration, comparison = _comparison, source = _source, reviewed = _reviewed, total = _total,
                     excluded = _excluded, waitSeconds = _waitSeconds, intent = _plan?.Intent, slices };
-                if (finished) _finished = detail;
+                if (finished)
+                {
+                    _finished = detail;
+                    if (_sequence > 0) keep(new(TraceSummary.Current, _sequence, TraceSummary.ReportOf(run), _terminal, _last,
+                        Started, Attempts, Incomplete, JsonSerializer.SerializeToElement(detail, ReviewJson.Options)));
+                }
                 return (detail, _terminal, _last);
             }
         }
@@ -193,7 +234,7 @@ public sealed partial class StudioDesk
                 agentSeconds = job.ResumeAgentSeconds ?? header.Execution?.AgentSeconds ?? job.Assignment.AgentSeconds ?? PreviousAgentSeconds;
                 model ??= header.Execution?.Model ?? "auto";
                 effort ??= header.Execution?.Effort;
-                var reader = _traces.GetOrAdd(id, _ => new());
+                var reader = _traces.GetOrAdd(id, TraceOf);
                 var trace = reader.Snapshot(run, state != "running");
                 progress = trace.Detail;
                 incomplete |= reader.Incomplete;

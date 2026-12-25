@@ -74,8 +74,27 @@ def enter(page):
     page.locator('.modified .view-line, .preview-pane h1').first.wait_for()
 
 
+HOLD = '''()=>{const send=window.studioTest,held=[];window.studioTest=m=>m.method==='runs'?new Promise(done=>held.push(()=>done(send(m)))):send(m);
+    window.release=()=>{window.studioTest=send;held.forEach(go=>go())}}'''
+
+
 def relevance(desk, url):
     def scenario(page, click, screen):
+        # Until the reviews have been read nobody can say what still matters, so nothing is claimed or shuffled.
+        page.evaluate(HOLD)
+        page.locator('.subject', has_text='#4242').click()
+        page.locator('.modified .view-line, .preview-pane h1').first.wait_for()
+        page.get_by_text('Checking what the AI reviewed…').wait_for()
+        assert not page.locator('.comments .comment').count() and not page.locator('.group-bar').count()
+        assert page.locator('.inbox-switch').inner_text().split() == ['Needs', 'me', 'All'], page.locator('.inbox-switch').inner_text()
+        assert not any(c.isdigit() for c in page.locator('.inspector-tabs button', has_text='Discuss').inner_text())
+        page.locator('.inspector-tabs button', has_text='Agent').click()
+        assert not page.get_by_text('No PowerReviewer run yet').count()
+        page.locator('.inspector-tabs button', has_text='Discuss').click()
+        page.evaluate('window.release()')
+        page.locator('.comments .comment').first.wait_for()
+        assert not page.locator('.comments > .loading').count()
+        page.get_by_title('Close PR view').click()
         enter(page)
         assert titles(page) == ['People waiting for you', 'AI comments to decide on', 'Your drafts', 'From earlier versions', 'Set aside'], titles(page)
         # Severity leads, whether an agent stored it or only wrote it down.
@@ -323,7 +342,7 @@ def lines(page, click, screen):
 THEN = ['# Plan', '', 'Check the stock before the order is paid.', '', 'Repeat this step.', 'Then close the order.', '',
         'Send one message to the customer when the parcel leaves the building.', '', 'Remove the old queue.', '']
 NOW = ['# Plan', '', 'Start with the easy part.', 'Repeat this step.', 'Pack the goods.', '', '  Check the stock before the order is paid.', '', 'Repeat this step.',
-       'Then close the order.', '', 'Send one short message to the customer as soon as the parcel leaves the building.', '']
+       'Then close the order.', '', 'Send one short message to the customer as soon as the parcel leaves the building.', '', 'Archive the order.', '']
 
 
 def places(desk, url):
@@ -343,6 +362,8 @@ def places(desk, url):
         assert 'select the text it belongs to now' in card(page, 'gone').inner_text() and not card(page, 'gone').locator('.annotation-index').count()
         # They have a number and a line like any comment, only sketched.
         assert page.locator('.preview-pane .paper-pin.tentative').count() == 3
+        # They are found a moment later, so they count on from the numbers already there.
+        assert sorted(page.locator('.preview-pane .paper-pin.tentative').all_inner_texts()) == ['2', '3', '4'], page.locator('.preview-pane .paper-pin').all_inner_texts()
         card(page, 'reworded').locator('.anchor').click()
         page.locator('.source-pane .focus-strip').first.wait_for()
         card(page, 'reworded').hover()
@@ -361,10 +382,10 @@ def places(desk, url):
         listen(page)
         section(page, 'earlier').get_by_role('button', name='Keep both').click()
         page.locator('.toast', has_text='2 drafts moved to v3').wait_for()
-        page.locator('.comment-group[data-section=review] .comment').nth(3).wait_for()
+        page.locator('.comment-group[data-section=review] .comment').nth(4).wait_for()
         assert page.locator('.preview-pane .paper-pin.tentative').count() == 0
         ops = desk.request('session', url=url)['session']['draft_operations']
-        assert {k: (o['line_start'], o['outdated']) for k, o in ops.items()} == dict(moved=(7, False), repeated=(9, False), reworded=(12, False), gone=(10, True), twin=(2, False))
+        assert {k: (o['line_start'], o['outdated']) for k, o in ops.items()} == dict(moved=(7, False), repeated=(9, False), reworded=(12, False), gone=(10, True), twin=(2, False), last=(14, False))
         assert all(o['status'] == 'draft' for o in ops.values()), 'Moving a draft never approves it'
         page.get_by_title('Close PR view').click()
     return scenario
@@ -442,6 +463,7 @@ def main():
             s['draft_operations'] = {key: draft(name, 'Plan.md', line, f'About line {line}.', outdated=True, reviewed_commit=earlier)
                                      for key, line, name in (('moved', 3, 'Security Expert'), ('repeated', 5, 'Principal Engineer'), ('reworded', 8, 'Principal Engineer'), ('gone', 10, 'Principal Engineer'))}
             s['draft_operations']['reworded']['line_end'] = 9  # The blank line after it is no part of the match.
+            s['draft_operations']['last'] = draft('Security Expert', 'Plan.md', 14, 'Say where.')
             s['draft_operations']['twin'] = draft('Security Expert', 'prod/Plan.md', 2, 'The same step in production.')
             s['files'].append(dict(next(f for f in s['files'] if f['path'] == 'Plan.md'), path='prod/Plan.md'))
             (path.parent / f"{s['id']}.json").write_text(json.dumps(s), encoding='utf-8')
