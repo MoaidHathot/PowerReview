@@ -50,10 +50,11 @@ def agent():
     elif role == 'followup':
         assert data['parts'] and 'ToUnixTimeMilliseconds' in data['parts'][0]['text']
         assert 'ToUnixTimeSeconds' in data['delta']
-        assert data['key'] in observe('review_history')['result']['content']
-        assert 'Outdated' in observe('prior_finding',key=data['key'])['result']['content']
-        result = dict(outcome='addressed', action='none', reason='The producer now uses milliseconds.',
-                      confidence=.99, evidence=[data['parts'][0]['id']])
+        issue, = data['issues']
+        key, = [row['key'] for row in json.loads(observe('review_history')['result']['content'])['issues'] if row['title'] == issue['concern']['title']]
+        assert 'Outdated' in observe('prior_finding',key=key)['result']['content']
+        result = dict(checks=[dict(issue=issue['issue'], outcome='addressed', action='none', reason='The producer now uses milliseconds.',
+                                   confidence=.99, evidence=[data['parts'][0]['id']])])
     else:
         findings = []
         if role == 'investigator' and 'ToUnixTimeSeconds' in json.dumps(data['parts']):

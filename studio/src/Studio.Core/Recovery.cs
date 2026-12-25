@@ -5,7 +5,7 @@ public sealed partial class StudioDesk
     // Pre-0.3 runs didn't persist their clocks alongside the run identity.
     private const int PreviousReviewSeconds = 1200, PreviousAgentSeconds = 240;
     private sealed record Recovery(ReviewRun Run, ReviewRequest Request, ReviewerProfile Profile,
-        bool LegacyPlanning, bool DeliveryOnly, int Seconds, int AgentSeconds);
+        bool LegacyPlanning, bool DeliveryOnly, int Seconds, int AgentSeconds, int Parallelism);
 
     private void ValidateSnapshot(string url, ReviewRun run)
     {
@@ -41,8 +41,8 @@ public sealed partial class StudioDesk
             throw new InvalidOperationException("No completed steps were saved. Retry to start a new review.");
         if (!run.Prepared) ValidateSnapshot(item.Address, run);
 
-        // Keep the original execution fingerprint. A resume can extend only its
-        // clocks, never its model, evidence access, prompts, or call allowances.
+        // Keep the original execution fingerprint. A resume can change only its
+        // pace, never its model, evidence access, prompts, or call allowances.
         var original = header.Execution;
         var seconds = original?.Seconds ?? item.Seconds ?? PreviousReviewSeconds;
         var agentSeconds = original?.AgentSeconds ?? item.AgentSeconds ?? PreviousAgentSeconds;
@@ -78,7 +78,7 @@ public sealed partial class StudioDesk
             AgentSeconds = job.ResumeAgentSeconds ?? Math.Max(configured.AgentSeconds, agentSeconds)
         };
         clocks.Validate();
-        return new(run, request, profile, legacyPlanning, run.Prepared, clocks.Seconds, clocks.AgentSeconds);
+        return new(run, request, profile, legacyPlanning, run.Prepared, clocks.Seconds, clocks.AgentSeconds, clocks.Parallelism);
     }
 
     private QueueItem RecoveryJob(string id)

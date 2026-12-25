@@ -129,7 +129,7 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
         if (resume != null)
         {
             started?.Invoke(resume);
-            return await host.Harness.ResumeAsync(resume, budget.Seconds, budget.AgentSeconds, ct);
+            return await host.Harness.ResumeAsync(resume, budget.Seconds, budget.AgentSeconds, ct, budget.Parallelism);
         }
         var handle = host.Harness.Start(request, ct);
         started?.Invoke(handle.Id);

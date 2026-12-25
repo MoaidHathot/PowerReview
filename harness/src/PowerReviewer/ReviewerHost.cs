@@ -33,18 +33,24 @@ public sealed class ReviewerHost : IAsyncDisposable
         var budget = candidate.Budget ?? defaults;
         var saved = header.Execution;
         var original = budget with { Seconds = saved?.Seconds ?? budget.Seconds, AgentSeconds = saved?.AgentSeconds ?? budget.AgentSeconds };
-        var pinned = candidate with { Budget = original };
-        if (Matches(pinned)) return pinned;
-        // A higher default must neither invalidate an old run nor increase its
-        // allowance. Only accept a reconstruction matching the original hash.
-        var prior = candidate with { Budget = original with {
-            MaxAgents = Math.Min(original.MaxAgents, saved?.MaxAgents ?? 64),
-            MaxTools = Math.Min(original.MaxTools, saved?.MaxTools ?? 128)
-        } };
-        if (Matches(prior)) return prior;
-        // An omitted budget is equivalent only when every non-clock limit is
-        // still the default. In particular, never relax tool or agent caps.
-        if ((budget with { Seconds = defaults.Seconds, AgentSeconds = defaults.AgentSeconds }) != defaults) return null;
+        // Like the clocks, parallelism decides when steps run and never what they
+        // ask or see. Runs don't record it, so try each value against their hash.
+        foreach (var parallelism in new[] { budget.Parallelism, defaults.Parallelism }.Concat(Enumerable.Range(1, 64)).Distinct())
+        {
+            var clocks = original with { Parallelism = parallelism };
+            var pinned = candidate with { Budget = clocks };
+            if (Matches(pinned)) return pinned;
+            // A higher limit must neither invalidate an old run nor increase its
+            // allowance. Only accept a reconstruction matching the original hash.
+            var prior = candidate with { Budget = clocks with {
+                MaxAgents = Math.Min(clocks.MaxAgents, saved?.MaxAgents ?? 64),
+                MaxTools = Math.Min(clocks.MaxTools, saved?.MaxTools ?? 128)
+            } };
+            if (Matches(prior)) return prior;
+        }
+        // An omitted budget is equivalent only when every other limit is still
+        // the default. In particular, never relax tool or agent caps.
+        if ((budget with { Seconds = defaults.Seconds, AgentSeconds = defaults.AgentSeconds, Parallelism = defaults.Parallelism }) != defaults) return null;
         var implicitBudget = candidate with { Budget = null };
         return Matches(implicitBudget) ? implicitBudget : null;
     }

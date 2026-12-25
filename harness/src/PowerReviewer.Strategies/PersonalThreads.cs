@@ -22,11 +22,13 @@ public sealed partial class VerifiedReview
     private async Task<ThreadJudgment[]> ReviewThreadsAsync(ReviewContext context, PersonalThread[] threads,
         ConcurrentQueue<string> limits, CancellationToken ct)
     {
-        var results = new List<ThreadJudgment>();
         // Keep neighbouring discussions together, with a bounded input per call.
-        foreach (var batch in threads.OrderBy(t => t.Location.Resource).ThenBy(t => t.Location.Start).Chunk(4))
+        var batches = threads.OrderBy(t => t.Location.Resource).ThenBy(t => t.Location.Start).Chunk(4);
+        return (await Task.WhenAll(batches.Select(Reassess))).SelectMany(r => r).ToArray();
+
+        async Task<ThreadJudgment[]> Reassess(PersonalThread[] batch)
         {
-            ct.ThrowIfCancellationRequested();
+            var results = new List<ThreadJudgment>();
             var key = "my-threads:" + ReviewJson.Hash(batch)[..16];
             var parts = DiscussionParts(context.Subject, batch.Select(t => t.Location).ToArray(), context.Budget.MaxInputChars);
             var checks = new Dictionary<int, ThreadCheck>();
@@ -64,7 +66,7 @@ public sealed partial class VerifiedReview
                 }, ct, validate: x => x.Checks.Length == batch.Length && x.Checks.All(v => v != null &&
                     v.Confidence is >= 0 and <= 1 && !string.IsNullOrWhiteSpace(v.Reason) && (v.Evidence ?? []).All(e => e != null)) &&
                     x.Checks.Select(v => v.ThreadId).ToHashSet().SetEquals(batch.Select(t => t.Id)), toolLimit: 4,
-                    reserveAgents: context.Budget.MaxAgents > 4 ? 1 : 0);
+                    reserveAgents: context.Budget.MaxAgents > 4 ? 1 : 0, reserveTime: KeepForReport);
                 var reads = response.Evidence.Select(context.Run.GetEvidence).ToArray();
                 var sources = new ThreadEvidence(context.Subject, parts, reads);
                 restricted = response.Private || sources.Restricted;
@@ -90,7 +92,7 @@ public sealed partial class VerifiedReview
                                 threads = invalid.Select(t => new { threadId = t.Id, t.Location, checks[t.Id].Reason, error = proofs[t.Id].Issue })
                             },
                             ct, tools: false, validate: r => r.Repairs.All(c => c != null && invalid.Any(t => t.Id == c.ThreadId)) &&
-                                r.Repairs.DistinctBy(c => c.ThreadId).Count() == r.Repairs.Length, reserveAgents: 1);
+                                r.Repairs.DistinctBy(c => c.ThreadId).Count() == r.Repairs.Length, reserveAgents: 1, reserveTime: KeepForReport);
                         foreach (var item in repair.Value.Repairs)
                         {
                             var corrected = sources.Check(invalid.Single(t => t.Id == item.ThreadId).Location, item.Citations);
@@ -129,8 +131,8 @@ public sealed partial class VerifiedReview
                     reason, check?.Confidence ?? 0, proof?.Ids ?? [], action, action is ThreadAction.Reply or ThreadAction.Reopen ? reply : null,
                     last.Mine ? null : last.Id, restricted, proof?.Citations, issue));
             }
+            return results.ToArray();
         }
-        return results.ToArray();
     }
 
     private static IEnumerable<Draft> ThreadDrafts(ThreadJudgment[] judgments)

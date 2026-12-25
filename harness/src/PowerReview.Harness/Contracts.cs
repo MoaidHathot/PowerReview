@@ -127,7 +127,7 @@ public interface IAgentRuntime
 
 public sealed class ReviewLimitException(string message) : Exception(message);
 public sealed class ReviewDeadlineException(int seconds, Exception inner) : TimeoutException(
-    $"Review reached its {TimeSpan.FromSeconds(seconds):g} time limit. Try a longer review budget, lower reasoning or a narrower strategy.", inner);
+    $"Review reached its {TimeSpan.FromSeconds(seconds):g} time limit. Finished steps are saved: resume to continue from there, or allow more time.", inner);
 /// <summary>Use only if the publisher knows that nothing was committed and feedback changed.</summary>
 public sealed class FeedbackChangedException(string message, Exception inner) : Exception(message, inner);
 public sealed class AgentOutputException(string message, Exception? inner = null) : Exception(message, inner);

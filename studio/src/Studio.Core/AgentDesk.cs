@@ -112,7 +112,7 @@ public sealed partial class StudioDesk
         }
         await using var host = Host(request, profile, progress, recovery?.LegacyPlanning == true);
         if (recovery != null)
-            return await host.Harness.ResumeAsync(recovery.Run.Header.Id, recovery.Seconds, recovery.AgentSeconds, ct);
+            return await host.Harness.ResumeAsync(recovery.Run.Header.Id, recovery.Seconds, recovery.AgentSeconds, ct, recovery.Parallelism);
         var handle = host.Harness.Start(request, ct);
         started(handle.Id);
         return await handle.Completion;

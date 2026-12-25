@@ -198,7 +198,8 @@ public sealed partial class VerifiedReview
                     new { findings = CompareClaims(actionable.Select(f => (f.Id, f.Concern)),context.Budget.MaxInputChars*2/5),
                         feedback = feedback.Select(p=>p with { Body = ChangeMap.Clip(p.Body,
                             Math.Max(128,context.Budget.MaxInputChars*2/5/feedback.Length-200)) }) }, ct, tools: false,
-                    validate: a => a.Pairs.All(p => p != null && actionable.Any(f => f.Id == p.First) && feedback.Any(f => f.Id == p.Second)));
+                    validate: a => a.Pairs.All(p => p != null && actionable.Any(f => f.Id == p.First) && feedback.Any(f => f.Id == p.Second)),
+                    reserveTime: KeepForDelivery);
                 links.AddRange(result.Value.Pairs.Where(p => p.Kind is "already_discussed" or "previously_addressed" or "regressed" ||
                     p.Kind == "additional_evidence" && feedback.Any(x => x.Id == p.Second && x.CanReply)));
             }

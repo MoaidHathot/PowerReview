@@ -52,12 +52,12 @@ public sealed partial class VerifiedReview
                 {
                     var proposal = await context.AskAsync<Prose>($"edit:{finding.Id}:{++step}", edit.Role,
                         "Rewrite feedback to the author. Preserve all facts, qualifiers, numbers and inline code. Do not add links or fenced blocks. " +
-                        edit.Instructions, new { body }, ct, tools: false);
+                        edit.Instructions, new { body }, ct, tools: false, reserveTime: KeepForDelivery);
                     string rewritten = proposal.Value.Text;
                     if (!Plain(rewritten) || rewritten.Length > 8000 || !ProtectedFacts(original).SequenceEqual(ProtectedFacts(rewritten))) continue;
                     var checkedRewrite = await context.AskAsync<Fidelity>($"fidelity:{finding.Id}:{step}", "fidelity",
                         "Are the two texts semantically equivalent including qualifications and recommendation? Reject any new claim, link, mention or stronger conclusion.",
-                        new { original, rewritten }, ct, tools: false);
+                        new { original, rewritten }, ct, tools: false, reserveTime: KeepForDelivery);
                     if (checkedRewrite.Value.Equivalent) body = rewritten;
                 }
                 catch (Exception e) when (Recoverable(e)) { context.Emit("editorial_fallback", finding.Id); }

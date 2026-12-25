@@ -53,11 +53,12 @@ public sealed class ReviewHarness : IReviewHarness
 
     public Task<ReviewReport> ResumeAsync(string runId, CancellationToken ct = default) => ExecuteAsync(Open(runId), ct);
 
-    // Only the clocks can be reset. Step identity, pinned input, tool permissions,
-    // delivery identity and cumulative call budgets still belong to this run.
-    public Task<ReviewReport> ResumeAsync(string runId, int seconds, int agentSeconds, CancellationToken ct = default)
+    // Only the pace can be reset: the clocks and how many steps run at once. Step
+    // identity, pinned input, tool permissions, delivery identity and cumulative
+    // call budgets still belong to this run.
+    public Task<ReviewReport> ResumeAsync(string runId, int seconds, int agentSeconds, CancellationToken ct = default, int? parallelism = null)
     {
-        var limits = _options.Budget with { Seconds = seconds, AgentSeconds = agentSeconds };
+        var limits = _options.Budget with { Seconds = seconds, AgentSeconds = agentSeconds, Parallelism = parallelism ?? _options.Budget.Parallelism };
         limits.Validate();
         return ExecuteAsync(Open(runId), ct, limits);
     }
@@ -145,7 +146,8 @@ public sealed class ReviewHarness : IReviewHarness
                     }));
             }
             using var context = new ReviewContext(header, run, parent, subject, options, _runtimes,
-                tools.ToDictionary(t => t.Name), _hooks, request.Independent ? null : _publisher);
+                tools.ToDictionary(t => t.Name), _hooks, request.Independent ? null : _publisher,
+                () => { lock (clockGate) return limit + credited - watch.Elapsed; });
             if (request.Question != null && parent?.History is { } prior) context.BindHistory(prior);
             var result = run.Has("prepared") ? run.Read<ReviewReport>("prepared") : await _strategy.ReviewAsync(context, ct);
             if (result.RunId != header.Id || result.Snapshot != subject.Snapshot || result.Version != subject.Version)

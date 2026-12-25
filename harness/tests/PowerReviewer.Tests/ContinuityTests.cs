@@ -32,10 +32,12 @@ public sealed class ContinuityTests : IAgentRuntime, IReviewHistorySource, IRevi
     {
         if (a.Role != "followup") return Task.FromResult(new AgentResponse(ReviewJson.Write(new Inspection("checked", ["p1"], []))));
         using var input = JsonDocument.Parse(a.Input);
-        Assert.Equal(_status, input.RootElement.GetProperty("feedback").Required("thread_state"));
+        var issue = Assert.Single(input.RootElement.GetProperty("issues").EnumerateArray());
+        Assert.Equal(_status, issue.GetProperty("feedback").Required("thread_state"));
         Assert.Contains("Addressed", a.Input);
-        return Task.FromResult(new AgentResponse(ReviewJson.Write(new FollowUpCheck(FollowUpOutcome.StillApplies, _request,
-            "The current line still returns seconds.", .98, [_cite ? "p1: Orders.cs:1" : "old-part"], Message: "The new code still returns seconds."))));
+        return Task.FromResult(new AgentResponse(ReviewJson.Write(new FollowUpChecks([new(FollowUpOutcome.StillApplies, _request,
+            "The current line still returns seconds.", .98, [_cite ? "p1: Orders.cs:1" : "old-part"], Message: "The new code still returns seconds.",
+            Issue: issue.GetProperty("issue").GetInt32())]))));
     }
 
     private Task<ReviewReport> Review() => new ReviewHarness(new(_dir), new("test", new(), new(), "test"), [this], new VerifiedReview(),

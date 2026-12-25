@@ -808,7 +808,9 @@ def recovery_contract(root, env):
         try:d.request('resume',id=key);assert False
         except ValueError as e:assert 'settings' in str(e)
     finally:d.close()
-    configure({**profile,'budget':dict(seconds=7200,agent_seconds=2400,parallelism=3)})
+    # After a timeout people raise every limit they can find. The saved steps must
+    # survive that. Call allowances still belong to the original run.
+    configure({**profile,'budget':dict(max_agents=512,max_tools=1024,seconds=7200,agent_seconds=2400,parallelism=5)})
     d=Desk(env)
     try:
         doc.write_text('Changed');d.request('refresh',url=address)
@@ -836,6 +838,13 @@ def recovery_contract(root, env):
         recovered=wait_job(d,interrupted['id'])
         assert recovered['state']=='complete' and recovered['progress']['restored']==2,recovered
         assert recovered['run']==failed['run'] and recovered['seconds']==8000 and recovered['agent_seconds']==1600
+        # A run is on disk before the queue knows its ID. It must never show up twice.
+        for i in range(6):
+            started=d.request('enqueue',assignment=dict(address=address,title=f'Quick {i}',mode='independent'))
+            while True:
+                rows=d.request('queue')
+                assert not any(r['external'] for r in rows),[(r['id'],r['state'],r['run'],r['started']) for r in rows]
+                if next(r for r in rows if r['id']==started['id'])['state'] not in ('queued','running'):break
     finally:d.close()
 
 

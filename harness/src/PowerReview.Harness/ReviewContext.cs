@@ -20,7 +20,11 @@ public sealed class ReviewContext : IDisposable
     private readonly Action<ReviewEvent>[] _hooks;
     private readonly ConcurrentDictionary<string, Lazy<Task<Evidence>>> _pending = new();
     private readonly SemaphoreSlim _parallel;
+    private readonly Func<TimeSpan> _clock;
     private int _agents, _calls, _experiments;
+
+    /// <summary>Time before the review's deadline, including any credit for service waits.</summary>
+    public TimeSpan Remaining => _clock();
 
     private static bool Claim(ref int used, int limit)
     {
@@ -34,10 +38,10 @@ public sealed class ReviewContext : IDisposable
 
     internal ReviewContext(RunHeader header, ReviewRun run, ReviewRun? parent, Subject subject, HarnessOptions options,
         IReadOnlyDictionary<string, IAgentRuntime> runtimes, Dictionary<string, ReviewTool> tools,
-        Action<ReviewEvent>[] hooks, IReviewPublisher? publisher)
+        Action<ReviewEvent>[] hooks, IReviewPublisher? publisher, Func<TimeSpan> clock)
     {
-        (Header, Run, Parent, Subject, Options, _runtimes, _tools, _hooks, Publisher) =
-            (header, run, parent, subject, options, runtimes, tools, hooks, publisher);
+        (Header, Run, Parent, Subject, Options, _runtimes, _tools, _hooks, Publisher, _clock) =
+            (header, run, parent, subject, options, runtimes, tools, hooks, publisher, clock);
         _parallel = new(Budget.Parallelism);
         var events = Run.Events().ToArray();
         _agents = events.Count(e => e.Kind == "agent");
@@ -137,6 +141,8 @@ public sealed class ReviewContext : IDisposable
         }
     }
 
+    private const string OutOfTime = "Time limit reached (the rest is reserved for writing the report).";
+
     public AgentSettings Settings(string role) => Options.Agents.GetValueOrDefault(role)
         ?? Options.Agents.GetValueOrDefault("default") ?? new();
 
@@ -144,9 +150,11 @@ public sealed class ReviewContext : IDisposable
         (tool.Roles == null || tool.Roles.Contains(role)) &&
         (Settings(role).Tools == null || Settings(role).Tools!.Contains(tool.Name)));
 
+    /// <param name="reserveTime">Share of the review's time that belongs to later stages. The
+    /// assignment gives way with a <see cref="ReviewLimitException"/> instead of using it.</param>
     public Task<AgentResult<T>> AskAsync<T>(string id, string role, string instructions, object input,
         CancellationToken ct, bool tools = true, Func<T, bool>? validate = null, int? toolLimit = null,
-        int reserveAgents = 0, int reserveTools = 0)
+        int reserveAgents = 0, int reserveTools = 0, double reserveTime = 0)
     {
         var settings = Settings(role);
         if (!_runtimes.TryGetValue(settings.Runtime, out var runtime))
@@ -166,12 +174,16 @@ public sealed class ReviewContext : IDisposable
                 int allowance = Math.Min(Budget.MaxToolsPerAgent, toolLimit ?? Budget.MaxToolsPerAgent);
                 for (int attempt = 0; ; attempt++)
                 {
+                    var attemptLimit = TimeSpan.FromSeconds(Budget.AgentSeconds);
+                    var allowed = reserveTime > 0 ? Remaining - TimeSpan.FromSeconds(Budget.Seconds * reserveTime) : TimeSpan.MaxValue;
+                    if (allowed <= TimeSpan.Zero) throw new ReviewLimitException(OutOfTime);
+                    bool givesWay = allowed < attemptLimit;
+                    if (givesWay) attemptLimit = allowed;
                     if (!Claim(ref _agents, Budget.MaxAgents - Math.Clamp(reserveAgents, 0, Budget.MaxAgents)))
                         throw new ReviewLimitException(reserveAgents > 0 ? $"Agent call allowance reached ({reserveAgents} of {Budget.MaxAgents} reserved for later stages)." : $"Agent call limit reached ({Budget.MaxAgents}).");
                     Emit("agent", id);
                     Emit("role", $"{id}: {role} ({settings.Runtime}/{settings.Model}, effort {settings.Effort ?? "default"})");
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    var attemptLimit = TimeSpan.FromSeconds(Budget.AgentSeconds);
                     timeout.CancelAfter(attemptLimit);
                     var reads = new ConcurrentDictionary<string, bool>();
                     int remaining = Math.Min(allowance - used, Budget.MaxTools - Math.Max(0, reserveTools) - Volatile.Read(ref _calls));
@@ -222,6 +234,11 @@ public sealed class ReviewContext : IDisposable
                         return new AgentResult<T>(value, reads.Keys.Order().ToArray(), reads.Values.Any(v => v));
                     }
                     catch (JsonException e) when (attempt >= Options.Retries) { throw new AgentOutputException($"Invalid JSON result from '{id}'.", e); }
+                    catch (Exception e) when (!token.IsCancellationRequested && givesWay && timeout.IsCancellationRequested &&
+                        e is OperationCanceledException or TimeoutException)
+                    {
+                        throw new ReviewLimitException(OutOfTime);
+                    }
                     catch (Exception e) when (!token.IsCancellationRequested && attempt < Options.Retries && !inputOnly &&
                         available.Length > 0 && e is OperationCanceledException or TimeoutException)
                     {
@@ -253,11 +270,14 @@ public sealed class ReviewContext : IDisposable
         var tool = Allowed(role).FirstOrDefault(t => t.Name == name) ?? throw new InvalidOperationException($"Tool '{name}' unavailable to {role}.");
         if (input.ValueKind != JsonValueKind.Object || input.GetRawText().Length > Budget.MaxInputChars)
             throw new ArgumentException("Expected a bounded tool input object.");
-        if (!Claim(ref _calls, Budget.MaxTools - Math.Clamp(reserveTools, 0, Budget.MaxTools)))
-            throw new ReviewLimitException($"Tool call limit reached ({Budget.MaxTools} total, {reserveTools} reserved for later stages).");
-        Emit("tool", name);
         var id = ReviewJson.Hash(new { Subject.Snapshot, Header.ConfigurationId, name, input = ReviewJson.Canonical(input),
             nonce = tool.Cache ? null : Guid.NewGuid().ToString() });
+        // What is on file costs nothing. A resumed review may have no calls left,
+        // yet its saved steps only match if they get the context they had before.
+        if (!Claim(ref _calls, Budget.MaxTools - Math.Clamp(reserveTools, 0, Budget.MaxTools)))
+            return Run.Has("evidence/" + id) ? Run.GetEvidence(id) :
+                throw new ReviewLimitException($"Tool call limit reached ({Budget.MaxTools} total, {reserveTools} reserved for later stages).");
+        Emit("tool", name);
         if (Run.Has("evidence/" + id)) return Run.GetEvidence(id);
         var task = _pending.GetOrAdd(id, _ => new(() => CaptureAsync(id, tool, input.Clone(), assignment ?? role, ct)));
         try { return await task.Value.WaitAsync(ct); }
