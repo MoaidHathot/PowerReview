@@ -9,7 +9,6 @@ public sealed partial class StudioDesk
     private static bool Flag(JsonElement args, string key) => args.TryGetProperty(key, out var b) && b.ValueKind == JsonValueKind.True;
     private static T Value<T>(JsonElement args, string key) => ReviewJson.Read<T>(args.GetProperty(key).GetRawText());
     private static long Revision(JsonElement p) => p.GetProperty("revision").GetInt64();
-    private static string TurnKey(string url, string topic) => url + "|" + ReviewJson.Hash(topic);
 
     private void RequirePublicationTarget(string url)
     {
@@ -34,6 +33,7 @@ public sealed partial class StudioDesk
                 _files.Set(Value<Preferences>(p, "settings"), p.TryGetProperty("defaults", out var defaults) && defaults.ValueKind != JsonValueKind.Null
                     ? Value<Defaults>(p, "defaults") : null);
                 _queue.Pump();
+                PumpQuestions();
                 return await InitAsync();
             case "connect": return await ProbeAsync(Id(), Flag(p,"interactive"), ct);
             case "connection_checks": return await ConnectionsAsync(Preview(p.Optional("url"),p.Optional("profile")).Profile, ct);
@@ -127,12 +127,18 @@ public sealed partial class StudioDesk
             case "report": return ReportFor(Url(), Id());
             case "evidence": return EvidenceFor(Url(), Id(), p.Optional("finding"), p.Optional("evidence"));
             case "rate": return RunFor(Url(), Id()).Rate(p.Required("finding"), Value<RatingKind>(p, "rating"), note: p.Optional("note"));
-            case "conversation": return _files.Conversation(Url(), Topic());
-            case "chat_state": return new { responding = _turns.ContainsKey(TurnKey(Url(), Topic())), messages = _files.Conversation(Url(), Topic()) };
-            case "chat": return await ChatAsync(Url(), p, ct);
-            case "stop":
-                if (_turns.TryGetValue(TurnKey(Url(), Topic()), out var cts)) await cts.CancelAsync();
-                return true;
+            case "questions": return Questions(p.TryGetProperty("urls", out var asked) ? Value<string[]>(p, "urls") : []);
+            case "conversation": return Conversation(Url(), Topic());
+            case "conversation_seen": return SeenConversation(Url(), Topic());
+            case "ask":
+                Ask(Url(), p);
+                return Conversation(Url(), Topic());
+            case "stop": return StopAsking(Url(), Topic(), p.Optional("id"));
+            // For automation that waits for the answer.
+            case "chat":
+                var reason = await Ask(Url(), p).Done.Task.WaitAsync(ct);
+                SeenConversation(Url(), Topic());
+                return reason == null ? _files.Conversation(Url(), Topic()) : throw new InvalidOperationException(reason);
             default: throw new ArgumentException("Unknown Studio operation: " + method);
         }
     }

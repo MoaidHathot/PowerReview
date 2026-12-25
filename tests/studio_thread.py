@@ -10,7 +10,7 @@ from functools import partial
 from studio_contract import browser, CAPTURES, Desk, seed_azure
 
 # Holds the next question back until the test lets it go.
-HOLD='''()=>{const send=window.studioTest;window.studioTest=m=>m.method==='chat'?new Promise(done=>window.release=()=>{
+HOLD='''()=>{const send=window.studioTest;window.studioTest=m=>m.method==='ask'?new Promise(done=>window.release=()=>{
 window.studioTest=send;done(send(m))}):send(m)}'''
 
 
@@ -37,34 +37,36 @@ def exercise(work, page, click, screen):
     panel.get_by_role('button',name='Reply 1').click()
     assert 'Confirm permissions too.' in panel.locator('blockquote').inner_text()
     panel.locator('summary').click()
-    page.get_by_label('C# checks').select_option('test')
+    page.get_by_label('Checks').select_option('test')
     page.locator('.prompt textarea').fill('Check discussion with a reply in focus')
     page.locator('.prompt textarea').press('Enter')
     page.get_by_text('Checked the reply and the original concern on v10',exact=True).wait_for(timeout=20000)
-    page.get_by_text('No C# experiment was recorded for this answer.',exact=True).wait_for()
-    assert page.get_by_label('C# checks').input_value()=='auto'
+    page.get_by_text('No check was recorded for this answer.',exact=True).wait_for()
+    assert page.get_by_label('Checks').input_value()=='auto'
     # A question that fails keeps its place: one copy on screen, one on disk, and one click asks it again.
     # Whatever was typed meanwhile stays in the box.
     box=page.locator('.prompt textarea');retry=page.locator('.unanswered');again=retry.get_by_role('button',name='Try again')
     mine=page.locator('.message.me',has_text='Check discussion again');answers=page.get_by_text('Checked the reply and the original concern on v10',exact=True)
     (work/'unavailable').touch()
     page.evaluate(HOLD);box.fill('Check discussion again');box.press('Enter')
-    page.get_by_text('Investigating…',exact=True).wait_for()
-    assert not retry.count()
+    assert not mine.count() and page.get_by_title('Send').is_disabled()
     box.fill('And one more thing');page.evaluate('release()')
     retry.get_by_text('Agent closed without a result.',exact=False).wait_for()
     assert box.input_value()=='And one more thing' and mine.count()==1
     screen('ask-failed')
-    # The same after coming back to it later.
+    # The same after coming back to it later, along with what was being written.
     page.get_by_title('Back to discussions').click()
     card.get_by_role('button',name='Ask about thread').click()
-    retry.get_by_text('No answer to this yet.',exact=False).wait_for()
-    assert not box.input_value() and mine.count()==1
-    again.click();retry.get_by_text('Agent closed without a result.',exact=False).wait_for()
-    assert box.input_value()=='Check discussion again' and mine.count()==1
+    retry.get_by_text('Agent closed without a result.',exact=False).wait_for()
+    assert box.input_value()=='And one more thing' and mine.count()==1
+    again.click();page.locator('.message.pending').wait_for()
+    assert not retry.count(),'While it is asked again, the failure is history'
+    retry.get_by_text('Agent closed without a result.',exact=False).wait_for()
+    assert box.input_value()=='And one more thing' and mine.count()==1
     (work/'unavailable').unlink();again.click()
     answers.nth(1).wait_for(timeout=20000)
-    assert mine.count()==1 and not retry.count() and not box.input_value()
+    assert mine.count()==1 and not retry.count() and box.input_value()=='And one more thing'
+    box.fill('')
     page.get_by_title('Back to discussions').click()
     card.get_by_role('button',name='Ask about reply').first.click()
     panel.get_by_text('Reply in focus',exact=True).wait_for()
@@ -97,7 +99,7 @@ def main():
             reply.update(body='Confirm permissions too.',parent_comment_id=1)
             thread['comments'].extend([dict(reply,id=3,body='removed message',is_deleted=True),dict(reply,id=4,body='Yes, the role comes first now.')])
             path.write_text(json.dumps(s));browser(d,url,None,CAPTURES,scenario=partial(exercise,work))
-            saved=d.request('chat_state',url=url,topic='thread:12')
+            saved=d.request('conversation',url=url,topic='thread:12')
             assert [m['speaker'] for m in saved['messages']]==['You','PowerReviewer']*2 and not saved['responding'],saved
             # Stop reaches a hanging answer, and says so in our words instead of .NET's.
             (work/'block').touch();calls=(work/'calls.txt').read_text()

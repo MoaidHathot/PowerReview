@@ -234,7 +234,7 @@
   background: var(--need);
   color: var(--on-colour);
 }
-.head-strip :is(.ai-status, .signoff) {
+.head-strip .signoff {
   flex: none;
   gap: 11px;
   padding: 0 14px 0 11px;
@@ -245,7 +245,7 @@
     inset 0 1px 0 var(--shine),
     var(--rest);
 }
-.head-strip :is(.ai-status, .signoff):hover {
+.head-strip .signoff:hover {
   border-color: var(--mute);
 }
 .head-strip .face .stamp {
@@ -3119,6 +3119,9 @@ html[data-resizing] .editor-host {
   border: 1px solid var(--line);
   overflow-wrap: normal;
   text-align: left;
+}
+.exhibit .number {
+  text-align: right;
 }
 .markdown th,
 .exhibit th {

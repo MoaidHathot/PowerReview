@@ -25,7 +25,6 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private readonly ReviewQueue _queue;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _opening = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string,(DateTimeOffset Threads,DateTimeOffset Metadata)> _activity = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, CancellationTokenSource> _turns = [];
     private readonly Lock _documents = new();
     private readonly SemaphoreSlim _refresh = new(1);
     private int _statusOffset;
@@ -36,7 +35,8 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private PowerReviewConfig Platform => _files.Platform;
     private Preferences Settings => _files.Settings;
     public string Theme => Settings.Theme;
-    public bool Busy => _queue.Items.Any(i => i.State == "running") || !_turns.IsEmpty;
+    private bool Reviewing => _queue.Items.Any(i => i.State == "running");
+    public bool Busy => Reviewing || Answering;
     public StudioDesk(StudioFiles files)
     {
         _files = files;
@@ -97,11 +97,11 @@ public sealed partial class StudioDesk : IAsyncDisposable
         var experiments = p.Experiments;
         var roles = (experiments?.Roles ?? ["investigator", "verifier", "whole", "ask", "followup"])
             .Where(role => (p.Agents?.GetValueOrDefault(role) ?? agent).Tools is not { } tools || tools.Contains("experiment")).ToArray();
-        var scratch = roles.Length > 0 && experiments?.ScratchRecipes?.ContainsKey("csharp")==true;
+        var checks = roles.Length > 0 ? ChecksOf(p) : [];
         var connections = (p.OpenCodeServers ?? Settings.Connections).Intersect(Settings.Connections).ToArray();
         return new { settings.Name, settings.Rules, agents = (p.Agents ?? []).Keys.ToArray(),
             planning = p.Strategy!.Planning, p.Strategy.Depth, p.Strategy.MinimumSeverity, p.Strategy.MinimumConfidence,
-            experiments = experiments != null, scratchCsharp = scratch, sdkAvailable = ReviewPolicy.HasCsharpSdk,
+            experiments = experiments != null, checks,
             experimentRoles = roles,
             projectTests = !article && experiments?.Recipes?.Count>0, connections,
             agent.Model, agent.Effort, agent.Runtime, budget.Seconds, budget.AgentSeconds, budget.Parallelism,budget.MaxAgents,budget.MaxTools,budget.MaxExperiments,
@@ -128,7 +128,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
             var removed = new List<DiscoveryEvent>();
             var warnings = new List<string>();
             using var background = AzureTraffic.DiscoveryScope();
-            if (automatic && (Busy || DateTimeOffset.UtcNow - _lastDiscovery < TimeSpan.FromMinutes(1))) refresh = false;
+            if (automatic && (Reviewing || DateTimeOffset.UtcNow - _lastDiscovery < TimeSpan.FromMinutes(1))) refresh = false;
             if (refresh && AzureTraffic.Snapshot().PausedUntil is { } until)
             {
                 warnings.Add($"Azure DevOps is limiting requests. Showing cached results; background reads paused until {until.LocalDateTime:T}.");
@@ -457,9 +457,8 @@ public sealed partial class StudioDesk : IAsyncDisposable
         try
         {
             if (_queue.Items.Any(i => SameSubject(i.Assignment.Address, url) && i.State is "queued" or "running") ||
-                StoredReviews().Any(r => SameSubject(r.Address, url) && r.Run.Running) ||
-                _turns.Keys.Any(key => key.StartsWith(url + "|", StringComparison.Ordinal)))
-                throw new InvalidOperationException("Finish or cancel the active review or chat before discarding it.");
+                StoredReviews().Any(r => SameSubject(r.Address, url) && r.Run.Running) || Discussing(url))
+                throw new InvalidOperationException("Finish or cancel the active review or question before discarding it.");
             var s = Session(url);
             if (expected != null && expected != s.Revision) throw new InvalidOperationException("Session changed. Refresh before discarding it.");
             if (s.DraftOperations.Values.Any(op => op.SubmissionInProgress) || s.FixWorktree != null)
@@ -485,7 +484,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var entry in _turns.Values) await entry.CancelAsync();
+        await StopQuestionsAsync();
         await _queue.DisposeAsync();
         _pr.Dispose();
     }

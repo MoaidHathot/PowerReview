@@ -14,6 +14,8 @@ import {
 import { active, ago, api, pretty, readable, report, subjectKey, type Job } from './api'
 import { Panel } from './menu'
 import { Elapsed, JobLinks, jobTitle, when, type OpenJob } from './progress'
+import { AiWorking } from './glyphs'
+import { TalkList, tally, type Questions, type Talk } from './questions'
 import { Empty } from './ui'
 
 export type RunActions = {
@@ -224,13 +226,47 @@ export function RunsPage({
 
 /** The title bar's AI indicator. Its panel opens over whatever you are reading,
  * so checking on a review never costs you the pull request on screen. */
-export function RunsTray({ jobs, actions, all }: { jobs: Job[]; actions: RunActions; all: () => void }) {
+export function RunsTray({
+  jobs,
+  actions,
+  all,
+  questions,
+  converse,
+}: {
+  jobs: Job[]
+  actions: RunActions
+  all: () => void
+  questions: Questions
+  converse: (talk: Talk) => void
+}) {
   const owner = useRef<HTMLButtonElement>(null)
   const [open, set] = useState(false)
   const working = jobs.filter((j) => j.state === 'running'),
     queued = jobs.filter((j) => j.state === 'queued').length,
     ready = jobs.filter((j) => j.ready && !active(j)).length
-  const lead = working[0]?.progress
+  const lead = working[0]?.progress,
+    asked = tally(questions.talks),
+    answered = asked.answered.length,
+    failed = asked.failed.length
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`
+  // First what is going on, then what came of it.
+  const standing =
+    working.length && asked.open
+      ? `${count(working.length, 'AI review')} · ${count(asked.open, 'question')}`
+      : working.length
+        ? `${count(working.length, 'AI review')} running${working.length === 1 && lead?.planned ? ` · ${lead.completed} of ${lead.planned}` : ''}`
+        : asked.open
+          ? `Answering ${count(asked.open, 'question')}`
+          : queued
+            ? `${queued} queued`
+            : [
+                ready && count(ready, 'AI result') + (answered || failed ? '' : ' ready'),
+                answered
+                  ? count(answered, 'new answer')
+                  : failed && `${count(failed, 'question')} without an answer`,
+              ]
+                .filter(Boolean)
+                .join(' · ') || 'AI reviews'
   const close = () => set(false)
   const through: RunActions = {
     ...actions,
@@ -248,24 +284,34 @@ export function RunsTray({ jobs, actions, all }: { jobs: Job[]; actions: RunActi
     <>
       <button
         ref={owner}
-        className={'queue-counter' + (working.length ? ' running' : ready ? ' ready' : '')}
+        className={
+          'queue-counter' +
+          (working.length || asked.open ? ' running' : ready || answered || failed ? ' ready' : '')
+        }
         aria-expanded={open}
-        title="AI reviews"
+        title="AI reviews and your questions"
         onClick={() => set(!open)}
       >
-        {working.length ? <LoaderCircle className="spin" /> : <Layers />}
-        <span>
-          {working.length
-            ? `${working.length} AI ${working.length === 1 ? 'review' : 'reviews'} running${working.length === 1 && lead?.planned ? ` · ${lead.completed} of ${lead.planned}` : ''}`
-            : queued
-              ? `${queued} queued`
-              : ready
-                ? `${ready} AI ${ready === 1 ? 'result' : 'results'} ready`
-                : 'AI reviews'}
-        </span>
+        {working.length || asked.open ? <AiWorking size={16} /> : <Layers />}
+        <span>{standing}</span>
       </button>
       {open && (
         <Panel anchor={owner} close={close} label="AI reviews" className="tray" align="end">
+          {!!asked.news.length && (
+            <>
+              <h3>Your questions</h3>
+              <TalkList
+                talks={asked.news}
+                about
+                refresh={questions.refresh}
+                open={(t) => {
+                  close()
+                  converse(t)
+                }}
+              />
+              <h3>AI reviews</h3>
+            </>
+          )}
           {recent.map((job) => (
             <RunRow key={job.id} job={job} actions={through} compact />
           ))}

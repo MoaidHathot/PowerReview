@@ -1,246 +1,64 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  ArrowUp,
   ArrowLeft,
+  ArrowUp,
   Check,
-  Sparkles,
-  Link,
-  ExternalLink,
-  Square,
-  LoaderCircle,
-  Wand2,
-  FileCode,
   FlaskConical,
+  Layers,
+  Link,
   RotateCcw,
+  Sparkles,
+  Square,
+  Wand2,
+  X,
 } from './icons'
 import {
   api,
-  report,
-  pretty,
   nameOf,
-  external,
+  pretty,
+  report,
+  useInputs,
   useLoad,
   type Chat,
+  type Profile,
   type Setup,
   type View,
-  type Profile,
 } from './api'
-import { Face } from './people'
-import { Empty, Loading, Modal } from './ui'
-import { AuthorFace } from './annotations'
+import { AuthorFace, lines } from './annotations'
 import { plain } from './changes'
-import { Markdown } from './markdown'
-import { EvidenceCode } from './snippets'
-import { speakerOf } from './speakers'
 import type { Write } from './discussions'
+import { checkName, Exhibit, outcomeOf, type Proof, type Trial } from './evidence'
+import { AiWorking } from './glyphs'
+import { Markdown } from './markdown'
+import { Panel } from './menu'
+import { Face } from './people'
+import { TalkList, Timer, type Questions, type Talk } from './questions'
+import { speakerOf } from './speakers'
+import { Empty, Modal } from './ui'
 
-function Exhibit({ data }: { data: any }) {
-  const values = data.rows.map((r: any) => parseFloat(r[1]))
-  const max = Math.max(...values.filter(Number.isFinite).map(Math.abs), 1)
-  return (
-    <figure className="exhibit">
-      <figcaption>{data.title}</figcaption>
-      {data.kind === 'bar' && values.every(Number.isFinite) && (
-        <div className="bars">
-          {data.rows.map((row: any, i: number) => (
-            <div key={i}>
-              <span>{row[0]}</span>
-              <div>
-                <i style={{ width: (Math.abs(values[i]) / max) * 100 + '%' }} />
-              </div>
-              <b>{row[1]}</b>
-            </div>
-          ))}
-        </div>
-      )}
-      <table>
-        <thead>
-          <tr>
-            {data.columns.map((c: string, i: number) => (
-              <th key={i}>{c}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {data.rows.map((r: any, i: number) => (
-            <tr key={i}>
-              {r.map((v: string, j: number) => (
-                <td key={j}>{v}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </figure>
-  )
+type Message = {
+  id: string
+  speaker: string
+  text: string
+  at: string
+  run?: string
+  answer?: any
+  trials?: Trial[]
+  csharp_requested?: boolean
+  error?: string
 }
+/** What was said, and which questions are still on their way. */
+type Conversation = { messages: Message[]; turns: { id: string; step: string; started?: string }[] }
 
-function EvidenceEntry({ item, locator }: { item: any; locator?: string }) {
-  const result = item.result,
-    content = result.content
-  let structured: any
-  try {
-    structured = JSON.parse(content)
-  } catch {}
-  const urls = Array.from(
-    new Set<string>(
-      [result.source, content, item.input?.url, item.input?.arguments?.source]
-        .filter(Boolean)
-        .flatMap((s) => String(s).match(/https?:\/\/[^\s"<>\\)\]]+/g) || []),
-    ),
-  )
-  const excerpt = structured?.text || structured?.content || structured?.transcript || content
-  const snippet = typeof excerpt === 'string' ? excerpt : JSON.stringify(excerpt, null, 2)
-  const where = locator || item.input?.query || item.input?.heading || item.input?.arguments?.at
-  const quote = String(where || '').match(/[“"]([^”"]+)[”"]/)?.[1] || String(where || '')
-  const offset = quote ? snippet.toLowerCase().indexOf(quote.toLowerCase()) : -1
-  function jump(url: string) {
-    if (offset >= 0 && !url.includes('#') && url === structured?.url)
-      return external(url + '#:~:text=' + encodeURIComponent(quote))
-    const time = String(where || '').match(/\b(?:(\d+):)?(\d{1,2}):(\d{2})\b/)
-    if (time && /^https?:\/\/(?:www\.)?(?:youtu\.be|youtube\.com)\//i.test(url)) {
-      const u = new URL(url)
-      u.searchParams.set('t', String(Number(time[1] || 0) * 3600 + Number(time[2]) * 60 + Number(time[3])))
-      return external(u.href)
-    }
-    return external(url)
-  }
-  const rows = Array.isArray(structured) ? structured : structured?.rows
-  const columns =
-    Array.isArray(rows) && rows[0] && typeof rows[0] === 'object' ? Object.keys(rows[0]).slice(0, 8) : []
+/** How lists name a conversation once its comment is no longer in front of the reader. */
+export function talkName(chat: Pick<Chat, 'topic' | 'title' | 'comment' | 'anchor'>) {
+  const c = chat.comment,
+    at = c?.file ? c : chat.anchor?.file ? chat.anchor : undefined
+  const place = at && [nameOf(at.file!), lines(at)].filter(Boolean).join(' ')
+  if (chat.topic === 'review') return 'The whole review'
+  const who = c && (c.author === 'You' ? 'your comment' : `${c.author}’s comment`)
   return (
-    <div className="proof-card">
-      <div className="byline">
-        <Link />
-        <b>{result.source}</b>
-        {result.private && <span className="badge">Private</span>}
-      </div>
-      <small>
-        {item.tool} · {item.assignment} · {new Date(item.observed_at).toLocaleString()}
-      </small>
-      {where && <p className="locator">Look for: {String(where)}</p>}
-      {urls
-        .slice(0, 12)
-        .filter((url) => !result.assets?.some((a: any) => a.url === url))
-        .map((url) => (
-          <button key={url} className="text-btn url" onClick={() => jump(url)}>
-            <ExternalLink />
-            {url}
-          </button>
-        ))}
-      {result.assets?.map((asset: any, i: number) => (
-        <figure key={i}>
-          {asset.kind === 'image' && asset.data && /^image\/(png|jpeg|webp)$/.test(asset.mime_type) && (
-            <img src={`data:${asset.mime_type};base64,${asset.data}`} alt={asset.title} />
-          )}
-          {asset.url && /^https?:/i.test(asset.url) && (
-            <button className="text-btn url" title={asset.url} onClick={() => jump(asset.url)}>
-              <ExternalLink />
-              {asset.title}
-            </button>
-          )}
-          <figcaption>{asset.locator || asset.url || asset.title}</figcaption>
-        </figure>
-      ))}
-      {Array.isArray(structured?.measurements) &&
-        structured.measurements.every((m: any) => m && typeof m.elapsed_ms === 'number') && (
-          <Exhibit
-            data={{
-              title: String(structured.hypothesis || 'Measurements'),
-              kind: 'bar',
-              columns: ['Variant', 'Process ms', 'Exit code'],
-              rows: structured.measurements.map((m: any) => [
-                String(m.variant),
-                m.elapsed_ms,
-                String(m.exit_code),
-              ]),
-            }}
-          />
-        )}
-      {columns.length > 0 && (
-        <Exhibit
-          data={{
-            title: 'Observed data',
-            columns,
-            rows: rows.slice(0, 50).map((r: any) => columns.map((c) => String(r?.[c] ?? ''))),
-          }}
-        />
-      )}
-      <pre>
-        {offset >= 0 ? (
-          <>
-            {snippet.slice(0, offset)}
-            <mark
-              ref={(el) => {
-                if (el) el.parentElement!.scrollTop = el.offsetTop - el.parentElement!.offsetTop - 60
-              }}
-            >
-              {snippet.slice(offset, offset + quote.length)}
-            </mark>
-            {snippet.slice(offset + quote.length)}
-          </>
-        ) : (
-          snippet
-        )}
-      </pre>
-    </div>
-  )
-}
-
-export type Proof = { run: string; finding?: string; evidence?: string; locator?: string }
-export function ProofDialog({ url, item, close }: { url: string; item: Proof; close: () => void }) {
-  const { value, error } = useLoad<any>(
-    () => api('evidence', { url, id: item.run, finding: item.finding, evidence: item.evidence }),
-    [url, item],
-  )
-  return (
-    <Modal title="Evidence trail" close={close} wide>
-      {error ? (
-        <div className="warning">{error}</div>
-      ) : !value ? (
-        <Loading />
-      ) : (
-        <>
-          {value.issue && (
-            <>
-              <h3>{value.issue.concern.title}</h3>
-              <Markdown source={value.issue.reason} />
-              <p className="hint">
-                {pretty(value.issue.state)} · {Math.round(value.issue.confidence * 100)}% model confidence ·{' '}
-                {value.observations?.length} observation{value.observations?.length === 1 ? '' : 's'}
-              </p>
-            </>
-          )}
-          {value.parts?.map((p: any) => (
-            <div key={p.id} className="proof-card">
-              <b>
-                <FileCode /> {p.location.resource}:{p.location.start}–{p.location.end}
-              </b>
-              {item.locator && <p className="locator">Look for: {item.locator}</p>}
-              {value.issue?.concern?.citations
-                ?.filter((c: any) => c.evidence === p.id)
-                .map((c: any, j: number) => (
-                  <p className="locator" key={j}>
-                    {c.label} · {c.locator}
-                  </p>
-                ))}
-              <EvidenceCode text={p.text} file={p.location.resource} />
-            </div>
-          ))}
-          {value.issue?.concern?.exhibits?.map((v: any, i: number) => <Exhibit key={i} data={v} />)}
-          {value.evidence?.map((e: any) => (
-            <EvidenceEntry
-              item={e}
-              key={e.id}
-              locator={
-                item.locator || value.issue?.concern?.citations?.find((c: any) => c.evidence === e.id)?.locator
-              }
-            />
-          ))}
-          {!value.parts?.length && !value.evidence?.length && <small>No supporting material attached.</small>}
-        </>
-      )}
-    </Modal>
+    [who ? who[0].toUpperCase() + who.slice(1) : undefined, place].filter(Boolean).join(' · ') || chat.title
   )
 }
 
@@ -253,6 +71,10 @@ export function Assistant({
   proof,
   view,
   iteration,
+  questions,
+  others,
+  name,
+  converse,
 }: {
   url: string
   setup: Setup
@@ -262,16 +84,22 @@ export function Assistant({
   proof: (p: Proof) => void
   view: View
   iteration: string
+  questions: Questions
+  /** Every conversation in this review. */
+  others: Talk[]
+  name: (talk: Talk) => string
+  converse: (talk: Talk) => void
 }) {
-  const [messages, setMessages] = useState<any[]>([]),
-    [input, set] = useState(chat.prompt || ''),
-    [busy, wait] = useState(false),
-    [error, fail] = useState('')
+  const [conversation, set] = useState<Conversation>(),
+    [input, type] = useState(() => questions.draft(url, chat.topic)),
+    [sending, send] = useState(false)
   const [profile, profileSet] = useState(''),
     [agent, agentSet] = useState(chat.role || ''),
     [preview, change] = useState<string>()
   const scroller = useRef<HTMLDivElement>(null),
-    box = useRef<HTMLTextAreaElement>(null)
+    box = useRef<HTMLTextAreaElement>(null),
+    switcher = useRef<HTMLButtonElement>(null)
+  const [switching, show] = useState(false)
   const c = chat.comment
   const discussion =
     c?.kind === 'thread'
@@ -296,30 +124,31 @@ export function Assistant({
     (r) => r !== 'default',
   )
   const actor = agent === 'origin' ? original?.roles?.[0] || 'ask' : agent || 'ask'
-  const canTest = selected?.scratch_csharp && selected.experiment_roles.includes(actor)
+  const checks = selected?.experiment_roles.includes(actor) ? (selected.checks ?? []) : []
   const topic = chat.topic
-  const last = messages.at(-1)
-  const unanswered: string = !busy && last?.speaker === 'You' ? last.text : ''
-  const currentTurn = useRef(0)
+  const talk = questions.find(url, topic)
+  useEffect(() => questions.keep(url, topic, input), [url, topic, input])
+  const { messages = [], turns = [] } = conversation ?? {}
+  // The shared list notices every change. What was said is only read again then.
+  useInputs(
+    (current) => {
+      api<Conversation>('conversation', { url, topic })
+        .then((v) => current() && set(v))
+        .catch(report)
+    },
+    [url, topic, talk?.at, talk?.answers, talk?.error, talk?.state, talk?.started, talk?.waiting],
+  )
   useEffect(() => {
-    const token = currentTurn.current
-    let live = true,
-      timer: number | undefined
-    async function restore() {
-      const state = await api('chat_state', { url, topic })
-      if (!live || currentTurn.current !== token) return
-      setMessages(state.messages)
-      wait(state.responding)
-      if (state.responding) timer = window.setTimeout(() => restore().catch(report), 1400)
-    }
-    void restore().catch(report)
     box.current?.focus()
+    const read = () => questions.read(url, topic)
+    read()
+    window.addEventListener('focus', read)
     return () => {
-      live = false
-      clearTimeout(timer)
+      window.removeEventListener('focus', read)
+      questions.read()
     }
   }, [url, topic])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = scroller.current
     if (!node) return
     let pinned = true
@@ -340,49 +169,64 @@ export function Assistant({
       observer.disconnect()
       node.removeEventListener('scroll', scroll)
     }
-  }, [messages, busy])
-  async function send(text = input) {
-    const question = text.trim()
-    if (!question || busy || missing || codeChanged) return
-    currentTurn.current++
-    fail('')
-    // Asking again must not wipe something else that is being written.
-    set((draft) => (draft.trim() === question ? '' : draft))
-    wait(true)
-    if (question !== unanswered) setMessages((m) => [...m, { speaker: 'You', text: question }])
+  }, [messages, turns.length])
+  async function ask(again?: Message) {
+    const question = (again?.text ?? input).trim()
+    if (!question || sending || missing || codeChanged) return
+    send(true)
     try {
-      const result = await api('chat', {
-        url,
-        topic,
-        question,
-        profile: profile || undefined,
-        agent: agent || undefined,
-        selection: chat.anchor && {
-          resource: chat.anchor.file,
-          start: chat.anchor.start,
-          end: chat.anchor.end,
-          aspect: chat.anchor.side,
-        },
-        text: chat.anchor?.text,
-        run: discussion ? undefined : c?.run,
-        finding: discussion ? undefined : c?.finding,
-        focus_comment: discussion ? (focusId ?? 0) : undefined,
-        request_csharp: !!canTest && trial === 'test',
-        disable_csharp: trial === 'off',
-        from: chat.basis,
-        to: chat.destination,
-        source: chat.commit,
-        iteration,
-      })
-      setMessages(result)
+      set(
+        await api<Conversation>('ask', {
+          url,
+          topic,
+          question,
+          again: again?.id,
+          title: talkName(chat),
+          place: {
+            title: chat.title,
+            anchor: chat.anchor,
+            role: chat.role,
+            parent: focusId,
+            commit: chat.commit,
+            basis: chat.basis,
+            destination: chat.destination,
+            historical: chat.historical,
+            version: view.session.iteration.id || undefined,
+            run: c?.run ?? chat.run,
+            finding: c?.finding ?? chat.finding,
+          },
+          profile: profile || undefined,
+          agent: agent || undefined,
+          selection: chat.anchor && {
+            resource: chat.anchor.file,
+            start: chat.anchor.start,
+            end: chat.anchor.end,
+            aspect: chat.anchor.side,
+          },
+          text: chat.anchor?.text,
+          run: discussion ? undefined : (c?.run ?? chat.run),
+          finding: discussion ? undefined : (c?.finding ?? chat.finding),
+          focus_comment: discussion ? (focusId ?? 0) : undefined,
+          request_check: !!checks.length && trial === 'test',
+          disable_checks: trial === 'off',
+          from: chat.basis,
+          to: chat.destination,
+          source: chat.commit,
+          iteration,
+        }),
+      )
+      // Asking again leaves whatever is being written alone.
+      type((draft) => (draft.trim() === question ? '' : draft))
       if (trial === 'test') setTrial('auto')
-    } catch (e: any) {
-      fail(e.message)
-      set((draft) => draft || question)
+      await questions.refresh()
+    } catch (e) {
+      report(e)
     } finally {
-      wait(false)
+      send(false)
     }
   }
+  const stop = (id: string) =>
+    api<Conversation>('stop', { url, topic, id }).then(set).then(questions.refresh).catch(report)
   async function apply() {
     if (c?.kind === 'draft' && c.status === 'draft' && c.raw.body) {
       if (await write('edit', { id: c.id, body: preview })) change(undefined)
@@ -402,6 +246,51 @@ export function Assistant({
     )
       change(undefined)
   }
+  /** Where a question stands. An answer always follows its own question. */
+  function afterwards(m: Message, i: number) {
+    if (m.speaker !== 'You') return null
+    const turn = turns.find((t) => t.id === m.id)
+    if (turn?.started)
+      return (
+        <div className="message pending" role="status">
+          <div className="byline">
+            <span className="face" data-kind="ai" style={{ width: 22, height: 22 }}>
+              <AiWorking size={14} />
+            </span>
+            <b>{(talk?.state === 'working' && talk.step) || turn.step}</b>
+            <Timer since={turn.started} />
+            <span className="grow" />
+            <button className="small" onClick={() => stop(m.id)}>
+              <Square />
+              Stop
+            </button>
+          </div>
+        </div>
+      )
+    if (turn)
+      return (
+        <div className="in-line">
+          {turns.some((t) => t.started) ? 'Next in line' : 'Waits for a free agent'}
+          <button className="text-btn" onClick={() => stop(m.id)}>
+            <X />
+            Take it back
+          </button>
+        </div>
+      )
+    const next = messages[i + 1]
+    if ((next && next.speaker !== 'You') || (next && !m.error)) return null
+    return (
+      <div className="warning unanswered">
+        {m.error || 'No answer to this yet.'}
+        <button className="outline" disabled={sending || missing || codeChanged} onClick={() => ask(m)}>
+          <RotateCcw />
+          Try again
+        </button>
+      </div>
+    )
+  }
+  const rest = others.filter((t) => t.topic !== topic),
+    news = rest.filter((t) => t.state || t.unseen).length
   return (
     <div className="assistant">
       <div className="section-heading">
@@ -410,7 +299,33 @@ export function Assistant({
         </button>
         <b>Private conversation</b>
         <span className="grow" />
-        <Sparkles className="purple" />
+        {!!rest.length && (
+          <button
+            ref={switcher}
+            className="text-btn switcher"
+            data-news={news > 0 || undefined}
+            aria-expanded={switching}
+            title="Your other conversations in this review"
+            onClick={() => show(!switching)}
+          >
+            <Layers />
+            {rest.length} {rest.length === 1 ? 'other' : 'others'}
+          </button>
+        )}
+        {switching && (
+          <Panel anchor={switcher} close={() => show(false)} label="Conversations" className="tray" align="end">
+            <TalkList
+              talks={others}
+              current={topic}
+              name={name}
+              refresh={questions.refresh}
+              open={(t) => {
+                show(false)
+                if (t.topic !== topic) converse(t)
+              }}
+            />
+          </Panel>
+        )}
       </div>
       <div className="chat-focus">
         {discussion ? (
@@ -484,7 +399,7 @@ export function Assistant({
             {missing ? 'The selected message is no longer available.' : 'The displayed code changed.'} Reopen
             the discussion to ask with fresh context.
           </div>
-        ) : discussion && !messages.length ? (
+        ) : !conversation ? null : discussion && !messages.length ? (
           <div className="question-ideas">
             <small>Start with a question</small>
             {[
@@ -497,7 +412,7 @@ export function Assistant({
                 <button
                   key={idea}
                   onClick={() => {
-                    set(
+                    type(
                       i === 0
                         ? 'Check the original concern against the replies and this version of the code. What is fixed, what remains, and what evidence supports that?'
                         : idea,
@@ -512,82 +427,90 @@ export function Assistant({
         ) : (
           !messages.length && (
             <Empty icon={Sparkles} title="A second pair of eyes.">
-              Ask about a decision, request another pass or have an agent try an experiment. The conversation
-              stays here.
+              Ask about a decision, request another pass or have an agent try an experiment. Keep reading
+              meanwhile: the answer finds you.
             </Empty>
           )
         )}
-        {messages.map((m, i) => (
-          <div key={m.id || i} className={'message ' + (m.speaker === 'You' ? 'me' : '')}>
-            <div className="byline">
-              {m.speaker === 'You' ? (
-                <Face size={22} name={me?.display_name || 'You'} id={me?.id} org={org} />
-              ) : (
-                <Face size={22} kind="ai" name={m.speaker} />
-              )}
-              <b>{m.speaker}</b>
-              <small>
-                {m.at && new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-              </small>
-            </div>
-            <Markdown source={m.text} />
-            {m.trials?.map((check: any) => (
-              <button
-                className="trial-receipt"
-                key={check.evidence}
-                onClick={() => proof({ run: m.run, evidence: check.evidence })}
-              >
-                <FlaskConical />
-                {check.recipe === 'scratch:csharp' ? 'C# check' : check.recipe} ·{' '}
-                {check.succeeded === true
-                  ? 'Ran successfully'
-                  : check.succeeded === false
-                    ? 'Failed'
-                    : 'Inspect output'}{' '}
-                · Evidence
-              </button>
-            ))}
-            {m.csharp_requested && !m.trials?.some((check: any) => check.recipe === 'scratch:csharp') && (
-              <small className="red">No C# experiment was recorded for this answer.</small>
-            )}
-            {m.answer?.contributors?.length > 1 && <small>Consulted {m.answer.contributors.join(', ')}</small>}
-            {m.answer?.exhibits?.map((ex: any, j: number) => <Exhibit key={j} data={ex} />)}
-            <div className="cite-list">
-              {m.answer?.citations?.map((ref: any, j: number) => (
-                <button
-                  key={j}
-                  className="citation"
-                  title={ref.label}
-                  onClick={() => proof({ run: m.run, evidence: ref.evidence, locator: ref.locator })}
-                >
-                  <Link />
-                  {ref.label}
-                </button>
-              ))}
-            </div>
-            {m.answer?.proposed_body && (
-              <button className="outline" onClick={() => change(m.answer.proposed_body)}>
-                <Wand2 />
-                Preview wording
-              </button>
-            )}
-          </div>
-        ))}
-        {busy && (
-          <div className="loading">
-            <LoaderCircle className="spin" />
-            Investigating…
-          </div>
-        )}
-        {unanswered && (
-          <div className="warning unanswered">
-            {error || 'No answer to this yet.'}
-            <button className="outline" disabled={missing || codeChanged} onClick={() => send(unanswered)}>
-              <RotateCcw />
-              Try again
+        {messages.map((m, i) => {
+          // A check has its own receipt, unless the agent has something to say about it.
+          const shown = (ref: any) =>
+            !m.trials?.some(
+              (check) =>
+                check.evidence === ref.evidence &&
+                checkName(check.recipe).toLowerCase() === ref.label.toLowerCase(),
+            )
+          const cited = m.answer?.citations?.filter(shown) ?? [],
+            read = m.answer?.also_read?.filter(shown) ?? []
+          const reference = (ref: any, j: number) => (
+            <button
+              key={j}
+              className="citation"
+              title={ref.locator || ref.label}
+              onClick={() => proof({ run: m.run!, evidence: ref.evidence, locator: ref.locator })}
+            >
+              <Link />
+              {ref.label}
             </button>
-          </div>
-        )}
+          )
+          return (
+            <div key={m.id}>
+              <div className={'message ' + (m.speaker === 'You' ? 'me' : '')}>
+                <div className="byline">
+                  {m.speaker === 'You' ? (
+                    <Face size={22} name={me?.display_name || 'You'} id={me?.id} org={org} />
+                  ) : (
+                    <Face size={22} kind="ai" name={m.speaker} />
+                  )}
+                  <b>{m.speaker}</b>
+                  <small>
+                    {m.at && new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </small>
+                </div>
+                <Markdown source={m.text} />
+                {m.trials?.map((check) => {
+                  const { word, tone, why } = outcomeOf(check)
+                  return (
+                    <button
+                      className="trial-receipt"
+                      data-tone={tone}
+                      key={check.evidence}
+                      title={why || 'See the program and what it printed'}
+                      onClick={() => proof({ run: m.run!, evidence: check.evidence })}
+                    >
+                      <FlaskConical />
+                      {checkName(check.recipe)} · <b>{word}</b>
+                      <span>{check.succeeded ? 'See it' : 'See why'}</span>
+                    </button>
+                  )
+                })}
+                {m.csharp_requested && !m.trials?.some((check) => check.recipe.startsWith('scratch:')) && (
+                  <small className="red">No check was recorded for this answer.</small>
+                )}
+                {m.answer?.contributors?.length > 1 && (
+                  <small>Consulted {m.answer.contributors.join(', ')}</small>
+                )}
+                {m.answer?.exhibits?.map((ex: any, j: number) => <Exhibit key={j} data={ex} />)}
+                {!!cited.length && <div className="cite-list">{cited.map(reference)}</div>}
+                {!!read.length && (
+                  <details className="also-read">
+                    <summary>
+                      Also read {read.length} {cited.length ? 'more' : read.length === 1 ? 'source' : 'sources'}
+                    </summary>
+                    <div className="cite-list">{read.map(reference)}</div>
+                  </details>
+                )}
+                {m.answer?.proposed_body && (
+                  <button className="outline" onClick={() => change(m.answer.proposed_body)}>
+                    <Wand2 />
+                    Preview wording
+                  </button>
+                )}
+              </div>
+              {afterwards(m, i)}
+            </div>
+          )
+        })}
       </div>
       <div className="chat-compose">
         <div className="chat-controls">
@@ -613,25 +536,22 @@ export function Assistant({
               <option key={r}>{r}</option>
             ))}
           </select>
-          {canTest && (
+          {!!checks.length && (
             <select
-              aria-label="C# checks"
-              disabled={busy}
-              title="Run self-contained C# in a temporary folder as your Windows user"
+              aria-label="Checks"
+              title={`The agent can write a small ${checks.join(', ')} program and run it to test a claim. Windows keeps it from changing anything outside its own folder.`}
               value={trial}
               onChange={(e) => setTrial(e.target.value)}
             >
-              <option value="auto">C# · Auto</option>
-              <option value="test">Test with C#</option>
-              <option value="off">C# · Off</option>
+              <option value="auto">Checks · Auto</option>
+              <option value="test">Run a check</option>
+              <option value="off">Checks · Off</option>
             </select>
           )}
         </div>
-        {canTest && trial !== 'off' && (
+        {!!checks.length && trial === 'test' && (
           <small>
-            {trial === 'test'
-              ? 'Request a C# experiment with this question.'
-              : 'The agent can run C# locally when useful.'}
+            The next answer has to test its claim in {checks.join(', ').replace(/, ([^,]*)$/, ' or $1')}.
           </small>
         )}
         {!!selected?.rules.length && <small>Rules · {selected.rules.join(' → ')}</small>}
@@ -639,32 +559,32 @@ export function Assistant({
           <textarea
             ref={box}
             rows={3}
-            placeholder="Ask anything about this review…"
+            placeholder={
+              turns.length ? 'Ask the next question. It waits its turn.' : 'Ask anything about this review…'
+            }
             value={input}
-            onChange={(e) => set(e.target.value)}
+            onChange={(e) => type(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
-                send()
+                void ask()
               }
             }}
           />
-          {busy ? (
-            <button title="Stop" className="primary" onClick={() => api('stop', { url, topic }).catch(report)}>
-              <Square />
-            </button>
-          ) : (
-            <button
-              title="Send"
-              className="primary"
-              disabled={!input.trim() || missing || codeChanged}
-              onClick={() => send()}
-            >
-              <ArrowUp />
-            </button>
-          )}
+          <button
+            title="Send"
+            className="primary"
+            disabled={!input.trim() || sending || missing || codeChanged}
+            onClick={() => ask()}
+          >
+            <ArrowUp />
+          </button>
         </div>
-        <small>Enter to send · Shift + Enter for a new line</small>
+        <small>
+          {turns.length
+            ? 'Keep reading. You’ll see when it’s answered.'
+            : 'Enter to send · Shift + Enter for a new line'}
+        </small>
       </div>
       {preview !== undefined ? (
         <Modal title="Review proposed wording" close={() => change(undefined)}>

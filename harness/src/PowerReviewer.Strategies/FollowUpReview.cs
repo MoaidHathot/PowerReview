@@ -102,7 +102,8 @@ public sealed partial class VerifiedReview
                 var result = await context.ObserveAsync("followup", "experiment",
                     JsonSerializer.SerializeToElement(old.Definition, ReviewJson.Options), ct, key);
                 var observation = ReviewJson.Read<ExperimentResult>(result.Result.Content);
-                var status = observation.Measurements.Any(m => m.ExitCode != 0) ? "nonzero_exit" : "reproduced";
+                var status = observation.Measurements.Any(m => m.Problem != null) ? "could_not_run" :
+                observation.Measurements.Any(m => m.ExitCode != 0) ? "nonzero_exit" : "reproduced";
                 trials.Add(new(old.EvidenceId, result.Id, status));
                 current.Add(result);
             }

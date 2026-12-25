@@ -23,6 +23,14 @@ public static class SearchPath
         return path != null ? In(path) : Here() ?? (Refresh() ? Here() : null);
     }
 
+    /// <summary>For the start of a program: complete PATH, and leave the registered one alone. The first thing a new
+    /// .NET SDK does is register its tools folder there. Only the user decides that, not something we happen to run.</summary>
+    public static void Prepare()
+    {
+        Environment.SetEnvironmentVariable("DOTNET_ADD_GLOBAL_TOOLS_TO_PATH", "false");
+        Refresh();
+    }
+
     /// <summary>Adds registered entries this process was started without, after its own, and drops the leftovers.</summary>
     public static bool Refresh()
     {

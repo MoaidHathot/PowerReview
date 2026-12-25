@@ -181,12 +181,37 @@ public sealed partial class VerifiedReview : IReviewStrategy
         var valid = receipts.Concat(selected.Select(p => p.Id)).ToHashSet();
         var a = answer.Value;
         var citations = (a.Citations ?? []).Where(c => c != null && valid.Contains(c.Evidence)).ToList();
-        foreach (var id in receipts.Concat(a.Evidence.Where(valid.Contains)).Distinct().Where(id => citations.All(c => c.Evidence != id) &&
-            (!receipts.Contains(id) || context.Run.GetEvidence(id).Tool != "mcp_catalog")))
-            citations.Add(new(id, receipts.Contains(id) ? context.Run.GetEvidence(id).Result.Source : id));
+        Citation[] Uncited(IEnumerable<string> ids) => ids.Where(valid.Contains).Distinct().Where(id => citations.All(c => c.Evidence != id))
+            .Select(id => Named(id, context.Subject, context.Run.GetEvidence)).OfType<Citation>().ToArray();
+        // An agent that cites nothing in particular still says what its answer rests on.
+        if (citations.Count == 0) citations.AddRange(Uncited(a.Evidence));
+        var read = Uncited(receipts.Concat(a.Evidence));
         var exhibits = (a.Exhibits ?? []).Where(x => ValidExhibit(x) && valid.Contains(x.Evidence)).ToArray();
         return new(context.Header.Id, context.Options.Reviewer, context.Subject.Version, context.Subject.Snapshot, "answer",
-            a.Text, new(request.Question!, []), [], [], [], [], [], Answer: new(a.Text, a.ProposedBody, citations.ToArray(), exhibits, contributors.ToArray()));
+            a.Text, new(request.Question!, []), [], [], [], [], [], Answer: new(a.Text, a.ProposedBody, citations.ToArray(), exhibits, contributors.ToArray(), read));
+    }
+
+    /// <summary>A name people can read for something the agent looked at without citing it. Tables of contents get none.</summary>
+    public static Citation? Named(string id, Subject subject, Func<string, Evidence> evidence)
+    {
+        static string At(Location where) => Path.GetFileName(where.Resource) + (where.Start == null ? "" :
+            where.End is { } end && end != where.Start ? $" {where.Start}–{end}" : $" {where.Start}");
+        string? Part(string part) => subject.Parts.FirstOrDefault(p => p.Id == part) is { } found ? At(found.Location) : null;
+        if (Part(id) is { } own) return new(id, own);
+        var seen = evidence(id);
+        string? Asked(string name) => seen.Input.ValueKind == JsonValueKind.Object && seen.Input.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        var label = seen.Tool switch
+        {
+            "mcp_catalog" or "context_list" or "part_list" or "context_search" or "review_history" => null,
+            "part_read" => Part(seen.Result.Source) ?? seen.Result.Source,
+            "source_read" => Path.GetFileName(seen.Result.Source),
+            "source_search" => $"Search for “{Asked("query")}”",
+            "experiment" => seen.Result.Source switch { "scratch:csharp" => "C# check", "scratch:powershell" => "PowerShell check",
+                "scratch:python" => "Python check", "scratch:javascript" => "JavaScript check", var other => other[(other.IndexOf(':') + 1)..] + " check" },
+            "mcp_research" => $"{Asked("server")} · {Asked("tool")}",
+            _ => seen.Result.Source
+        };
+        return label == null ? null : new(id, label);
     }
 
     private sealed record Discovery(ReviewPlan Plan, Coverage[] Coverage, Observation[] Observations);

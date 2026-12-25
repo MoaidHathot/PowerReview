@@ -31,6 +31,7 @@ import {
 import { OpenDialog, PathRepair, ReviewDialog, SettingsDialog, type QueueTarget } from './dialogs'
 import { Brief, pages, ReviewList, useSavedView } from './inbox'
 import { ProgressDialog, type OpenJob } from './progress'
+import { tally, useQuestions, type Talk } from './questions'
 import { RunsPage, RunsTray, useRuns } from './runs'
 import { onWorkspace, Rail, railCounts, Shortcuts, TitleBar } from './shell'
 import { stateOf, type StateResult } from './status'
@@ -40,6 +41,8 @@ import './shell.css'
 import './inbox.css'
 import './review.css'
 import './forms.css'
+import './questions.css'
+import './evidence.css'
 
 const Cockpit = lazy(() => import('./cockpit'))
 // The host knows the appearance before the page can ask for its settings.
@@ -63,9 +66,11 @@ type Tab = SavedTab & {
   used: number
   state?: ReturnType<typeof stateOf>
   news?: number
+  /** A private conversation to show in it. */
+  conversation?: { talk: Talk }
 }
 type Place = { at: string; page: string }
-type OpenOptions = { reportId?: string; documentPath?: string; title?: string; number?: number }
+type OpenOptions = { reportId?: string; documentPath?: string; title?: string; number?: number; talk?: Talk }
 
 // Reading the queue can take longer than the time between polls, while a large
 // review is being parsed. Wait for each answer, so a slow one is never thrown
@@ -231,6 +236,10 @@ function App() {
     void refresh(false)
   })
   const runs = useRuns(jobs, jobsKnown)
+  const questions = useQuestions(
+    tabs.map((t) => t.url),
+    (talk) => open(talk.url, { title: talk.about, talk }).catch(report),
+  )
 
   // One history for lists and reviews, so Back always means "where I was".
   const travel = useCallback((next: Place, record = true) => {
@@ -314,11 +323,13 @@ function App() {
         number: options.number,
         used: Date.now(),
         loading: true,
+        conversation: options.talk && { talk: options.talk },
       }
       setTabs((old) => [...old, next])
       now.current.tabs = [...now.current.tabs, next]
     }
     travel({ at: key, page: now.current.page })
+    if (known && options.talk) patch(key, { conversation: { talk: options.talk } })
     if (known?.view) {
       if (options.reportId) patch(key, { view: { ...known.view, reportId: options.reportId } })
       return
@@ -344,6 +355,7 @@ function App() {
         await api('switch', { workspace })
         setFeed(empty)
         resetJobs()
+        questions.reset()
         // Emptying the strip here must not empty the saved tabs of the next workspace.
         saved.current = '[]'
         setTabs([])
@@ -456,10 +468,11 @@ function App() {
   )
   const restricted = rules?.include != null || !!rules?.exclude?.length || !!rules?.policies
   const calling = (r: Row) => !!(r.unread || r.changes?.unseen || runs.ready(r.url))
-  const inboxReady = inbox.filter((r) => runs.ready(r.url)).length
+  const inboxReady = inbox.filter((r) => runs.ready(r.url)).length,
+    answersReady = tally(questions.talks).answered.length
   useEffect(() => {
-    if (setup) api('attention', { count: inboxReady }).catch(report)
-  }, [inboxReady, setup?.workspace])
+    if (setup) api('attention', { count: inboxReady + answersReady }).catch(report)
+  }, [inboxReady, answersReady, setup?.workspace])
   const source =
     page === pages.mine
       ? all.filter((r) => r.mine)
@@ -605,13 +618,23 @@ function App() {
           state: t.state,
           news: feed.changes?.[t.url]?.unseen ?? t.news,
           job: runs.running(t.url),
+          asking: tally(questions.of(t.url)).open,
+          answers: tally(questions.of(t.url)).answered.length,
           author: authorOf(t),
         }))}
         go={go}
         close={close}
         open={() => modal('open')}
         settings={() => modal('settings')}
-        tray={<RunsTray jobs={jobs} actions={actions} all={() => navigate(pages.runs)} />}
+        tray={
+          <RunsTray
+            jobs={jobs}
+            actions={actions}
+            all={() => navigate(pages.runs)}
+            questions={questions}
+            converse={(talk) => open(talk.url, { title: talk.about, talk }).catch(report)}
+          />
+        }
       />
       <Activity mode={at ? 'hidden' : 'visible'}>
         <div className="home">
@@ -704,6 +727,8 @@ function App() {
                 setup={setup}
                 jobs={jobs}
                 runs={runs}
+                questions={questions}
+                conversation={t.conversation}
                 track={track}
                 retry={configure}
                 markSeen={markSeen}

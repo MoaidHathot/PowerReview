@@ -77,7 +77,7 @@ def fixture_agent():
                       citations=[dict(evidence=media['id'], label='Recording', locator='00:01')])
     elif job['id'] == 'ask' and data['question'].startswith('Run sample'):
         run = use('experiment', recipe='csharp', hypothesis='Does the sample print 42?',
-                  edits=[dict(path='Program.cs', content='#:property PublishAot=false\n#:property NuGetAudit=false\nSystem.Console.WriteLine(6 * 7);')])
+                  edits=[dict(path='Program.cs', content='System.Console.WriteLine(6 * 7);')])
         m = json.loads(run['result']['content'])['measurements'][0]
         assert m['exit_code'] == 0 and m['output'].strip() == '42'
         result = dict(text=m['output'], evidence=[run['id']])
@@ -107,7 +107,7 @@ def fixture_agent():
         if context.get('selected_comment_id'):
             assert next(m for m in messages if m['id']==context['selected_comment_id'])['body']=='Confirm permissions too.'
         if data['question'].startswith('Check discussion with a reply in focus'):
-            assert 'Use the experiment tool with the csharp scratch recipe' in data['question']
+            assert 'Use the experiment tool with a scratch recipe' in data['question']
             assert 'experiment' in [t['name'] for t in job['tools']]
         result=dict(text='Checked the reply and the original concern on v10',evidence=[])
     elif job['id'] == 'ask' and data['question'].startswith('Earlier comparison'):
@@ -284,7 +284,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 page.locator('.proof-card').first.wait_for()
                 page.get_by_text('Operations',exact=True).first.wait_for()
                 screen('evidence');page.get_by_title('Close dialog').click()
-                machine.get_by_text('Ask',exact=True).click()
+                ask=machine.locator('.small.purple',has_text='Ask');assert ask.locator('.answers').inner_text()=='1';ask.click()
                 assert page.get_by_label('Responding agent').input_value()=='origin'
                 page.get_by_text('Responding as whole').wait_for()
                 page.locator('.inspector-tabs button',has_text='Agent').click()
@@ -304,7 +304,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 click('Queue instead');page.get_by_text('Run PowerReviewer',exact=True).wait_for()
                 page.get_by_text('calendar: Set STUDIO_FAKE_TENANT first.',exact=False).first.wait_for()
                 assert page.get_by_role('radio',name='Automatic',exact=True).is_checked()
-                assert page.get_by_label('Let agents test C#',exact=False).is_checked()
+                assert page.get_by_label('Let agents test a claim',exact=False).is_checked()
                 assert not page.get_by_label('Strategy',exact=True).count()
                 page.get_by_role('radio',name='Deep',exact=True).check()
                 assert not page.locator('.review-custom').evaluate('e=>e.open')
@@ -996,7 +996,7 @@ def main():
             saved=d.request('evidence',url=addr,id=media['run'],evidence=media['answer']['citations'][0]['evidence'])['evidence'][0]['result']
             assert saved['private'] and saved['assets'][0]['data']==DOT and saved['assets'][1]['url']=='https://example.org/video'
             sample=d.request('chat',url=addr,topic='review',question='Run sample')[-1]
-            assert sample['text'].strip()=='42' and sample['answer']['citations'][0]['label']=='scratch:csharp',sample['text']
+            assert sample['text'].strip()=='42' and sample['answer']['citations'][0]['label']=='C# check',sample
             for addr in (url,doc['address']):d.request('enqueue',assignment={'address':addr,'title':'Review','mode':'drafts'})
             first=d.request('queue');assert len(first)==2 and sum(j['state']=='running' for j in first)<=1
             deadline=time.time()+50
@@ -1076,9 +1076,10 @@ def main():
             anchored=d.request('draft',action='reanchor',url=url,id=origin['id'],revision=current['revision'],file='Checkout.cs',
                                start=6,end=6,col_start=9,col_end=14,commit=current['iteration']['source_commit'])['view']['session']['draft_operations'][origin['id']]
             assert not anchored['outdated'] and anchored['col_start']==9 and anchored['previous_anchors']
-            assert len(d.request('conversation',url=doc['address'],topic='selection'))==4
+            assert len(d.request('conversation',url=doc['address'],topic='selection')['messages'])==4
             d.request('discard',url=doc['address']);assert document.exists()
-            assert not d.request('conversation',url=doc['address'],topic='selection')
+            assert not d.request('conversation',url=doc['address'],topic='selection')['messages']
+            assert not [t for t in d.request('questions') if t['url']==doc['address']],'Discarding a document forgets its conversations'
         finally:d.close()
         inbox_contract(root,env)
         connector_contract(root,env)

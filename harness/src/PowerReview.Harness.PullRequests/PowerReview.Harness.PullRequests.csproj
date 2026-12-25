@@ -4,6 +4,7 @@
     <Description>PowerReview snapshot, context, experiments and approval-gated delivery for PowerReview.Harness.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="PowerReviewer.Tests" />
     <ProjectReference Include="../PowerReview.Harness/PowerReview.Harness.csproj" />
     <ProjectReference Include="../../../cli/src/PowerReview.Core/PowerReview.Core.csproj" />
   </ItemGroup>

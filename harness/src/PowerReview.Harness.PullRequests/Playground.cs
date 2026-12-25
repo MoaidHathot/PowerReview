@@ -56,6 +56,8 @@ public static class Playground
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                     await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+                    // Windows PowerShell takes a script for ANSI text unless it is marked.
+                    if (export == null && path.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)) await file.WriteAsync(Encoding.UTF8.GetPreamble(), ct);
                     await file.WriteAsync(Encoding.UTF8.GetBytes(edit.Content), ct);
                 }
             }

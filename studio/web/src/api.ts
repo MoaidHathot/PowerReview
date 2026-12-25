@@ -38,9 +38,11 @@ export function report(e: unknown) {
   notify(e instanceof Error ? e.message : String(e), true)
 }
 export type ToastAction = { label: string; run: () => void }
-export function notify(text: string, error = false, action?: ToastAction) {
-  window.dispatchEvent(new CustomEvent('toast', { detail: { text, error, action } }))
+/** `about` names what a message is about, so newer news replaces it and `withdraw` can take it back. */
+export function notify(text: string, error = false, action?: ToastAction, about?: string) {
+  window.dispatchEvent(new CustomEvent('toast', { detail: { text, error, action, about } }))
 }
+export const withdraw = (about: string) => window.dispatchEvent(new CustomEvent('toast', { detail: { about } }))
 export const external = (url: string) => api('external', { url }).catch(report)
 // Open reviews stay mounted behind the one on screen, and React runs their
 // effects again when they return. This one runs only when an input changes, and
@@ -117,6 +119,7 @@ export type Settings = {
   discussion_seconds: number
   metadata_seconds: number
   local_experiments: boolean
+  question_concurrency: number
   theme: string
   connections: string[]
 }
@@ -137,11 +140,11 @@ export type Profile = {
   connections: string[]
   minimum_severity: string
   minimum_confidence: number
-  sdk_available: boolean
   project_tests: boolean
   experiment_roles: string[]
   max_experiments: number
-  scratch_csharp?: boolean
+  /** Languages an agent can write a small check in, by name. */
+  checks?: string[]
   name: string
   agents: string[]
   planning: string
@@ -456,12 +459,14 @@ export type Chat = {
   anchor?: Anchor
   comment?: Comment
   role?: string
-  prompt?: string
   parent?: number
   commit?: string
   basis?: number
   destination?: number
   historical?: boolean
+  /** The review and finding it is about, when its card isn't at hand. */
+  run?: string
+  finding?: string
 }
 export type View = {
   session: any

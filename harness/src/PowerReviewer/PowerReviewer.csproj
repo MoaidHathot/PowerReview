@@ -13,5 +13,6 @@
     <ProjectReference Include="../PowerReview.Harness.Copilot/PowerReview.Harness.Copilot.csproj" />
     <ProjectReference Include="../PowerReviewer.Strategies/PowerReviewer.Strategies.csproj" />
     <Using Include="PowerReview.Harness" />
+    <InternalsVisibleTo Include="PowerReviewer.Tests" />
   </ItemGroup>
 </Project>

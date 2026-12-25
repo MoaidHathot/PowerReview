@@ -49,6 +49,8 @@ export function Modal({
       ref={ref}
       className={wide ? 'wide' : ''}
       onCancel={(e) => {
+        // React passes this on from a dialog or file picker inside, and only that one closes.
+        if (e.target !== e.currentTarget) return
         e.preventDefault()
         close()
       }}
@@ -101,7 +103,7 @@ export function SearchBox({
     </label>
   )
 }
-type Note = { id: number; text: string; error: boolean; action?: ToastAction }
+type Note = { id: number; text: string; error: boolean; action?: ToastAction; about?: string }
 let notes = 0
 /** Short messages at the bottom of the window. The newest three stay readable,
  * so a finished review can't push away an Undo. */
@@ -112,7 +114,9 @@ export function Toast() {
     const timers = new Set<number>()
     const receive = (e: any) => {
       const note: Note = { ...e.detail, id: ++notes }
-      set((old) => [...old.filter((n) => n.text !== note.text), note].slice(-3))
+      const others = (n: Note) => n.text !== note.text && (!note.about || n.about !== note.about)
+      if (!note.text) return set((old) => (old.every(others) ? old : old.filter(others)))
+      set((old) => [...old.filter(others), note].slice(-3))
       const timer = window.setTimeout(
         () => {
           timers.delete(timer)

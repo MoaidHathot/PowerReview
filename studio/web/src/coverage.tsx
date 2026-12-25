@@ -172,7 +172,7 @@ export function AiStatus({
             : 'What was reviewed in this version, and by whom'
         }
       >
-        <Face kind="ai" name="PowerReviewer" size={26}>
+        <Face kind="ai" name="PowerReviewer" size={26} busy={working}>
           {!!vote && (
             <i className="stamp" data-verdict={vote}>
               <VoteGlyph vote={vote} />

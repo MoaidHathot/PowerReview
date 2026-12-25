@@ -32,7 +32,7 @@ export function jobTitle(job: Job) {
       ? 'Time limit reached'
       : pretty(job.state)
 }
-function clock(sec: number) {
+export function clock(sec: number) {
   const s = Math.max(0, Math.floor(sec))
   const mins = Math.floor(s / 60)
   return (

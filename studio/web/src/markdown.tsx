@@ -553,7 +553,7 @@ export function Markdown({
               )
             }
           >
-            <Marker item={t.items[0]} group={t.items.length > 1} />
+            <Marker items={t.items} />
           </button>
         ))}
         {error && <p className="warning">{error}</p>}

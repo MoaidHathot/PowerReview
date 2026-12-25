@@ -16,9 +16,29 @@ public static class ReviewPolicy
         ["editor"] = "Adapt feedback to the user's requested voice. Preserve all facts and return suggested wording in proposed_body."
     };
 
-    private static readonly Lazy<bool> Sdk = new(FindSdk);
-    private static string[] ScratchCommand() => ["dotnet", "run", "--file", "Program.cs"];
-    public static bool HasCsharpSdk => Sdk.Value;
+    /// <summary>What an agent can write a small check in. Offered when this computer has it.</summary>
+    public static readonly IReadOnlyDictionary<string,string> LanguageNames = new Dictionary<string,string>
+    {
+        ["csharp"] = "C#", ["powershell"] = "PowerShell", ["python"] = "Python", ["javascript"] = "JavaScript"
+    };
+    // The first of these programs found on this computer runs it. The command also names the file to supply.
+    private static readonly Dictionary<string,string[][]> Commands = new()
+    {
+        ["csharp"] = [["dotnet", "run", "--file", "Program.cs"]],
+        ["powershell"] = OperatingSystem.IsWindows() ? [Script("pwsh", "-ExecutionPolicy", "RemoteSigned"), Script("powershell", "-ExecutionPolicy", "RemoteSigned")] : [Script("pwsh")],
+        ["python"] = [[OperatingSystem.IsWindows() ? "python" : "python3", "check.py"]],
+        ["javascript"] = [["node", "check.mjs"]]
+    };
+    private static string[] Script(string shell, params string[] options) => [shell, "-NoProfile", "-NonInteractive", .. options, "-File", "check.ps1"];
+    private static readonly Lazy<Dictionary<string,string[]>> Installed = new(() => Commands
+        .Select(p => (p.Key, Command: p.Value.FirstOrDefault(command => Has(command[0])))).Where(p => p.Command != null).ToDictionary(p => p.Key, p => p.Command!));
+    /// <summary>The languages found here, each with the command that runs it.</summary>
+    public static IReadOnlyDictionary<string,string[]> Languages => Installed.Value;
+    internal static IEnumerable<string[]> CommandsFor(string language) => Commands[language];
+
+    // An empty python.exe is a shortcut to the Microsoft Store.
+    private static bool Has(string program) => program == "dotnet" ? FindSdk() :
+        SearchPath.Find([OperatingSystem.IsWindows() ? program + ".exe" : program]) is { } path && new FileInfo(path).Length > 0;
     private static bool FindSdk()
     {
         if (SearchPath.Find([OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"]) is not { } path) return false;
@@ -33,7 +53,7 @@ public static class ReviewPolicy
     }
 
     public static ReviewerProfile Compose(ReviewerProfile source, PowerReviewConfig platform, ServiceTimeouts timeouts,
-        string? depth = null, bool allowCsharp = true, bool article = false, bool allowLocal = true)
+        string? depth = null, bool allowChecks = true, bool article = false, bool allowLocal = true)
     {
         var agents = new Dictionary<string,AgentSettings>(source.Agents ?? []);
         var inherited = agents.GetValueOrDefault("default") ?? new();
@@ -52,31 +72,38 @@ public static class ReviewPolicy
         var experiments = source.Experiments;
         // Custom runners retain their own recipes and permissions. Never fall
         // back to host execution from a container or broaden a role's tool list.
-        var enabled = allowCsharp && source.CsharpExperiments != false;
+        // Whoever turned C# checks off didn't want an agent's programs on this computer, whatever the language.
+        var enabled = allowChecks && source.CsharpExperiments != false;
+        var offered = Languages.Where(p => enabled && source.CheckLanguages?.Contains(p.Key) != false).ToDictionary();
         if (limits.MaxExperiments == 0 || limits.MaxTools == 0 || limits.MaxToolsPerAgent == 0 ||
             !allowLocal && (experiments?.Runner is "local" or "trusted-local" || experiments?.Runner == null && experiments?.Image == null)) experiments = null;
         else if (experiments == null)
         {
-            var scratch = enabled && HasCsharpSdk;
             var tests = !article && platform.TestCommand.Count > 0;
-            if (scratch || tests)
+            if (offered.Count > 0 || tests)
                 experiments = new ExperimentSettings(Runner:"local", Seconds:timeouts.ExperimentSeconds,
                     Roles:new[] {"investigator", "whole", "verifier", "ask", "followup", "tests", "performance", "correctness", "compatibility", "coverage", "integrator", "article"}
                         .Concat((strategy.PlannerSpecialists ?? []).Concat(strategy.Specialists ?? []).Select(s=>s.Role)).Distinct().ToArray(),
                     Recipes:tests ? new() { ["test"] = platform.TestCommand.ToArray() } : null,
-                    ScratchRecipes:scratch ? new() { ["csharp"] = ScratchCommand() } : null);
+                    ScratchRecipes:offered.Count > 0 ? offered : null);
         }
-        else if (enabled && HasCsharpSdk && experiments.Runner is "local" or "trusted-local" &&
-            experiments.Recipes?.ContainsKey("csharp") != true && experiments.ScratchRecipes?.ContainsKey("csharp") != true)
+        else if (!enabled)
         {
-            var scratch = new Dictionary<string,string[]>(experiments.ScratchRecipes ?? []) { ["csharp"] = ScratchCommand() };
-            experiments = experiments with { ScratchRecipes = scratch };
+            // A review without checks runs nothing an agent wrote. "No C#" in the configuration leaves other programs configured there.
+            bool Off(string name) => !allowChecks || name == "csharp";
+            if (experiments.ScratchRecipes?.Keys.Any(Off) == true)
+            {
+                var scratch = experiments.ScratchRecipes.Where(p => !Off(p.Key)).ToDictionary();
+                experiments = experiments.Recipes?.Count > 0 || scratch.Count > 0 ? experiments with { ScratchRecipes = scratch } : null;
+            }
         }
-        else if (!enabled && experiments.ScratchRecipes?.ContainsKey("csharp") == true)
+        else if (experiments.Runner is "local" or "trusted-local")
         {
-            var scratch = new Dictionary<string,string[]>(experiments.ScratchRecipes);
-            scratch.Remove("csharp");
-            experiments = experiments.Recipes?.Count > 0 || scratch.Count > 0 ? experiments with { ScratchRecipes = scratch } : null;
+            // A recipe the user configured under the same name wins.
+            var scratch = new Dictionary<string,string[]>(experiments.ScratchRecipes ?? []);
+            foreach (var (name, command) in offered)
+                if (experiments.Recipes?.ContainsKey(name) != true) scratch.TryAdd(name, command);
+            if (scratch.Count > (experiments.ScratchRecipes?.Count ?? 0)) experiments = experiments with { ScratchRecipes = scratch };
         }
         return source with { Strategy=strategy, Agents=agents, Experiments=experiments };
     }

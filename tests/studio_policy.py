@@ -25,9 +25,7 @@ def agent():
         assert 'Any versus Count' in job['instructions']
         if data['question'].startswith('Measure'):
             assert 'experiment' in tools
-            program='''#:property PublishAot=false
-#:property NuGetAudit=false
-using System;
+            program='''using System;
 using System.Linq;
 using System.Collections.Generic;
 int inspected=0;
@@ -85,7 +83,7 @@ def main():
                   budget=dict(seconds=7200,agent_seconds=2400,parallelism=3,max_agents=98,max_tools=120))
         profiles={'default':base,'custom':dict(base,agents={'default':dict(runtime='fixture',model='custom',effort='xhigh')}),
                   'team':dict(budget=dict(max_tools=88),agents={'default':dict(model='team-model')}),
-                  'no-tools':dict(base,csharp_experiments=False)}
+                  'no-tools':dict(base,csharp_experiments=False),'scripts':dict(base,check_languages=['powershell'])}
         rules=[dict(match=dict(module='pr'),profile='team'),
                dict(name='Orders',match=dict(repository='orders'),overrides=dict(budget=dict(max_tools=77),agents=dict(performance=dict(instructions='Inspect enumeration.')))),
                dict(match=dict(repository='Different'),overrides=dict(budget=dict(seconds=1)))]
@@ -103,12 +101,14 @@ def main():
             setup=d.request('review_setup',url=url,profile='custom')
             assert setup['rules']==['team','Orders'],setup
             assert [setup[k] for k in ('model','effort','max_tools','max_agents','seconds','agent_seconds','parallelism')]==['team-model','xhigh',77,98,7200,2400,3]
-            assert setup['scratch_csharp'] and setup['depth']=='automatic' and setup['planning']=='adaptive'
+            assert setup['checks'][:2]==['C#','PowerShell'] and setup['depth']=='automatic' and setup['planning']=='adaptive'
+            assert d.request('review_setup',url=url,profile='scripts')['checks']==['PowerShell']
+            assert d.request('review_setup',url=url,profile='no-tools')['checks']==[]
             def ask(q,**kwargs):return d.request('chat',url=url,topic='review',question=q,**kwargs)[-1]
             assert ask('No trial needed')['text']=='Allowed'
             assert ask('No trial needed',profile='no-tools')['text']=='Disabled'
-            assert ask('No trial needed',disable_csharp=True)['text']=='Disabled'
-            measured=ask('Measure Any versus Count on a lazy sequence',request_csharp=True)
+            assert ask('No trial needed',disable_checks=True)['text']=='Disabled'
+            measured=ask('Measure Any versus Count on a lazy sequence',request_check=True)
             assert measured['text']=='Any=1 Count=100'
             assert measured['csharp_requested'] and measured['trials'][0]['succeeded'] and measured['trials'][0]['recipe']=='scratch:csharp'
             assert 'lazy source' in d.request('evidence',url=url,id=measured['run'],evidence=measured['trials'][0]['evidence'])['evidence'][0]['result']['content']
@@ -131,9 +131,9 @@ def main():
                 assert any(c['id']=='challenge' for c in calls)==(depth=='deep')
                 assert next(c for c in calls if c['id']=='whole')['can_delegate']==(depth!='focused')
             settings=init['settings'];d.request('settings',settings=dict(settings,local_experiments=False))
-            assert not d.request('review_setup',url=url)['scratch_csharp']
+            assert not d.request('review_setup',url=url)['checks']
             assert ask('No trial needed')['text']=='Disabled'
-            try:ask('Measure without permission',request_csharp=True);assert False
+            try:ask('Measure without permission',request_check=True);assert False
             except ValueError as e:assert 'unavailable' in str(e)
             assert not d.request('traffic')['requests']
         finally:d.close()

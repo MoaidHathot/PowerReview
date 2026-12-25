@@ -24,7 +24,31 @@ public sealed class ReviewerHost : IAsyncDisposable
 
     // Recover the exact profile used to key existing checkpoints, even if an
     // implicit budget has since been written explicitly to the configuration.
-    public static ReviewerProfile? MatchForResume(ReviewerProfile candidate, RunHeader header, bool interactiveAgent = false)
+    public static ReviewerProfile? MatchForResume(ReviewerProfile candidate, RunHeader header, bool interactiveAgent = false) =>
+        Offers(candidate).Select(offered => Match(offered, header, interactiveAgent)).FirstOrDefault(found => found != null);
+
+    // Which languages a check can use depends on what is installed, and until 0.12 it was only C#. What a review
+    // was offered is part of its identity, so it continues with exactly that, also after an update of PowerShell.
+    private static IEnumerable<ReviewerProfile> Offers(ReviewerProfile profile)
+    {
+        yield return profile;
+        var languages = ReviewPolicy.LanguageNames.Keys;
+        // Never offer languages to a review whose current settings have none.
+        if (profile.Experiments is not { ScratchRecipes: { } scratch } experiments || !scratch.Keys.Any(languages.Contains)) yield break;
+        // Recipes the user configured come first and stay. Ours follow, always in the same order.
+        var own = scratch.Reverse().SkipWhile(p => languages.Contains(p.Key)).Reverse().ToDictionary();
+        IEnumerable<Dictionary<string, string[]>> offers = [own];
+        foreach (var name in languages.Where(name => !own.ContainsKey(name)))
+        {
+            var commands = ReviewPolicy.CommandsFor(name).Append(scratch.GetValueOrDefault(name)).OfType<string[]>().DistinctBy(command => string.Join('\n', command)).ToArray();
+            offers = offers.SelectMany(offer => commands.Select(command => new Dictionary<string, string[]>(offer) { [name] = command }).Prepend(offer));
+        }
+        foreach (var offer in offers)
+            yield return profile with { Experiments = offer.Count > 0 ? experiments with { ScratchRecipes = offer } :
+                experiments.Recipes is { Count: > 0 } ? experiments with { ScratchRecipes = null } : null };
+    }
+
+    private static ReviewerProfile? Match(ReviewerProfile candidate, RunHeader header, bool interactiveAgent)
     {
         if ((candidate.Reviewer ?? $"PowerReviewer/{header.Request.Profile}") != header.Reviewer) return null;
         bool Matches(ReviewerProfile p) => ConfigurationId(p, interactiveAgent) == header.ConfigurationId;

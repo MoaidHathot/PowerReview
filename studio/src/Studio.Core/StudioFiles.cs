@@ -7,7 +7,8 @@ public sealed record Defaults(string? Workspace = null, string[]? Projects = nul
     int RefreshMinutes = 5, string? ReviewerConfig = null, string? OpenCodeConfig = null, string[]? Connections = null,
     Dictionary<string, string>? Repositories = null, string? Theme = null, InboxRepositories? InboxRepositories = null,
     int? DiscussionSeconds = null, int? MetadataSeconds = null, CommentLayout? CommentLayout = null, bool? CurrentFileOnly = null,
-    bool? ContinuousChanges = null, bool? LocalExperiments = null, InboxView? InboxView = null, CommentSort? CommentSort = null);
+    bool? ContinuousChanges = null, bool? LocalExperiments = null, InboxView? InboxView = null, CommentSort? CommentSort = null,
+    int? QuestionConcurrency = null);
 public enum CommentLayout { Mixed, Sidebar, Inline, Floating, Markers }
 public enum CommentSort { Relevance, Severity, Place, Newest }
 
@@ -19,7 +20,8 @@ public sealed record InboxView(string Group = "repository", string Sort = "atten
         throw new ArgumentException("Group by none, repository, author or status. Sort by attention, title, author, signoff, changes, updated or created.");
 }
 public sealed record Preferences(string[] Projects, int Concurrency, int RefreshMinutes, string[] Connections, string Theme,
-    InboxRepositories? InboxRepositories = null, int? DiscussionSeconds = null, int? MetadataSeconds = null, bool? LocalExperiments = null);
+    InboxRepositories? InboxRepositories = null, int? DiscussionSeconds = null, int? MetadataSeconds = null, bool? LocalExperiments = null,
+    int? QuestionConcurrency = null);
 
 // Studio's inbox is a view over shared PowerReview discovery and saved sessions.
 // Keys include the project and organization (or the full Azure Server collection).
@@ -73,8 +75,9 @@ public sealed record OpenTab(string Url, string Title, int? Number = null);
 public sealed record Visit(string? Source, int? Iteration, string At, bool Saved = false);
 public sealed record Document(string Address, string Path, string Title, string Version, string Updated);
 public sealed record Message(string Id, string Speaker, string Text, DateTimeOffset At, string? Run = null,
-    ConversationAnswer? Answer = null, string? Source = null, Trial[]? Trials = null, bool CsharpRequested = false);
-public sealed record Trial(string Evidence, string Recipe, bool? Succeeded);
+    ConversationAnswer? Answer = null, string? Source = null, Trial[]? Trials = null, bool CsharpRequested = false, string? Error = null);
+/// <param name="Problem">Why the program never answered, or empty when it did. Null in conversations from before this was noted.</param>
+public sealed record Trial(string Evidence, string Recipe, bool? Succeeded, string? Problem = null);
 
 public sealed class StudioFiles
 {
@@ -136,8 +139,10 @@ public sealed class StudioFiles
         var metadata = value.MetadataSeconds ?? Defaults.MetadataSeconds ?? (value.RefreshMinutes == 0 ? 0 : 180);
         if (discussion != 0 && discussion is < 30 or > 86400 || metadata != 0 && metadata is < 60 or > 86400)
             throw new ArgumentException("Use 0 to disable live checks, or 30–86400 seconds for discussions and 60–86400 for metadata.");
+        var questions = value.QuestionConcurrency ?? Defaults.QuestionConcurrency ?? 3;
+        if (questions is < 1 or > 8) throw new ArgumentException("Choose 1–8 questions to answer at once.");
         return value with { InboxRepositories = value.InboxRepositories ?? Defaults.InboxRepositories ?? new(),
-            DiscussionSeconds = discussion, MetadataSeconds = metadata, LocalExperiments = value.LocalExperiments ?? Defaults.LocalExperiments ?? true };
+            DiscussionSeconds = discussion, MetadataSeconds = metadata, QuestionConcurrency = questions, LocalExperiments = value.LocalExperiments ?? Defaults.LocalExperiments ?? true };
     }
 
     public Preferences Set(Preferences settings, Defaults? defaults = null)
@@ -151,11 +156,12 @@ public sealed class StudioFiles
             settings = Effective(settings with { InboxRepositories = settings.InboxRepositories ?? Settings.InboxRepositories,
                 LocalExperiments = settings.LocalExperiments ?? Settings.LocalExperiments,
                 DiscussionSeconds = settings.DiscussionSeconds ?? Settings.DiscussionSeconds,
-                MetadataSeconds = settings.MetadataSeconds ?? Settings.MetadataSeconds });
+                MetadataSeconds = settings.MetadataSeconds ?? Settings.MetadataSeconds,
+                QuestionConcurrency = settings.QuestionConcurrency ?? Settings.QuestionConcurrency });
             if (defaults != null) SaveConfig(defaults with { Projects = settings.Projects, Concurrency = settings.Concurrency,
                 RefreshMinutes = settings.RefreshMinutes, Connections = settings.Connections, Theme = settings.Theme,
                 InboxRepositories = settings.InboxRepositories, DiscussionSeconds = settings.DiscussionSeconds, MetadataSeconds = settings.MetadataSeconds,
-                LocalExperiments = settings.LocalExperiments, InboxView = InboxView with { Collapsed = null } });
+                LocalExperiments = settings.LocalExperiments, QuestionConcurrency = settings.QuestionConcurrency, InboxView = InboxView with { Collapsed = null } });
             Write("preferences", settings);
             return Settings = settings;
         }
@@ -274,15 +280,16 @@ public sealed class StudioFiles
             File.Delete(FilePath("notes-" + ReviewJson.Hash(url)));
             File.Delete(FilePath(LayoutKey(url)));
             foreach (var file in Directory.EnumerateFiles(DirectoryPath, ChatPrefix(url) + "*.json")) File.Delete(file);
+            if (File.Exists(FilePath("conversations")))
+                Change<Dictionary<string, Talk>>("conversations", [], talks =>
+                {
+                    foreach (var key in talks.Where(t => string.Equals(t.Value.Url, url, StringComparison.OrdinalIgnoreCase)).Select(t => t.Key).ToArray()) talks.Remove(key);
+                });
         }
     }
     private static string ChatPrefix(string url) => "conversation-" + ReviewJson.Hash(url) + "-";
-    private static string ChatKey(string url, string topic) => ChatPrefix(url) + ReviewJson.Hash(topic);
+    internal static string ChatKey(string url, string topic) => ChatPrefix(url) + ReviewJson.Hash(topic);
     public List<Message> Conversation(string url, string topic) => Read<List<Message>>(ChatKey(url, topic), []);
-    /// <summary>A question asked again after a failure takes the place of the one that got no answer.</summary>
-    public void Append(string url, string topic, Message message) => Change<List<Message>>(ChatKey(url, topic), [], list =>
-    {
-        if (message.Speaker == "You" && list.LastOrDefault() is { Speaker: "You" } open && open.Text == message.Text) list.RemoveAt(list.Count - 1);
-        list.Add(message);
-    });
+    internal bool HasConversations(string url) => Directory.EnumerateFiles(DirectoryPath, ChatPrefix(url) + "*.json").Any();
+    public void Converse(string url, string topic, Action<List<Message>> change) => Change<List<Message>>(ChatKey(url, topic), [], change);
 }

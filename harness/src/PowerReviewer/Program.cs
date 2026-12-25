@@ -41,7 +41,7 @@ internal static class Program
     public static async Task<int> Main(string[] args)
     {
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
-        SearchPath.Refresh();
+        SearchPath.Prepare();
         if (args.Length == 0 || args[0] is "help" or "--help" or "-h") { Console.WriteLine(Help); return 0; }
         if (args[0] == "--version") { Console.WriteLine(typeof(Program).Assembly.GetName().Version); return 0; }
         using var stop = new CancellationTokenSource();

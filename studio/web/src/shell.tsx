@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, FileText, Moon, Plus, Settings2, Sun, X } from './icons'
 import { ago, api, isDark, useLoad, type Job, type Row, type Setup } from './api'
+import { AiMark, AiWorking } from './glyphs'
 import { pages } from './inbox'
 import { Panel } from './menu'
 import { Face } from './people'
@@ -16,6 +17,9 @@ export type TabInfo = {
   state?: PrState
   news?: number
   job?: Job
+  /** Your questions about it that are being answered, and answers you haven't read. */
+  asking?: number
+  answers?: number
   /** Whose pull request it is. A face is found faster than a title. */
   author?: { name: string; id?: string; org?: string }
 }
@@ -93,6 +97,13 @@ export function TitleBar({
                 )}
                 {t.state && t.state !== 'active' && Icon && <Icon />}
                 <b>{t.title}</b>
+                {!!t.asking && <AiWorking size={14} className="ai-text" />}
+                {!t.asking && !!t.answers && (
+                  <span className="news-count ai-text" title="New answers to your questions">
+                    <AiMark size={13} />
+                    {t.answers}
+                  </span>
+                )}
                 {!!t.news && at !== t.key && <span className="news-count">{t.news}</span>}
               </button>
               <button

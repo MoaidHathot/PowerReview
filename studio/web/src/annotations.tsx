@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 import type { Anchor, Comment } from './api'
 import { Bot, Cog, Info, UserRound, UserRoundCheck, Sparkles, CircleHelp } from './icons'
@@ -100,12 +100,17 @@ export function AuthorFace({
     </span>
   )
 }
+/** What your private conversations about each comment are doing, for its number in the text. */
+export const AskedAbout = createContext<Map<string, 'working' | 'failed' | 'answered'>>(new Map())
 // Shape says who (round: a person, square: a machine), the number says which.
-export function Marker({ item, group }: { item: Comment; group: boolean }) {
+export function Marker({ items }: { items: Comment[] }) {
+  const asked = useContext(AskedAbout)
+  const state = items.map((c) => asked.get(c.id)).find(Boolean)
   return (
     <>
-      {item.ordinal}
-      {group && '+'}
+      {items[0].ordinal}
+      {items.length > 1 && '+'}
+      {state && <i className="asked" data-state={state} />}
     </>
   )
 }

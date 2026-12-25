@@ -10,5 +10,6 @@
     <ProjectReference Include="../../src/PowerReview.Harness.PullRequests/PowerReview.Harness.PullRequests.csproj" />
     <ProjectReference Include="../../src/PowerReview.Harness.Sources/PowerReview.Harness.Sources.csproj" />
     <ProjectReference Include="../../src/PowerReviewer.Strategies/PowerReviewer.Strategies.csproj" />
+    <ProjectReference Include="../../src/PowerReviewer/PowerReviewer.csproj" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import { api } from './api'
-import { AiMark } from './glyphs'
+import { AiMark, AiWorking } from './glyphs'
 import { Bot, Cog } from './icons'
 
 // One small request can serve every face on screen. Rows ask while rendering,
@@ -72,6 +72,7 @@ export function Face({
   size = 26,
   kind = 'person',
   title,
+  busy = false,
   children,
 }: {
   name: string
@@ -80,6 +81,8 @@ export function Face({
   size?: number
   kind?: FaceKind
   title?: string
+  /** An AI at work right now. */
+  busy?: boolean
   children?: ReactNode
 }) {
   const known = org && id && guid.test(id) && !kind.endsWith('ai') ? keyOf(org, id) : ''
@@ -96,7 +99,11 @@ export function Face({
       title={title ?? name}
     >
       {kind === 'ai' ? (
-        <AiMark size={size * 0.62} />
+        busy ? (
+          <AiWorking size={size * 0.62} />
+        ) : (
+          <AiMark size={size * 0.62} />
+        )
       ) : kind === 'other_ai' && id ? (
         <Bot size={size * 0.66} />
       ) : kind === 'automation' ? (

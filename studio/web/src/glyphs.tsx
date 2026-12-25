@@ -23,6 +23,23 @@ export function AiMark({ size = 24, className = '', ...props }: GlyphProps) {
   )
 }
 
+/** The same note while its check is still being written. */
+export function AiWorking({ size = 24, className = '', ...props }: GlyphProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      className={'glyph ai-working ' + className}
+      aria-hidden="true"
+      {...props}
+    >
+      <path fill="currentColor" d="M3 3h13.2C20.5 3 23 5.5 23 9.3s-2.5 6.3-6.8 6.3h-5.1L3 22Z" />
+      <path className="stroke" d="m7.7 8.9 3.3 3.3 5.6-6" pathLength="1" />
+    </svg>
+  )
+}
+
 const votePaths: Record<string, string> = {
   '10': 'm3 6.3 2.2 2.2L9.2 3.8',
   '5': 'm2.3 5.7 2 2 3.4-4M9.6 8.6v.1',

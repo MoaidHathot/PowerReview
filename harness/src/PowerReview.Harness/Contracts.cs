@@ -21,7 +21,9 @@ public sealed record ReviewRequest(ReviewTarget Target, string Profile = "defaul
 public sealed record ConversationTurn(string Speaker, string Text);
 public sealed record Citation(string Evidence, string Label, string? Locator = null);
 public sealed record ReviewExhibit(string Title, string Kind, string[] Columns, string[][] Rows, string Evidence);
-public sealed record ConversationAnswer(string Text, string? ProposedBody, Citation[] Citations, ReviewExhibit[] Exhibits, string[] Contributors);
+/// <param name="AlsoRead">What the agents looked at without citing it.</param>
+public sealed record ConversationAnswer(string Text, string? ProposedBody, Citation[] Citations, ReviewExhibit[] Exhibits, string[] Contributors,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Citation[]? AlsoRead = null);
 
 // Resource and aspect have module-defined meanings. Ranges, when present, are 1-based and inclusive.
 public sealed record Location(string Resource, int? Start = null, int? End = null, string? Aspect = null);

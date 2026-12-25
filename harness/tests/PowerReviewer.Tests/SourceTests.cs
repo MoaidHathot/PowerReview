@@ -29,8 +29,6 @@ public sealed class SourceTests : IDisposable
         var subject = new Subject("v1", "s1", "article", "", [], [], new());
         var plan = new ExperimentDefinition("snippet", "Can the program read the second generated file?", [
             new("Program.cs", """
-                #:property PublishAot=false
-                #:property NuGetAudit=false
                 System.Console.WriteLine(System.IO.Directory.GetCurrentDirectory());
                 System.Console.WriteLine(System.IO.File.ReadAllText("data/input.txt"));
                 """),

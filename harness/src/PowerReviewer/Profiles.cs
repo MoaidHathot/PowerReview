@@ -19,7 +19,8 @@ public sealed record ReviewerProfile(string? Reviewer = null, StrategySettings? 
     string? CopilotPath = null, Dictionary<string, string[]>? Processes = null, int Retries = 1, uint MaxToolTurns = 12,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TempDirectory = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? OpenCodeServers = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CsharpExperiments = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CsharpExperiments = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? CheckLanguages = null);
 
 public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profiles = null,
     ProfileBinding[]? Bindings = null, string DefaultProfile = "default", string? TempDirectory = null,
@@ -74,6 +75,8 @@ public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profile
         {
             if (profile == null || !Regex.IsMatch(key, @"\A[A-Za-z0-9_-]{1,64}\z")) throw new ArgumentException("Invalid profile.");
             profile.Budget?.Validate();
+            if (profile.CheckLanguages?.Except(ReviewPolicy.LanguageNames.Keys).FirstOrDefault() is { } unknown)
+                throw new ArgumentException($"Unknown check language '{unknown}'. Use {string.Join(", ", ReviewPolicy.LanguageNames.Keys)}.");
             config.Declared.Add(key, declarations![key]!.AsObject());
             profiles[key] = config.Normalize(profile);
         }

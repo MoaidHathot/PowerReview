@@ -35,6 +35,7 @@ def agent():
         emit(dict(tool=tool, arguments=arguments))
         return json.loads(input())['evidence']
 
+    assert os.environ.get('DOTNET_ADD_GLOBAL_TOOLS_TO_PATH') == 'false', 'Nothing a review starts may change the registered PATH'
     job = json.loads(input())
     role, data = job['role'], job['input']
     if role == 'planner':

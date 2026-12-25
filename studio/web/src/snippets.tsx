@@ -66,54 +66,90 @@ export function showDiff(
 
 export type Suggestion = { url: string; file: string; start: number; end: number; commit: string }
 
-// Style the original text nodes, preserving Markdown source offsets, browser
-// selections, find-in-file ranges, and the safety boundary around rendered HTML.
+/** Colour code where it stands. Styling the original text nodes preserves Markdown source offsets, browser
+ * selections, find-in-file ranges and the safety boundary around rendered HTML. */
+export function paintSyntax(
+  text: string,
+  language: string,
+  /** The text node holding a line and column, both counted from zero. */
+  place: (line: number, column: number) => [Node, number] | undefined,
+  done?: () => void,
+) {
+  const css = (CSS as any).highlights,
+    H = (window as any).Highlight
+  if (!css || !H || language === 'plaintext' || text.length > 120000) return
+  let disposed = false
+  const ranges: [string, Range][] = []
+  const paint = async () => {
+    await monaco.editor.colorize(' ', language, {})
+    if (disposed) return
+    const lines = text.split('\n')
+    monaco.editor.tokenize(text, language).forEach((tokens, i) => {
+      for (const [j, token] of tokens.entries()) {
+        const type = token.type.split('.')[0]
+        if (!['keyword', 'string', 'comment', 'number', 'type', 'tag', 'attribute', 'regexp'].includes(type))
+          continue
+        const from = place(i, token.offset),
+          to = place(i, tokens[j + 1]?.offset ?? lines[i].length)
+        if (!from || !to) continue
+        const range = new Range(),
+          key = 'snippet-' + type
+        range.setStart(...from)
+        range.setEnd(...to)
+        if (!css.has(key)) css.set(key, new H())
+        css.get(key).add(range)
+        ranges.push([key, range])
+      }
+    })
+    done?.()
+  }
+  void paint().catch(() => {
+    /* Plain text remains selectable. */
+  })
+  return () => {
+    disposed = true
+    for (const [key, r] of ranges) css.get(key)?.delete(r)
+  }
+}
+/** Mark every place a word occurs, without breaking up the text it stands in. */
+export function paintMatches(
+  lines: string[],
+  word: string,
+  place: (line: number, column: number) => [Node, number] | undefined,
+) {
+  const css = (CSS as any).highlights,
+    H = (window as any).Highlight
+  if (!css || !H || !word) return
+  if (!css.has('snippet-match')) css.set('snippet-match', new H())
+  const matches = css.get('snippet-match'),
+    ranges: Range[] = [],
+    find = new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+  lines.forEach((text, i) => {
+    for (const hit of text.matchAll(find)) {
+      const from = place(i, hit.index),
+        to = place(i, hit.index + hit[0].length)
+      if (!from || !to) continue
+      const range = new Range()
+      range.setStart(...from)
+      range.setEnd(...to)
+      matches.add(range)
+      ranges.push(range)
+    }
+  })
+  return () => ranges.forEach((r) => matches.delete(r))
+}
 function useSyntax(code: HTMLElement, text: string, language: string) {
   useEffect(() => {
-    const node = code.firstChild,
-      css = (CSS as any).highlights,
-      H = (window as any).Highlight
-    if (
-      !node ||
-      node.nodeType !== Node.TEXT_NODE ||
-      code.childNodes.length !== 1 ||
-      !css ||
-      !H ||
-      language === 'plaintext' ||
-      text.length > 120000
+    const node = code.firstChild
+    if (!node || node.nodeType !== Node.TEXT_NODE || code.childNodes.length !== 1) return
+    const starts = [0]
+    for (const line of text.split('\n')) starts.push(starts[starts.length - 1] + line.length + 1)
+    return paintSyntax(
+      text,
+      language,
+      (line, column) => [node, starts[line] + column],
+      () => (code.dataset.syntax = language),
     )
-      return
-    let disposed = false
-    const ranges: [string, Range][] = []
-    const highlight = async () => {
-      await monaco.editor.colorize(' ', language, {})
-      if (disposed) return
-      let start = 0
-      const lines = text.split('\n')
-      monaco.editor.tokenize(text, language).forEach((tokens, i) => {
-        for (const [j, token] of tokens.entries()) {
-          const type = token.type.split('.')[0]
-          if (!['keyword', 'string', 'comment', 'number', 'type', 'tag', 'attribute', 'regexp'].includes(type))
-            continue
-          const range = new Range(),
-            key = 'snippet-' + type
-          range.setStart(node, start + token.offset)
-          range.setEnd(node, start + (tokens[j + 1]?.offset ?? lines[i].length))
-          if (!css.has(key)) css.set(key, new H())
-          css.get(key).add(range)
-          ranges.push([key, range])
-        }
-        start += lines[i].length + 1
-      })
-      code.dataset.syntax = language
-    }
-    void highlight().catch(() => {
-      /* Plain text remains selectable. */
-    })
-    return () => {
-      disposed = true
-      for (const [key, r] of ranges) css.get(key)?.delete(r)
-    }
   }, [code, text, language])
 }
 
@@ -214,7 +250,17 @@ function CopySnippet({ text }: { text: string }) {
     </button>
   )
 }
-function SnippetBar({ pre, path, target }: { pre: HTMLElement; path: string; target?: Suggestion }) {
+function SnippetBar({
+  pre,
+  path,
+  target,
+  name,
+}: {
+  pre: HTMLElement
+  path: string
+  target?: Suggestion
+  name?: string
+}) {
   const code = pre.querySelector('code') || pre,
     text = code.textContent || '',
     hint = code.className.match(/^language-([\w+#.-]+)$/i)?.[1]?.toLowerCase() || ''
@@ -241,7 +287,7 @@ function SnippetBar({ pre, path, target }: { pre: HTMLElement; path: string; tar
   }
   return (
     <div className="snippet-tools" onClick={(e) => e.stopPropagation()}>
-      <b>{language === 'csharp' ? 'C#' : language === 'plaintext' ? 'Text' : language}</b>
+      <b>{name ?? (language === 'csharp' ? 'C#' : language === 'plaintext' ? 'Text' : language)}</b>
       {!sourceBlock && lines > 6 && (
         <button onClick={() => collapse(!fold)}>{fold ? `Show ${lines} lines` : 'Collapse'}</button>
       )}
@@ -279,11 +325,14 @@ export function Snippets({
   html,
   file,
   target,
+  name,
 }: {
   root: RefObject<HTMLElement | null>
   html?: string
   file: string
   target?: Suggestion
+  /** Shown instead of the language. */
+  name?: string
 }) {
   const [slots, set] = useState<{ host: HTMLElement; pre: HTMLElement }[]>([])
   useLayoutEffect(() => {
@@ -300,18 +349,21 @@ export function Snippets({
     return () => slots.forEach((s) => s.host.remove())
   }, [root, html])
   return slots.map(({ pre, host }, i) =>
-    createPortal(<SnippetBar pre={pre} path={file} target={target} />, host, String(i)),
+    createPortal(<SnippetBar pre={pre} path={file} target={target} name={name} />, host, String(i)),
   )
 }
 
-export function EvidenceCode({ text, file }: { text: string; file: string }) {
+export function EvidenceCode({ text, file, name }: { text: string; file: string; name?: string }) {
   const root = useRef<HTMLDivElement>(null)
   return (
-    <div ref={root}>
-      <pre>
-        <code>{text}</code>
-      </pre>
-      <Snippets root={root} html={text} file={file} />
-    </div>
+    <>
+      <div ref={root}>
+        <pre>
+          <code>{text}</code>
+        </pre>
+      </div>
+      {/* After the element it looks into, which React fills in first. */}
+      <Snippets root={root} html={text} file={file} name={name} />
+    </>
   )
 }

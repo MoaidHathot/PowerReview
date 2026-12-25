@@ -39,6 +39,7 @@ import { followDrag } from './drag'
 import { Markdown } from './markdown'
 import { annotationTitle, authorKinds, AuthorFace, lines, located, tone } from './annotations'
 import { useCard, type CardMemory } from './notebook'
+import { TalkStrip, type Talk } from './questions'
 import { gravityOf, speakerOf, writerOf, type Speaker } from './speakers'
 import type { LaterCheck } from './triage'
 
@@ -245,7 +246,27 @@ export function Composer({
   )
 }
 
+/** What a private conversation about a comment, or about one reply to it, starts from. */
+export function chatAbout(c: Comment, reply?: any): Chat {
+  return reply
+    ? {
+        topic: `${c.id}:${reply.id}`,
+        title: `Reply by ${reply.author.name}`,
+        comment: { ...c, body: reply.body, run: undefined, finding: undefined, roles: undefined },
+        parent: reply.id,
+      }
+    : {
+        topic: c.id,
+        title: c.kind === 'thread' ? 'Discussion' : c.title || `About ${c.author}’s comment`,
+        comment: c,
+        role: c.kind !== 'thread' && c.roles?.length ? 'origin' : undefined,
+      }
+}
+
 export type CardActions = {
+  /** Your private conversations by the comment they are about, replies included. */
+  talks: Map<string, Talk[]>
+  converse: (talk: Talk) => void
   /** A file's name, with as much of its folder as it takes to tell it from the others. */
   fileName: (path: string) => string
   judgments: Map<number, Judgment>
@@ -426,13 +447,18 @@ export function Card({
     external(url.href)
   }
   const history = draft ? d : c.draftId ? a.view.session.draft_operations[c.draftId] : undefined
-  const talk = () =>
-    a.ask({
-      topic: c.id,
-      title: thread ? 'Discussion' : c.title || `About ${c.author}’s comment`,
-      comment: c,
-      role: !thread && c.roles?.length ? 'origin' : undefined,
-    })
+  const talks = a.talks.get(c.id) ?? []
+  /** How often this was answered before. A conversation is worth coming back to. */
+  const answers = (topic: string) => {
+    const count = talks.find((t) => t.topic === topic)?.answers
+    return (
+      !!count && (
+        <i className="answers" title={`${count} ${count === 1 ? 'answer' : 'answers'} so far`}>
+          {count}
+        </i>
+      )
+    )
+  }
   const begin = (e: React.PointerEvent) => {
     e.preventDefault()
     e.stopPropagation()
@@ -504,6 +530,7 @@ export function Card({
       onMouseEnter={() => a.hover(c.id)}
       onMouseLeave={() => a.hover()}
     >
+      <TalkStrip talks={talks} open={a.converse} />
       <div
         className="comment-head"
         onPointerDown={
@@ -814,19 +841,9 @@ export function Card({
                     <Reply />
                     Reply here
                   </button>
-                  <button
-                    className="small purple"
-                    onClick={() =>
-                      a.ask({
-                        topic: `${c.id}:${m.id}`,
-                        title: `Reply by ${m.author.name}`,
-                        comment: { ...c, body: m.body, run: undefined, finding: undefined, roles: undefined },
-                        parent: m.id,
-                      })
-                    }
-                  >
+                  <button className="small purple" onClick={() => a.ask(chatAbout(c, m))}>
                     <Sparkles />
-                    Ask about reply
+                    Ask about reply {answers(`${c.id}:${m.id}`)}
                   </button>
                   {mode === 'reply:' + m.id && (
                     <Composer {...composer} thread={d.id} parent={m.id} close={() => set('')} />
@@ -975,9 +992,13 @@ export function Card({
                 Evidence
               </button>
             )}
-            <button className="small purple" onClick={talk}>
+            <button
+              className="small purple"
+              title={answers(c.id) ? 'Continue your private conversation' : undefined}
+              onClick={() => a.ask(chatAbout(c))}
+            >
               <Sparkles />
-              {thread ? 'Ask about thread' : 'Ask'}
+              {thread ? 'Ask about thread' : 'Ask'} {answers(c.id)}
             </button>
             {priority &&
               !priority.marked &&

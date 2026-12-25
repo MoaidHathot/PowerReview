@@ -34,7 +34,7 @@ public sealed class Program : Window
     {
         try
         {
-            SearchPath.Refresh();
+            SearchPath.Prepare();
             var app = new Application();
             var window = new Program(args);
             using var instance = new Mutex(true, "Local\\PowerReviewerStudio-" + ReviewJson.Hash(Environment.UserName + window._capture)[..20], out bool owned);
@@ -91,7 +91,7 @@ public sealed class Program : Window
                 MessageBox.Show("Waiting for Azure DevOps to confirm your submission. Close Studio after it finishes.", Title);
                 return;
             }
-            if (_desks.Values.Any(d => d.Busy) && MessageBox.Show("There are active reviews. Exit and interrupt them?", Title,
+            if (_desks.Values.Any(d => d.Busy) && MessageBox.Show("AI is still working on a review or a question. Exit and interrupt it?", Title,
                 MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
             _closing = true;
             await _stop.CancelAsync();

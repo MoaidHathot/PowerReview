@@ -379,24 +379,22 @@ export function ReviewDialog({
             enabled
             {chosen.project_tests ? ' · Project tests available' : ''}
           </div>
-          {chosen.scratch_csharp ? (
+          {chosen.checks?.length ? (
             <label className="check">
               <input type="checkbox" checked={csharp} onChange={(e) => allowCsharp(e.target.checked)} />
-              <FlaskConical /> Let agents test C# claims when evidence matters
+              <FlaskConical /> Let agents test a claim by running a small program
             </label>
           ) : (
             <small>
               {!setup.settings.local_experiments
                 ? 'Local experiments are off in Preferences.'
-                : !chosen.sdk_available
-                  ? 'C# checks need .NET SDK 10 or later.'
-                  : 'C# checks are unavailable under these settings.'}
+                : 'Checks are unavailable under these settings.'}
             </small>
           )}
-          {chosen.scratch_csharp && csharp && (
+          {!!chosen.checks?.length && csharp && (
             <small>
-              Runs generated C# in a temporary folder as your Windows user. Up to {chosen.max_experiments}{' '}
-              experiments.
+              In {chosen.checks.join(', ').replace(/, ([^,]*)$/, ' or $1')}, up to {chosen.max_experiments}{' '}
+              times. Windows keeps it from changing anything outside its own temporary folder.
             </small>
           )}
         </div>
@@ -937,6 +935,16 @@ export function SettingsDialog({
                   onChange={(e) => edit({ refresh_minutes: +e.target.value })}
                 />
               </label>
+              <label>
+                Questions answered at once
+                <input
+                  type="number"
+                  min="1"
+                  max="8"
+                  value={config.question_concurrency}
+                  onChange={(e) => edit({ question_concurrency: +e.target.value })}
+                />
+              </label>
             </div>
             <div className="fields">
               <label>
@@ -983,8 +991,9 @@ export function SettingsDialog({
               Allow local experiments in reviews and Ask
             </label>
             <small>
-              Agents may run a generated C# check or an explicitly configured test command under your Windows
-              account. A temporary folder does not sandbox code.
+              Agents may write a small C#, PowerShell, Python or JavaScript program to test a claim. It runs
+              under your account, but Windows keeps it from changing your files, registry or PATH. It can still
+              read them and use the network. Your own configured test command runs without that protection.
             </small>
             {traffic && (
               <div className="summary-box">

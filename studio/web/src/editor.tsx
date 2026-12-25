@@ -644,10 +644,7 @@ export function Editor({
           reset={() => onSplit(undefined)}
         />
       )}
-      {code &&
-        glyphs.map(({ node, group }) =>
-          createPortal(<Marker item={group[0]} group={group.length > 1} />, node, group[0].id),
-        )}
+      {code && glyphs.map(({ node, group }) => createPortal(<Marker items={group} />, node, group[0].id))}
       {(mode === 'preview' || mode === 'both') && (
         <Markdown
           url={url}
