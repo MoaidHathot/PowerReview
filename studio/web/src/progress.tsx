@@ -189,7 +189,20 @@ export function ProgressDialog({
               {job.attempt > 1 && ` · Attempt ${job.attempt}`}
             </small>
           </div>
-          <span className="badge violet">{jobTitle(job)}</span>
+          <span
+            className="badge"
+            data-tone={
+              job.incomplete
+                ? 'wait'
+                : ['failed', 'timed_out', 'interrupted'].includes(job.state)
+                  ? 'no'
+                  : job.state === 'complete'
+                    ? 'ok'
+                    : 'ai'
+            }
+          >
+            {jobTitle(job)}
+          </span>
         </div>
         <div className="run-stats">
           <span>

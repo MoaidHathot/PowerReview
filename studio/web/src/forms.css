@@ -560,7 +560,7 @@ label.choice {
   margin-top: 3px;
 }
 .run-overview .badge {
-  color: var(--ai);
+  color: var(--tone);
   font-size: 14px;
 }
 .run-stats {
