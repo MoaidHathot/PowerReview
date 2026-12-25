@@ -1,8 +1,10 @@
 import { useState } from 'react'
-import { CircleCheck, CircleDashed, CircleEllipsis, Clock3, ChevronRight, Sparkles } from 'lucide-react'
-import { active, pretty, type Job, type Row, type View } from './api'
+import { ChevronRight, Sparkles } from './icons'
+import { active, pretty, subjectKey, type Job, type Row, type View } from './api'
+import { VoteGlyph } from './glyphs'
+import { Face } from './people'
+import { Elapsed, jobTitle, when } from './progress'
 import { Modal } from './ui'
-import { when } from './progress'
 
 // Inbox discovery can lag a newly pushed commit. A report's observed version
 // is useful even when discovery hasn't confirmed the latest iteration yet.
@@ -26,15 +28,21 @@ function parts(job: Job) {
   return `${p.reviewed}/${p.total} parts checked${p.excluded ? ` · ${p.excluded} excluded` : ''}${job.incomplete ? ' · Partial' : ''}`
 }
 
-export function ReviewCoverage({
+/** Where the AI stands on this version, in the same shape as the approvals: a
+ * face, a stamp and two lines. Work in progress opens its progress, new results
+ * open the report, everything else explains what was covered. */
+export function AiStatus({
   view,
   jobs,
+  job,
   newer,
   openRun,
   progress,
 }: {
   view: View
   jobs: Job[]
+  /** The review to talk about: running first, then the one being read or the latest. */
+  job?: Job
   newer?: number
   openRun: (run: string) => void
   progress: (id: string) => void
@@ -43,7 +51,8 @@ export function ReviewCoverage({
   const s = view.session,
     version = s.iteration.id,
     label = version ? `v${version}` : 'Document'
-  const all = jobs.filter((j) => j.assignment.address === s.pull_request.url)
+  const key = subjectKey(s.pull_request.url)
+  const all = jobs.filter((j) => subjectKey(j.assignment.address) === key)
   const current = all.filter(
     (j) => j.progress?.comparison === (view.document ? s.iteration.source_commit : view.comparison),
   )
@@ -91,28 +100,96 @@ export function ReviewCoverage({
                   : latest?.progress?.iteration
                     ? `Last AI · v${latest.progress.iteration}`
                     : 'No review recorded'
-  const Icon = full ? CircleCheck : running ? Clock3 : recorded ? CircleEllipsis : CircleDashed
   const votes = (s.pull_request.reviewers || []).filter((r: any) => r.vote).length
   const threads = s.threads.items.filter(
     (t: any) => !t.is_deleted && t.tracking?.original_iteration === version,
   ).length
+
+  const p = job?.progress,
+    working = !!job && active(job),
+    failed = !!job && !working && !!job.error && !job.has_report,
+    seen = p?.iteration ? `v${p.iteration} · ` : ''
+  const sources = job?.warnings?.length
+    ? ` · ${job.warnings.length} source ${job.warnings.length === 1 ? 'issue' : 'issues'}`
+    : ''
+  const news = working || failed || !!job?.ready
+  const tone = working || job?.ready ? 'ai' : failed ? 'no' : recorded?.incomplete && !full ? 'wait' : ''
+  const vote = failed ? -10 : full && !working ? 10 : recorded?.incomplete && !working ? -5 : 0
+  const title = working
+    ? job!.state === 'queued'
+      ? 'AI review queued'
+      : `${jobTitle(job!)}${p?.planned ? ` ${p.completed} of ${p.planned}` : ''}`
+    : job?.ready
+      ? job.incomplete
+        ? 'Partial AI results are in'
+        : 'New AI results'
+      : failed
+        ? jobTitle(job!)
+        : full || running || recorded
+          ? state
+          : current.length
+            ? 'AI review unfinished'
+            : latest?.progress?.iteration
+              ? `Last AI · v${latest.progress.iteration}`
+              : 'No AI review yet'
+  const detail = working ? (
+    <>
+      <Elapsed job={job!} short />
+      {!!p?.active.length && ` · ${p.active.length} working now`}
+      {!!p?.restored && ` · ${p.restored} restored`}
+      {sources}
+    </>
+  ) : job?.ready ? (
+    `${seen}finished ${when(job.ended || job.created)}`
+  ) : failed ? (
+    job!.error
+  ) : recorded ? (
+    `${label} · ${when(recorded.ended || recorded.started || recorded.created)}`
+  ) : (
+    `${label}${newer ? `, v${newer} is waiting` : ''}`
+  )
+  function follow() {
+    if (!news) return setOpen(true)
+    if (job!.ready && job!.run && !working) openRun(job!.run)
+    else progress(job!.id)
+  }
   return (
     <>
       <button
-        className={'coverage-chip ' + (full ? 'complete' : running ? 'running' : '')}
-        onClick={() => setOpen(true)}
-        title="Review coverage · compare agent reports, file progress and Azure activity"
-        aria-label="Review coverage"
+        className={'ai-status' + (news ? ' job-summary ' + (job!.incomplete ? 'partial' : job!.state) : '')}
+        data-tone={tone}
+        data-known={!!full || !!recorded || news}
+        onClick={follow}
+        aria-label={news ? 'Review progress' : 'Review coverage'}
+        title={
+          news
+            ? `${job!.error || title}\nStarted ${new Date(job!.started || job!.created).toLocaleString()}${job!.ended ? ` · Finished ${new Date(job!.ended).toLocaleString()}` : ''}`
+            : 'What was reviewed in this version, and by whom'
+        }
       >
-        <Icon />
-        {label} · {state}
-        <ChevronRight />
+        <Face kind="ai" name="PowerReviewer" size={26}>
+          {!!vote && (
+            <i className="stamp" data-verdict={vote}>
+              <VoteGlyph vote={vote} />
+            </i>
+          )}
+        </Face>
+        <span className="signoff-text">
+          <b>{title}</b>
+          <small>{detail}</small>
+        </span>
+        {working && (
+          <progress
+            aria-label="Completed investigations"
+            max={p?.planned || 1}
+            value={p?.planned ? p.completed : job!.state === 'queued' ? 0 : undefined}
+          />
+        )}
       </button>
       {open && (
         <Modal title={`Review coverage · ${label}`} close={() => setOpen(false)}>
           <div className="coverage-body scroll">
             <div className="coverage-intro">
-              <Icon />
               <div>
                 <b>{state}</b>
                 <small>

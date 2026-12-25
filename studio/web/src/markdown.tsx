@@ -3,6 +3,7 @@ import { Mentions, renderMentions } from './mentions'
 import { Snippets, type Suggestion } from './snippets'
 import { createPortal } from 'react-dom'
 import { lineStarts } from './reading-position'
+import { registerPane } from './surfaces'
 import DOMPurify from 'dompurify'
 import { api, external, useLoad, type Anchor, type Comment } from './api'
 import {
@@ -269,6 +270,20 @@ export function Markdown({
     onReady(root.current?.closest<HTMLElement>('.preview-pane') ?? null)
     return () => onReady(null)
   }, [onReady, html])
+  useLayoutEffect(() => {
+    const node = onSelect && html ? root.current?.closest<HTMLElement>('.preview-pane') : undefined
+    if (!node) return
+    return registerPane({
+      kind: 'preview',
+      side: 'right',
+      node,
+      anchor: (c) => {
+        const box = node.querySelector(`.paper-pin.${traceClass(c.id)}`)?.getBoundingClientRect()
+        return box && { x: box.right, y: box.top + box.height / 2 }
+      },
+      spine: () => (root.current?.getBoundingClientRect().left ?? 0) - 10,
+    })
+  }, [html, !!onSelect])
   function select() {
     const s = document.getSelection(),
       box = root.current

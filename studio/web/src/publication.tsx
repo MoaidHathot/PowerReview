@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { LoaderCircle, RefreshCw, Send, SquareCheckBig } from 'lucide-react'
+import { LoaderCircle, RefreshCw, Send, SquareCheckBig } from './icons'
 import { api, notify, type Comment } from './api'
 import { Modal } from './ui'
 import { Markdown } from './markdown'

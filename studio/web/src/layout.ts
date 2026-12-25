@@ -16,6 +16,7 @@ export type BookmarkPosition = { line: number; bottom: boolean; left?: number }
 type Deck = {
   inline?: Record<string, Placement>
   floats?: Record<string, Point>
+  pinned?: string[]
   stack?: string[]
   stackPosition?: Point
   minimized?: string[]
@@ -31,6 +32,7 @@ type Panes = {
   right?: boolean
   width?: number
   treeWidth?: number
+  split?: number
 }
 type Review = {
   attention?: Record<string, AttentionMark>
@@ -44,13 +46,21 @@ export type Layout = { panes: Panes; review: Review }
 
 declare global {
   interface Window {
-    studioArrangement?: () => Layout & { url: string }
+    studioArrangement?: () => Layout & { url: string; through?: number }
   }
 }
 
 // Presentation is separate from the revisioned review session. Only identifiers,
 // preferences and coordinates are stored; never source, draft or comment bodies.
-export function useReviewLayout(url: string, view: View, from?: number, to?: number) {
+export function useReviewLayout(
+  url: string,
+  view: View,
+  from?: number,
+  to?: number,
+  witnessed: () => number | undefined = () => undefined,
+) {
+  const seen = useRef(witnessed)
+  seen.current = witnessed
   const [panes, setPanes] = useState<Panes>(view.layout?.panes ?? {})
   const [review, setReview] = useState<Review>(view.layout?.review ?? {})
   const positions = useRef<Record<string, BookmarkPosition>>({ ...review.positions })
@@ -78,8 +88,9 @@ export function useReviewLayout(url: string, view: View, from?: number, to?: num
   }, [review, panes, schedule])
   useLayoutEffect(() => {
     // WebView2 can be disposed before pagehide on Alt+F4. The native host reads
-    // the last snapshot before disposing the web view and workspace.
-    window.studioArrangement = snapshot
+    // the last snapshot before disposing the web view and workspace, together
+    // with how far into the change history the reader got.
+    window.studioArrangement = () => ({ ...snapshot(), through: seen.current() })
     window.addEventListener('pagehide', save)
     window.addEventListener('blur', save)
     return () => {

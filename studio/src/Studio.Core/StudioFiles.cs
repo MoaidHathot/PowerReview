@@ -68,6 +68,7 @@ public sealed class InboxRepositories
     };
 }
 
+public sealed record OpenTab(string Url, string Title, int? Number = null);
 public sealed record Visit(string? Source, int? Iteration, string At, bool Saved = false);
 public sealed record Document(string Address, string Path, string Title, string Version, string Updated);
 public sealed record Message(string Id, string Speaker, string Text, DateTimeOffset At, string? Run = null,

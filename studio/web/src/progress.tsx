@@ -12,7 +12,7 @@ import {
   Plug,
   Square,
   Sparkles,
-} from 'lucide-react'
+} from './icons'
 import { active, api, external, pretty, report, useLoad, type Job, type Recovery } from './api'
 import { Modal } from './ui'
 
@@ -40,7 +40,7 @@ function clock(sec: number) {
     `:${String(s % 60).padStart(2, '0')}`
   )
 }
-function Elapsed({ job }: { job: Job }) {
+export function Elapsed({ job, short = false }: { job: Job; short?: boolean }) {
   const [now, set] = useState(Date.now())
   useEffect(() => {
     if (!active(job)) return
@@ -51,7 +51,11 @@ function Elapsed({ job }: { job: Job }) {
   return (
     <time>
       {clock(duration)}
-      {job.state === 'queued' ? ' waiting' : ` / ${clock(job.seconds + (job.progress?.wait_seconds || 0))}`}
+      {short
+        ? ''
+        : job.state === 'queued'
+          ? ' waiting'
+          : ` / ${clock(job.seconds + (job.progress?.wait_seconds || 0))}`}
     </time>
   )
 }
@@ -117,49 +121,6 @@ export function RunLimits({ job, limitations }: { job?: Job; limitations?: strin
         </details>
       )}
     </div>
-  )
-}
-export function JobSummary({ job, open }: { job: Job; open: () => void }) {
-  const p = job.progress
-  return (
-    <button
-      className={'job-summary ' + (job.incomplete ? 'partial' : job.state)}
-      onClick={open}
-      title={`View review progress · Started ${new Date(job.started || job.created).toLocaleString()}${job.ended ? ` · Finished ${new Date(job.ended).toLocaleString()}` : ''}`}
-      aria-label="Review progress"
-    >
-      {active(job) ? (
-        <LoaderCircle className="spin" />
-      ) : job.state === 'complete' && !job.incomplete ? (
-        <CheckCircle2 />
-      ) : (
-        <AlertCircle />
-      )}
-      <b>{jobTitle(job)}</b>
-      <span>
-        {p?.iteration && `v${p.iteration} · `}
-        {when(job.ended || job.started || job.created)}
-      </span>
-      {job.ready && <span className="badge ready-badge">New results</span>}
-      {!!p?.restored && <span className="badge violet">{p.restored} restored</span>}
-      {!!p?.planned && (
-        <>
-          <progress aria-label="Completed investigations" max={p.planned} value={p.completed} />
-          <span>
-            {p.completed}/{p.planned} {p.planned === 1 ? 'investigation' : 'investigations'}
-          </span>
-        </>
-      )}
-      {p && !!p.active.length && active(job) && <span className="active-count">{p.active.length} running</span>}
-      {job.warnings?.length ? (
-        <span className="badge coral">
-          {job.warnings.length} source {job.warnings.length === 1 ? 'issue' : 'issues'}
-        </span>
-      ) : null}
-      <span className="grow crop">{job.error || (!active(job) && job.activity)}</span>
-      <Elapsed job={job} />
-      <span>Details →</span>
-    </button>
   )
 }
 export function ProgressDialog({

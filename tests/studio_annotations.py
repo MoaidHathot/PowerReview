@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from studio_contract import browser, CAPTURES, Desk, seed_azure
+from studio_contract import arrange, browser, CAPTURES, Desk, seed_azure
 
 
 def exercise(page, click, screen):
@@ -28,9 +28,9 @@ def exercise(page, click, screen):
     page.keyboard.press('Control+f');page.get_by_label('Find in file').fill('item083')
     page.locator('.modified .file-hit.current').first.wait_for()
     page.get_by_label('Find in file').fill('item001');settled();page.keyboard.press('Escape')
-    click('Minimize all');assert page.locator('.comments .comment.minimized').count()==4
+    arrange(page,'Minimize all');assert page.locator('.comments .comment.minimized').count()==4
     assert code.locator('.pin').count()==2
-    click('Expand all');click('Float all');assert page.locator('.float-stack .comment').count()==4
+    arrange(page,'Expand all');arrange(page,'Float all');assert page.locator('.float-stack .comment').count()==4
     click('Return all');page.locator('.float-stack').wait_for(state='detached')
     page.get_by_label('Filter comments').select_option('My comments')
     assert page.locator('.comments .comment').count()==2
@@ -49,13 +49,13 @@ def exercise(page, click, screen):
     screen('annotations')
     # Multiple anchored conversations at L6 must reserve distinct view zones
     # even when their ranges overlap and one is a multiline comment.
-    click('Inline all')
+    arrange(page,'Inline all')
     page.locator('.code-thread [data-comment="thread:12"]').wait_for()
     page.locator('.code-thread [data-comment="thread:13"]').wait_for()
     settled()
     zones = page.locator('.code-thread').evaluate_all('''nodes=>nodes.map(n=>n.getBoundingClientRect()).sort((a,b)=>a.y-b.y).map(r=>[r.y,r.bottom])''')
     assert len(zones)==3 and zones[0][1]<=zones[1][0]+1,zones
-    click('Reset layout')
+    arrange(page,'Reset layout')
     code.locator('.pin.you').click()
     inline = page.locator('.code-thread')
     inline.get_by_text('The order may be empty.', exact=True).wait_for()
@@ -153,12 +153,12 @@ def exercise(page, click, screen):
     section(17).locator('span').first.dblclick()
     click('Note');paper.locator('.paper-thread textarea').fill('Second heading')
     click('Save note');page.locator('.comments .comment').nth(1).wait_for()
-    click('Inline all');paper.locator('.paper-thread').nth(1).wait_for(state='attached')
+    arrange(page,'Inline all');paper.locator('.paper-thread').nth(1).wait_for(state='attached')
     paper.locator('.paper-thread',has_text='Second heading').wait_for()
     scroll_to(9)
     paper.locator('.paper-thread',has_text='Remember this heading').wait_for()
     assert paper.locator('.paper-thread').count()==2
-    click('Reset layout')
+    arrange(page,'Reset layout')
     page.locator('.comments .comment',has_text='Second heading').locator('.markdown p').click()
     page.wait_for_function('''() => {const row=[...document.querySelectorAll('.preview-pane h2')].find(h=>h.innerText.includes('Section 017'));
         const pane=row.closest('.preview-pane').getBoundingClientRect();const r=row.getBoundingClientRect();return r.y>=pane.y && r.bottom<=pane.bottom}''')

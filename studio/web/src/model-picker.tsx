@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, ChevronDown, RefreshCw, Search } from 'lucide-react'
+import { Check, ChevronDown, RefreshCw, Search } from './icons'
 import { api, useLoad, type Model, type Profile } from './api'
 
 function tokens(n?: number) {

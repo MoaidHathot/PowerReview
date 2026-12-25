@@ -1,77 +1,62 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeft,
-  ArrowUp,
+  AlignLeft,
   ArrowDown,
+  ArrowUp,
+  Bookmark,
+  BookOpenText,
+  Braces,
   ChevronDown,
   ChevronRight,
-  FileCode2,
-  FileText,
-  Folder,
-  History,
-  MessageSquare,
+  ChevronsUpDown,
+  Columns2,
   ExternalLink,
-  Sparkles,
-  RefreshCw,
+  FileText,
+  Files,
+  Grip,
+  History,
+  Info,
+  LayoutPanelLeft,
+  Link,
+  MessageSquare,
   PanelLeft,
   PanelRight,
-  LoaderCircle,
   Plus,
-  Send,
-  X,
-  Link,
-  CircleCheck,
-  Grip,
+  RefreshCw,
   RotateCcw,
-  Bot,
-  TriangleAlert,
-  Bookmark,
-  AlignLeft,
-  Columns2,
-  Files,
-  BookOpenText,
-  WrapText,
-  Braces,
-  SquareSplitHorizontal,
   Search,
-  Info,
-  ChevronsUpDown,
-} from 'lucide-react'
+  Send,
+  Sparkles,
+  SquareSplitHorizontal,
+  FileCode2,
+  TriangleAlert,
+  WrapText,
+  X,
+} from './icons'
 import {
   api,
-  report,
+  external,
+  nameOf,
   notify,
   pretty,
-  external,
-  sourceLink,
+  report,
   short,
-  active,
-  ago,
-  nameOf,
+  sourceLink,
+  useInputs,
   type Anchor,
+  type Changes,
   type Chat,
   type Comment,
   type Diff,
   type Job,
   type Mode,
+  type Run,
   type Setup,
   type View,
-  type Run,
 } from './api'
-import { Avatar, Modal, Empty, Loading } from './ui'
-import { Confirm, type QueueTarget } from './dialogs'
-import { Editor, type StreamSize } from './editor'
-import { ChangeStream } from './change-stream'
-import { Card, Composer, commentsFor, type CardActions, type CardMemory, type Write } from './discussions'
-import { annotationTitle, lines, tone, authorKind, type InlineThread, type Surface } from './annotations'
-import { layouts, useReviewLayout, type Point } from './layout'
-import { Markdown } from './markdown'
+import { About } from './about'
+import { annotationTitle, authorKind, lines, tone, type InlineThread, type Surface } from './annotations'
 import { Assistant, ProofDialog, type Proof } from './assistant'
-import { Submission } from './publication'
-import { JobSummary, RunLimits, when } from './progress'
-import { ThreadDecisions } from './thread-decisions'
-import { LiveBar, useLiveReview } from './live-review'
-import { ReviewCoverage } from './coverage'
 import {
   attentionFilter,
   buckets,
@@ -81,14 +66,36 @@ import {
   type Bucket,
   type Judgment,
 } from './attention'
+import { ChangeStream } from './change-stream'
+import { ActivityFeed, Since, unseen } from './changes'
+import { AiStatus } from './coverage'
+import { Confirm, type QueueTarget } from './dialogs'
+import { Card, commentsFor, Composer, type CardActions, type Write } from './discussions'
+import { Editor, type StreamSize } from './editor'
+import { Explorer } from './explorer'
+import { layouts, useReviewLayout } from './layout'
+import { LiveState, useLiveReview } from './live-review'
 import { Mentions, useDirectory } from './mentions'
-import { Vote } from './inbox-actions'
+import { Panel } from './menu'
+import { blank, notebookFor, written } from './notebook'
+import { FloatingStack, Notes } from './notes'
+import { Face } from './people'
+import { RunLimits, when } from './progress'
+import { Submission } from './publication'
+import { Versions, type VersionMark } from './ruler'
+import type { Runs } from './runs'
+import { reviewersOf, SignOff, VoteLabel } from './signoff'
+import { Separator } from './split'
+import { PrStatus, stateOf, usePrActions, type StateResult } from './status'
+import { ThreadDecisions } from './thread-decisions'
+import { Empty, Loading, Modal } from './ui'
 
 type Props = {
   url: string
   initial: View
   setup: Setup
   jobs: Job[]
+  runs: Runs
   track: (id: string) => void
   retry: (job: Job) => void
   markSeen: (id: string) => void
@@ -96,20 +103,17 @@ type Props = {
   close: () => void
   run: (targets: QueueTarget[], previous?: string) => void
   settings: () => void
+  /** Azure confirmed a new status for this pull request. */
+  confirmed: (result: StateResult) => void
+  /** What this review shows now, for its tab and the lists. */
+  observed: (view: View) => void
 }
-const votes: Record<string, string> = {
-  approve: 'Approve',
-  approve_with_suggestions: 'Approve with suggestions',
-  wait_for_author: 'Wait for author',
-  reject: 'Reject',
-  no_vote: 'Reset vote',
-}
-const voteValue: Record<string, number> = {
-  approve: 10,
-  approve_with_suggestions: 5,
-  wait_for_author: -5,
-  reject: -10,
-  no_vote: 0,
+const votes: Record<string, [string, number]> = {
+  approve: ['Approve', 10],
+  approve_with_suggestions: ['Approve with suggestions', 5],
+  wait_for_author: ['Wait for author', -5],
+  reject: ['Reject', -10],
+  no_vote: ['Reset vote', 0],
 }
 const modes: Record<Mode, [string, any]> = {
   split: ['Side by side', Columns2],
@@ -120,12 +124,9 @@ const modes: Record<Mode, [string, any]> = {
 }
 const closed = ['closed', 'fixed', 'wont_fix', 'by_design']
 const emptyMarkers: Comment[] = []
-function clean(s: string) {
-  return s?.replace(/^refs\/heads\//, '')
-}
-function of(md: string) {
-  return /\.(md|markdown|mdown|mdx)$/i.test(md)
-}
+const panels = ['Discuss', 'Agent', 'Activity', 'Details']
+const clean = (s: string) => s?.replace(/^refs\/heads\//, '')
+const isMarkdown = (path: string) => /\.(md|markdown|mdown|mdx)$/i.test(path)
 const fileDir = (path: string) => path.substring(0, path.lastIndexOf('/')) || '/'
 const normalized = (path?: string) => path?.replaceAll('\\', '/').replace(/^(?:\.\/|\/)+/, '')
 const compareLines = (a: Comment, b: Comment) =>
@@ -136,6 +137,7 @@ export default function Cockpit({
   initial,
   setup,
   jobs,
+  runs: ai,
   close,
   stamp,
   run,
@@ -143,7 +145,11 @@ export default function Cockpit({
   track,
   retry,
   markSeen,
+  confirmed,
+  observed,
 }: Props) {
+  // Other open reviews keep their pages. Look things up here, not in the document.
+  const root = useRef<HTMLElement>(null)
   const [view, setView] = useState<View>(initial),
     [error, fail] = useState(''),
     [loaded, pair] = useState<{ key: string; diff: Diff }>(),
@@ -153,7 +159,17 @@ export default function Cockpit({
     [to, dest] = useState<number>(),
     [historicalFiles, setChanges] = useState<any[]>()
   const [positions, setPositions] = useState<any[]>()
-  const presentation = useReviewLayout(url, view, from, to)
+
+  // How far into the change history this visit got.
+  const visit = useRef({ since: 0, view, observed })
+  visit.current.view = view
+  visit.current.observed = observed
+  const witnessed = () => {
+    const { since, view } = visit.current
+    // Flicking past a tab isn't reading it.
+    return view.changes?.unseen && since && Date.now() - since > 4000 ? view.changes.seq : undefined
+  }
+  const presentation = useReviewLayout(url, view, from, to, witnessed)
   const diff = loaded?.key === presentation.key ? loaded.diff : undefined
   const { file, layout, panes, options } = presentation
   const continuous = !!panes.continuous && !initial.document
@@ -163,8 +179,8 @@ export default function Cockpit({
     continuous ? options({ streamReader: { ...reader, ...change } }) : presentation.updateReader(change, path)
   const { width, treeWidth, left = true, right = true, fileOnly = false } = panes
   const {
-    mode = continuous ? 'split' : of(file) ? 'both' : initial.document ? 'code' : 'split',
-    wrap = !continuous && (of(file) || initial.document),
+    mode = continuous ? 'split' : isMarkdown(file) ? 'both' : initial.document ? 'code' : 'split',
+    wrap = !continuous && (isMarkdown(file) || initial.document),
     hidden = continuous,
   } = reader
   const inspect = (right: boolean) => options({ right }),
@@ -186,9 +202,9 @@ export default function Cockpit({
   const [original, openOriginal] = useState<{ id: string; iteration: number; file: string }>()
   const sourceHover = useRef(false)
   const hoverTimer = useRef<number | undefined>(undefined)
-  const edits = useRef(new Map<string, CardMemory>())
-  const composing = useRef<CardMemory>({})
-  useEffect(() => () => clearTimeout(hoverTimer.current), [])
+  const notebook = notebookFor(url)
+  const composing = useRef(blank(''))
+  const lifted = useRef(new Set<string>())
   const [marking, setMarking] = useState('')
   const [chat, ask] = useState<Chat>(),
     [proof, showProof] = useState<Proof>(),
@@ -201,26 +217,30 @@ export default function Cockpit({
     [rev, bump] = useState(0),
     [checks, setChecks] = useState<any>()
   const [voteRevision, startVote] = useState(0),
-    [warning, setWarning] = useState(initial.warning)
-  const s = view?.session,
-    pr = s?.pull_request,
-    local = !view?.capabilities?.remote,
-    doc = !!view?.document,
-    working = jobs.find((j) => j.assignment.address === url && active(j))
-  const latest = working || jobs.find((j) => j.assignment.address === url)
-  useEffect(() => {
+    [warning, setWarning] = useState(initial.warning),
+    [grading, grade] = useState<Comment>()
+  const s = view.session,
+    pr = s.pull_request,
+    local = !view.capabilities?.remote,
+    doc = view.document,
+    title: string = pr.title,
+    me: string | undefined = s.local_identity?.id,
+    org: string | undefined = local ? undefined : s.provider.organization
+  const working = ai.running(url),
+    latest = ai.latest(url)
+  useInputs(() => {
     if (!initial.reportId) return
     pickRun(initial.reportId)
     tab('Agent')
     inspect(true)
     focus('')
   }, [initial])
-  const historic = !!to && to !== s?.iteration.id,
+  const historic = !!to && to !== s.iteration.id,
     compare = !!from || historic
   const triage = !local && !compare && panel === 'Discuss'
   const attentionMode = discussionFilter === attentionFilter || Object.hasOwn(buckets, discussionFilter)
   const filter = panel !== 'Discuss' || (!triage && attentionMode) ? 'All' : discussionFilter
-  const files: any[] = compare ? historicalFiles || [] : s?.files || []
+  const files: any[] = compare ? historicalFiles || [] : s.files || []
   const paths = useMemo(() => {
     const aliases = new Map<string, string>()
     const order = new Map<string, number>()
@@ -243,8 +263,12 @@ export default function Cockpit({
     : runs.find((r) => r.completed) || runs[0]
   const runId = selectedRun?.id
   const { deck, update } = presentation.cards(panel, runId)
-  const minimized = new Set(deck.minimized ?? [])
-  const progressJob = (panel === 'Agent' && runId && jobs.find((job) => job.run === runId)) || latest
+  const minimized = new Set(deck.minimized ?? []),
+    pinned = new Set(deck.pinned ?? [])
+  const selectedJob = runId ? jobs.find((job) => job.run === runId) : undefined
+  // Work in progress always comes first. The run being read in Agent only takes
+  // this place when nothing is running.
+  const progressJob = working || (panel === 'Agent' && selectedJob) || latest
   const acknowledged = useRef<string>('')
   useEffect(() => {
     if (
@@ -262,11 +286,13 @@ export default function Cockpit({
       markSeen(runId)
     }
   }, [runId, board, initial.reportId, panel, right, chat, jobs])
+
   const install = (v: View) => setView((prev) => (prev.session.revision > v.session.revision ? prev : v))
   const liveReview = useLiveReview(url, view, setup.settings, busy, install)
   const load = async () => {
     try {
       const v = await api('session', { url, revision: doc ? undefined : s.revision })
+      fail('')
       if (!v.unchanged && (v.session.revision !== s.revision || v.comparison !== view.comparison)) install(v)
     } catch (e: any) {
       fail(e.message)
@@ -278,9 +304,28 @@ export default function Cockpit({
     }, 5000)
     return () => clearInterval(tick)
   }, [url, s.revision])
-  useEffect(() => {
+  useInputs(() => {
     if (stamp) void load()
   }, [stamp])
+  useEffect(() => {
+    visit.current.observed(view)
+  }, [view])
+  async function markChanges(through: number) {
+    const changes = await api<Changes>('changes_seen', { url, through })
+    setView((old) => ({ ...old, changes }))
+    visit.current.observed({ ...visit.current.view, changes })
+  }
+  useEffect(() => {
+    // Something else may have synced this review while another tab was in front.
+    if (visit.current.since) void load()
+    visit.current.since = Date.now()
+    return () => {
+      clearTimeout(hoverTimer.current)
+      showInline(undefined)
+      const through = witnessed()
+      if (through != null) markChanges(through).catch(report)
+    }
+  }, [url])
   useEffect(() => {
     const refreshKey = () => {
       if (!busy) void refresh()
@@ -288,85 +333,78 @@ export default function Cockpit({
     window.addEventListener('studio-refresh', refreshKey)
     return () => window.removeEventListener('studio-refresh', refreshKey)
   }, [busy])
-  useEffect(() => {
-    let live = true
-    api<Run[]>('runs', { url })
-      .then((data) => {
-        if (live) setRuns(data)
-      })
-      .catch(report)
-    return () => {
-      live = false
-    }
-  }, [url, stamp, s?.assessments?.length, view.comparison, rev, working?.run, working?.state])
-  useEffect(() => {
-    setBoard(undefined)
-    if (!runId) return
-    let live = true
-    api('report', { url, id: runId })
-      .then((b) => {
-        if (live) setBoard(b)
-      })
-      .catch(report)
-    return () => {
-      live = false
-    }
-  }, [runId, selectedRun?.completed, rev])
-  useEffect(() => {
-    if (!s) return
-    const map = new Map<number, any>()
-    for (const item of [...s.review.iterations, s.iteration]) if (item.id) map.set(item.id, item)
-    let live = true
-    iterations([...map.values()].sort((a, b) => a.id - b.id))
-    if (!local && map.size < s.iteration.id)
-      api('iterations', { url })
+  useInputs(
+    (current) => {
+      api<Run[]>('runs', { url })
         .then((data) => {
-          if (live) {
-            iterations(data.filter((i: any) => i.id <= s.iteration.id))
-            load()
-          }
+          if (current()) setRuns(data)
         })
         .catch(report)
-    return () => {
-      live = false
-    }
-  }, [s?.iteration.id, s?.iteration.source_commit])
-  useEffect(() => {
-    setPositions(undefined)
-    pointTo(undefined)
-    setChanges(undefined)
-    requestJump(undefined)
-    focus('')
-    showInline(undefined)
-    highlight([])
-    select(undefined)
-    compose(false)
-    if (!compare) return
-    let live = true
-    api('files', { url, from, to })
-      .then((v) => {
-        if (live) setChanges(v)
-      })
-      .catch((e) => {
-        if (live) {
-          report(e)
-          setChanges([])
-        }
-      })
-    if (!local)
-      api('positions', { url, from, to })
+    },
+    [url, stamp, s.assessments?.length, view.comparison, rev, working?.run, working?.state],
+  )
+  useInputs(
+    (current) => {
+      setBoard(undefined)
+      if (!runId) return
+      api('report', { url, id: runId })
+        .then((b) => {
+          if (current()) setBoard(b)
+        })
+        .catch(report)
+    },
+    [runId, selectedRun?.completed, rev],
+  )
+  useInputs(
+    (current) => {
+      const map = new Map<number, any>()
+      for (const item of [...s.review.iterations, s.iteration]) if (item.id) map.set(item.id, item)
+      iterations([...map.values()].sort((a, b) => a.id - b.id))
+      if (!local && map.size < s.iteration.id)
+        api('iterations', { url })
+          .then((data) => {
+            if (!current()) return
+            iterations(data.filter((i: any) => i.id <= s.iteration.id))
+            load()
+          })
+          .catch(report)
+    },
+    [s.iteration.id, s.iteration.source_commit],
+  )
+  useInputs(
+    (current) => {
+      setPositions(undefined)
+      pointTo(undefined)
+      setChanges(undefined)
+      requestJump(undefined)
+      focus('')
+      showInline(undefined)
+      highlight([])
+      leave()
+      if (file && !continuous) resume(file)
+      if (!compare) return
+      api('files', { url, from, to })
         .then((v) => {
-          if (live) setPositions(v)
+          if (current()) setChanges(v)
         })
         .catch((e) => {
-          if (live) report(e)
+          if (!current()) return
+          report(e)
+          setChanges([])
         })
-    return () => {
-      live = false
-    }
-  }, [from, to, s?.iteration.source_commit, s?.iteration.target_commit])
+      if (!local)
+        api('positions', { url, from, to })
+          .then((v) => {
+            if (current()) setPositions(v)
+          })
+          .catch((e) => {
+            if (current()) report(e)
+          })
+    },
+    [from, to, s.iteration.source_commit, s.iteration.target_commit],
+  )
   useEffect(() => {
-    if (!s || (compare && !historicalFiles)) return
+    if (compare && !historicalFiles) return
     if (original && original.iteration === to && historicalFiles) {
       const target = paths.resolve(original.file)
       if (target) {
@@ -379,36 +417,52 @@ export default function Cockpit({
       return
     }
     if (!files.some((f) => f.path === file)) choose(files[0]?.path || '')
-  }, [s?.iteration.source_commit, historicalFiles, compare, original, to, file])
+  }, [s.iteration.source_commit, historicalFiles, compare, original, to, file])
   const available = files.some((f) => f.path === file)
-  useEffect(() => {
-    pair(undefined)
-    if (!file || !available || continuous) return
-    let live = true
-    broke('')
+  useInputs(
+    (current) => {
+      pair(undefined)
+      if (!file || !available || continuous) return
+      broke('')
+      api<Diff>('diff', { url, file, from, to })
+        .then((d) => {
+          if (current()) pair({ key: presentation.key, diff: d })
+        })
+        .catch((e) => {
+          if (current()) broke(e.message)
+        })
+    },
+    [
+      url,
+      file,
+      from,
+      to,
+      available,
+      presentation.key,
+      continuous,
+      s.iteration.source_commit,
+      s.iteration.target_commit,
+    ],
+  )
+  // An unsaved comment waits in its file. Leaving puts it away; coming back
+  // opens it on the same lines, or on the whole file if those lines changed.
+  function leave() {
+    if (!written(composing.current)) notebook.files.delete(composing.current.file)
     select(undefined)
     compose(false)
-    api<Diff>('diff', { url, file, from, to })
-      .then((d) => {
-        if (live) pair({ key: presentation.key, diff: d })
-      })
-      .catch((e) => {
-        if (live) broke(e.message)
-      })
-    return () => {
-      live = false
-    }
-  }, [
-    url,
-    file,
-    from,
-    to,
-    available,
-    presentation.key,
-    continuous,
-    s?.iteration.source_commit,
-    s?.iteration.target_commit,
-  ])
+  }
+  function resume(path: string) {
+    const note = notebook.files.get(path)
+    if (!written(note) || historic) return
+    composing.current = note!
+    select(
+      note!.commit === s.iteration.source_commit && note!.comparison === presentation.comparison
+        ? note!.anchor
+        : undefined,
+    )
+    compose(true)
+    if (!note!.anchor) inspect(true)
+  }
   function choose(path: string, scrollToFile = true) {
     if (continuous && scrollToFile) pointTo({ path })
     if (path === file) return
@@ -418,8 +472,9 @@ export default function Cockpit({
     showInline(undefined)
     requestJump(undefined)
     highlight([])
-    select(undefined)
-    compose(false)
+    lifted.current.clear()
+    leave()
+    if (scrollToFile) resume(path)
   }
   function changeFlow(value: boolean, path = file) {
     if (creating) return
@@ -482,10 +537,10 @@ export default function Cockpit({
             start: f.concern.location.start,
             end: f.concern.location.end,
             side: doc ? 'right' : f.concern.location.aspect || 'right',
-            stale: doc ? board.version !== s?.iteration.source_commit : board.version !== view.comparison,
+            stale: doc ? board.version !== s.iteration.source_commit : board.version !== view.comparison,
           })) || []
         : [],
-    [board, selectedRun, view.comparison, s?.iteration.source_commit],
+    [board, selectedRun, view.comparison, s.iteration.source_commit],
   )
   const drafts = comments.filter((c) => c.kind === 'draft'),
     pending = drafts.filter((c) => c.status === 'pending')
@@ -507,6 +562,15 @@ export default function Cockpit({
         : new Map(),
     [local, compare, view, comments, judgments, presentation.attention, attentionTime],
   )
+  const news = useMemo(() => unseen(view.changes), [view.changes])
+  const fresh = useMemo(() => {
+    const result = new Map<number, Set<number>>()
+    for (const c of news)
+      if (c.thread && c.comment && ['thread', 'reply', 'edited'].includes(c.kind))
+        result.set(c.thread, (result.get(c.thread) ?? new Set()).add(c.comment))
+    return result
+  }, [news])
+  const leftOff = Number(news.find((c) => c.kind === 'pushed')?.from) || undefined
   function originalIteration(c: Comment): number | undefined {
     if (doc) return
     const n =
@@ -581,10 +645,7 @@ export default function Cockpit({
                   ? !c.ai && ['comment', 'reply'].includes(c.raw.operation_type)
                   : c.kind === 'thread' &&
                     c.raw.comments.some(
-                      (m: any) =>
-                        !m.is_deleted &&
-                        s.local_identity?.id &&
-                        m.author.id?.toLowerCase() === s.local_identity.id.toLowerCase(),
+                      (m: any) => !m.is_deleted && me && m.author.id?.toLowerCase() === me.toLowerCase(),
                     ))) ||
               (filter === 'My resolved' && c.mine && closed.includes(c.status)) ||
               (filter === 'Won’t fix' && c.status === 'wont_fix') ||
@@ -597,7 +658,7 @@ export default function Cockpit({
           (a, b) =>
             paths.index(a.file) - paths.index(b.file) || (a.file && a.file === b.file ? compareLines(a, b) : 0),
         ),
-    [toDisplay, paths, authors, filter, s.local_identity?.id, attention, triage],
+    [toDisplay, paths, authors, filter, me, attention, triage],
   )
   const currentFile = filtered.filter((c) => c.file === file)
   const visible = fileOnly ? currentFile : filtered
@@ -612,6 +673,9 @@ export default function Cockpit({
     for (const c of filtered) if (c.file) all.set(c.file, (all.get(c.file) ?? 0) + 1)
     return all
   }, [filtered])
+  const freshFiles = new Set(
+    toDisplay.flatMap((c) => (c.kind === 'thread' && c.file && fresh.has(c.raw.id) ? [c.file] : [])),
+  )
   const agentNotes = panel === 'Agent' && ['Everyone', 'AI', 'PowerReviewer'].includes(authors)
   const fileThreads =
     fileOnly && agentNotes
@@ -671,6 +735,7 @@ export default function Cockpit({
       return {
         ...old,
         floats: locations,
+        pinned: old.pinned?.filter((k) => k !== id),
         stack: stacked.filter((k) => k !== id),
         inline: { ...old.inline, [id]: { surface: 'panel' } },
       }
@@ -686,7 +751,10 @@ export default function Cockpit({
     tab(name)
     inspect(true)
     ask(undefined)
-    if (name !== 'Discuss') compose(false)
+    // A comment being written in the code stays open beside any panel. One in
+    // the panel itself is put away with it, and comes back with it.
+    if (creating && !selection && !['Discuss', 'Agent'].includes(name)) leave()
+    if (!creating && name === 'Discuss') resume(file)
   }
   function talk(c: Chat) {
     inspect(true)
@@ -707,9 +775,9 @@ export default function Cockpit({
       requestJump(jumpToSource && c.start ? c.id : undefined)
       inspect(true)
       requestAnimationFrame(() => {
-        const card = document.querySelector(`[data-comment="${CSS.escape(c.id)}"]`)
+        const card = root.current?.querySelector(`[data-comment="${CSS.escape(c.id)}"]`)
         if (!card?.closest('.inline-thread')) card?.scrollIntoView({ block: 'nearest' })
-        document.querySelector('.file.chosen')?.scrollIntoView({ block: 'nearest' })
+        root.current?.querySelector('.file.chosen')?.scrollIntoView({ block: 'nearest' })
       })
     }
     if (c.file) {
@@ -742,6 +810,27 @@ export default function Cockpit({
     }
     selectCard(true)
   }
+  /** Open one Azure discussion, from the change strip or the activity list. */
+  function openThread(id: number) {
+    const target = comments.find((c) => c.id === `thread:${id}`)
+    if (!target) return notify('Return to the latest comparison to view this discussion.')
+    selectPanel('Discuss')
+    filterBy('All')
+    showAuthors('Everyone')
+    const path = paths.resolve(target.file)
+    if (!path || path !== file) only(false)
+    presentation.cards('Discuss', undefined, path).update((old) => ({
+      ...old,
+      minimized: old.minimized?.filter((k) => k !== target.id),
+      replies: { ...old.replies, [target.id]: true },
+      inline: layout === 'markers' ? { ...old.inline, [target.id]: { surface: 'source' } } : old.inline,
+    }))
+    navigate(target)
+  }
+  const showVersions = (a: number | undefined, b: number | undefined) => {
+    base(a)
+    dest(b === s.iteration.id ? undefined : b)
+  }
   function next(direction: number) {
     if (!visible.length) return
     const i = visible.findIndex((c) => c.id === chosen)
@@ -763,7 +852,7 @@ export default function Cockpit({
         e.shiftKey ||
         creating ||
         chat ||
-        panel === 'Details' ||
+        !['Discuss', 'Agent'].includes(panel) ||
         !['ArrowUp', 'ArrowDown'].includes(e.key) ||
         document.querySelector('dialog[open]') ||
         (e.target as HTMLElement).closest?.('textarea:not(.inputarea),input,select')
@@ -785,7 +874,7 @@ export default function Cockpit({
     highlight((old) => (old.length === ids.length && old.every((id, i) => ids[i] === id) ? old : ids))
     if (!scroll || !ids.length) return
     hoverTimer.current = window.setTimeout(() => {
-      const list = document.querySelector('.inspector .comments')
+      const list = root.current?.querySelector('.inspector .comments')
       if (!list || list.querySelector('textarea:focus')) return
       const card = list.querySelector<HTMLElement>('.linked')
       if (!card) return
@@ -803,8 +892,9 @@ export default function Cockpit({
     if (creating) return
     const c = inFile.find((c) => c.id === id)
     if (!c?.start) return
+    const talking = ['Discuss', 'Agent'].includes(panel)
     if (layout === 'sidebar' && !expandedIds.has(id) && !replace && group !== undefined) {
-      if (panel === 'Details') tab('Discuss')
+      if (!talking) tab('Discuss')
       ask(undefined)
       minimize(id, false)
       navigate(c)
@@ -816,7 +906,7 @@ export default function Cockpit({
       return
     }
     if (c.side === 'left' && mode !== 'split' && !diff?.right.missing) updateReader({ mode: 'split' })
-    if (panel === 'Details') tab('Discuss')
+    if (!talking) tab('Discuss')
     update((old) => {
       const locations = { ...old.floats }
       delete locations[id]
@@ -878,14 +968,28 @@ export default function Cockpit({
         if (action === 'state' || action === 'reaction')
           notify('Saved as a draft. Approve and submit to apply on Azure.')
         requestAnimationFrame(() =>
-          document
-            .querySelector(`[data-comment="${CSS.escape(result.id)}"]`)
+          root.current
+            ?.querySelector(`[data-comment="${CSS.escape(result.id)}"]`)
             ?.scrollIntoView({ block: 'nearest' }),
         )
       }
       if (action === 'delete') {
-        notify('Draft discarded')
         dock(result.id)
+        notify(
+          'Draft discarded',
+          false,
+          doc
+            ? undefined
+            : {
+                label: 'Undo',
+                run: () => {
+                  const { revision } = visit.current.view.session
+                  api('draft', { url, revision, action: 'restore', id: result.id })
+                    .then((restored) => install(restored.view))
+                    .catch(report)
+                },
+              },
+        )
       }
       return true
     } catch (e) {
@@ -914,6 +1018,7 @@ export default function Cockpit({
       dock(c.id)
       return
     }
+    if (!floats[c.id]) lifted.current.add(c.id)
     update((old) => {
       const v = { ...old.floats }
       delete v[c.id]
@@ -933,11 +1038,11 @@ export default function Cockpit({
     await api('ack', { url, thread, through })
     await load()
   }
-  const [grading, grade] = useState<Comment>()
   const actions: CardActions = {
     destination: to || s.iteration.id,
     judgments,
     attention,
+    fresh,
     markAttention: (id, mark) => {
       presentation.markAttention(id, mark)
       highlight([])
@@ -969,10 +1074,16 @@ export default function Cockpit({
     originalIteration,
     collapsed: minimized,
     minimize,
+    pinned,
+    pin: (id, value) =>
+      update((old) => ({
+        ...old,
+        pinned: value ? [...new Set([...(old.pinned ?? []), id])] : old.pinned?.filter((k) => k !== id),
+      })),
     replies: deck.replies ?? {},
     setReplies: (id, value) => update((old) => ({ ...old, replies: { ...old.replies, [id]: value } })),
     mineOnly: filter === 'My comments',
-    memory: edits.current,
+    memory: notebook.cards,
     inline: (c) => marker(c.id),
     hovered,
     hover: (id) => hover(id ? [id] : [], false),
@@ -998,17 +1109,16 @@ export default function Cockpit({
       } else notify('The original draft was discarded.')
     },
   }
-  if (error)
-    return (
-      <Empty icon={TriangleAlert} title="Review unavailable">
-        {error}
-        <br />
-        <button onClick={close}>Back to inbox</button>
-      </Empty>
-    )
-  if (!s || !view) return <Loading text="Reading workspace…" />
-  const title = pr.title,
-    repository = s.provider.repository
+  const prActions = usePrActions((result) => {
+    if (result.view) install(result.view)
+    confirmed(result)
+  })
+  const reviewers = reviewersOf(pr.reviewers, me)
+  const mine = !local && !!me && pr.author.id?.toLowerCase() === me.toLowerCase()
+  const checked = (report: any) => {
+    setChecks(report)
+    void load()
+  }
   const done = s.files.filter((f: any) => reviewed.has(f.path)).length
   const previousReview = changed.has(file) && s.review.checkpoints?.[file]?.iteration
   const mark = async (path: string) => {
@@ -1051,28 +1161,60 @@ export default function Cockpit({
       selectedRun?.completed && !selectedRun.independent && !selectedRun.parent ? selectedRun.id : undefined,
     )
   }
+  const recoverable = !working && latest?.error && !latest.external
+  const startReview = () =>
+    working ? track(working.id) : recoverable ? (latest!.run ? track(latest!.id) : retry(latest!)) : start()
   const versions = history.length ? history : [s.iteration]
+  const marks = useMemo<VersionMark[]>(() => {
+    const all = new Map<number, VersionMark>()
+    const of = (id: number) => {
+      if (!all.has(id)) all.set(id, { id, discussions: 0 })
+      return all.get(id)!
+    }
+    for (const t of s.threads.items)
+      if (!t.is_deleted && t.tracking?.original_iteration) of(t.tracking.original_iteration).discussions++
+    for (const r of runs) {
+      if (!r.completed || !Number(r.iteration)) continue
+      const v = of(Number(r.iteration))
+      if (v.ai !== 'full') v.ai = jobs.find((j) => j.run === r.id)?.incomplete ? 'partial' : 'full'
+    }
+    return [...all.values()]
+  }, [s.threads.items, runs, jobs])
   const canPublish = !local && !warning && pr.status === 'active' && !historic
-  const md = of(file)
+  const md = isMarkdown(file)
   function create(current?: Anchor) {
     if (creating) return
-    composing.current = {}
+    // Text typed earlier in this file moves to the new place instead of being replaced.
+    const earlier = notebook.files.get(file)?.text
+    composing.current = blank(file, current, s.iteration.source_commit, presentation.comparison)
+    composing.current.text = earlier
+    notebook.files.set(file, composing.current)
     focus('')
     select(current)
     compose(true)
-    if (!current?.start) selectPanel('Discuss')
+    if (!current?.start) {
+      tab('Discuss')
+      inspect(true)
+      ask(undefined)
+    }
     if (!current?.file) only(false)
   }
   const composer = creating && (
     <Composer
+      key={composing.current.id}
       memory={composing.current}
+      hint={
+        composing.current.anchor?.start && !selection
+          ? 'The lines you picked are different now. This will be a comment on the file.'
+          : undefined
+      }
       anchor={selection || { file }}
       commit={s.iteration.source_commit}
       base={from}
       write={write}
       close={() => {
-        compose(false)
-        select(undefined)
+        composing.current.text = undefined
+        leave()
       }}
       local={doc}
     />
@@ -1140,24 +1282,11 @@ export default function Cockpit({
     if (!grouped.has(dir)) grouped.set(dir, [])
     grouped.get(dir)!.push(f)
   }
-  const menu = (
-    <div className="tabs inspector-tabs">
-      {['Discuss', 'Agent', 'Details'].map((n) => (
-        <button className={!chat && panel === n ? 'selected' : ''} key={n} onClick={() => selectPanel(n)}>
-          {n}
-          {n === 'Discuss' && <span>{comments.length}</span>}
-          {n === 'Agent' && !!findings.length && <span>{findings.length}</span>}
-        </button>
-      ))}
-      <span className="grow" />
-      <button
-        title="Ask PowerReviewer"
-        className={'icon ' + (chat ? 'purple' : '')}
-        onClick={() => talk({ topic: 'review', title: pr.title })}
-      >
-        <Sparkles />
-      </button>
-    </div>
+  const shownFiles = [...grouped.values()].flat()
+  const unsaved = new Set(
+    [...notebook.files.values()]
+      .filter((n) => written(n) && !(creating && n === composing.current))
+      .map((n) => n.file),
   )
   const arrows = (
     <>
@@ -1180,9 +1309,10 @@ export default function Cockpit({
     </>
   )
   const coverage = (
-    <ReviewCoverage
+    <AiStatus
       view={view}
       jobs={jobs}
+      job={progressJob}
       newer={liveReview.newer}
       progress={track}
       openRun={(id) => {
@@ -1204,6 +1334,8 @@ export default function Cockpit({
         url={url}
         diff={value}
         mode={mode}
+        split={panes.split}
+        onSplit={(split) => options({ split })}
         comments={markers.get(value.path) ?? emptyMarkers}
         selection={here ? selection : undefined}
         onSelect={(anchor) => {
@@ -1260,1217 +1392,943 @@ export default function Cockpit({
       />
     )
   }
-  const cockpit = (
-    <main className="cockpit">
-      <div className="review-head">
-        <button className="icon outline" onClick={close} title="Close PR view · keep drafts">
-          <ArrowLeft />
-        </button>
+  const shownNotes = Object.entries(floats).flatMap(([id, at]) => {
+    const comment = byId.get(id) ?? toDisplay.find((c) => c.id === id)
+    return comment ? [{ comment, at }] : []
+  })
+  const panelCount: Record<string, [number, string]> = {
+    Discuss: [comments.length, ''],
+    Agent: [findings.length, ''],
+    Activity: [news.length, 'need'],
+  }
+
+  const head = (
+    <header className="review-head">
+      <div className="head-top">
         <div className="review-title grow">
-          <small>
-            {repository}{' '}
-            {pr.id > 0 && (
-              <>
-                {' '}
-                / #{pr.id}{' '}
-                <span className={'badge ' + (pr.status === 'completed' ? 'violet' : 'teal')}>
-                  {pr.status === 'completed' ? 'Merged' : pretty(pr.status)}
-                </span>
-              </>
+          <h1 className="crop" title={title}>
+            {title}
+          </h1>
+          <div className="head-facts">
+            {local ? (
+              <span className="pr-status" data-state="local">
+                <FileText />
+                {doc ? 'Document' : 'Local changes'}
+              </span>
+            ) : (
+              <PrStatus
+                target={{
+                  url,
+                  title,
+                  number: pr.id,
+                  state: stateOf(pr.status, pr.is_draft),
+                  votes: reviewers.some((r) => r.vote),
+                }}
+                mine={mine}
+                actions={prActions}
+              />
             )}
+            {!local && pr.author.name && (
+              <span className="fact author">
+                <Face name={pr.author.name} id={pr.author.id} org={org} size={20} />
+                <span className="crop">{mine ? 'You' : pr.author.name}</span>
+              </span>
+            )}
+            {pr.id > 0 && <span className="fact">#{pr.id}</span>}
+            {s.provider.repository && <span className="fact crop repo">{s.provider.repository}</span>}
             {pr.source_branch && (
-              <span className="crop">
+              <span
+                className="fact crop branches"
+                title={`${clean(pr.source_branch)} into ${clean(pr.target_branch)}`}
+              >
                 {clean(pr.source_branch)} → {clean(pr.target_branch)}
               </span>
             )}
-          </small>
-          <h2 className="crop" title={title}>
-            {title}
-          </h2>
+            {local && <span className="fact">Local only</span>}
+          </div>
         </div>
-        {!local && (
-          <button
-            title="Open in Azure DevOps"
-            className="icon"
-            onClick={() => external(sourceLink(url, selection?.file, selection?.start))}
-          >
-            <ExternalLink />
-          </button>
-        )}
-        <button
-          className={'icon ' + (view.saved ? 'purple' : '')}
-          title={view.saved ? 'Remove from saved' : 'Save for later'}
-          onClick={() => bookmark().catch(report)}
-        >
-          <Bookmark fill={view.saved ? 'currentColor' : 'none'} />
-        </button>
-        <button
-          title="Refresh review · F5"
-          className={local ? 'icon' : 'outline'}
-          disabled={busy}
-          onClick={() => refresh()}
-        >
-          <RefreshCw className={busy ? 'spin' : ''} />
-          {!local && 'Refresh PR'}
-        </button>
-        <button
-          className="outline accent"
-          title={working ? 'View review progress' : latest?.error || 'Configure review'}
-          onClick={() =>
-            working
-              ? track(working.id)
-              : latest?.error && !latest.external
-                ? latest.run
-                  ? track(latest.id)
-                  : retry(latest)
-                : start()
-          }
-        >
-          {working ? <LoaderCircle className="spin" /> : <Sparkles />}
-          {working
-            ? pretty(working.state) + ' · Details'
-            : latest?.error && !latest.external
-              ? latest.run
-                ? 'Resume / retry…'
-                : 'Retry review…'
-              : 'Run review'}
-        </button>
-        {!local && (
-          <>
+        <div className="head-actions">
+          {(doc || !s.iteration.id) && coverage}
+          {!local && (
             <button
-              className="outline"
-              disabled={!canPublish}
-              title="Select vote"
-              onClick={() => {
-                startVote(s.revision)
-                voting(s.vote || 'approve')
-              }}
-            >
-              {s.vote ? (
-                <Vote value={voteValue[s.vote]} caption={votes[s.vote]} />
-              ) : (
-                <>
-                  <CircleCheck />
-                  Vote
-                </>
-              )}
-              <ChevronDown />
-            </button>
-            <button
-              className="primary"
-              disabled={!canPublish}
-              onClick={() => api('preview', { url }).then(submitPreview).catch(report)}
-            >
-              <Send />
-              Submit review <span>{pending.length}</span>
-            </button>
-          </>
-        )}
-        {local && coverage}
-        {local && <span className="badge">Local only</span>}
-      </div>
-      {warning && <div className="warning">{warning}</div>}
-      {!local && (
-        <LiveBar
-          children={coverage}
-          live={liveReview}
-          refresh={() => refresh(true)}
-          details={() => selectPanel('Details')}
-          go={(id) => {
-            const target = comments.find((c) => c.id === `thread:${id}`)
-            if (target) {
-              selectPanel('Discuss')
-              filterBy('All')
-              showAuthors('Everyone')
-              const path = paths.resolve(target.file)
-              if (!path) only(false)
-              presentation.cards('Discuss', undefined, path).update((old) => ({
-                ...old,
-                minimized: old.minimized?.filter((k) => k !== target.id),
-                replies: { ...old.replies, [target.id]: true },
-                inline:
-                  layout === 'markers' ? { ...old.inline, [target.id]: { surface: 'source' } } : old.inline,
-              }))
-              navigate(target)
-            } else notify('Return to the latest comparison to view this discussion.')
-          }}
-        />
-      )}
-      {progressJob && <JobSummary job={progressJob} open={() => track(progressJob.id)} />}
-      <div className={'workspace ' + (!left ? 'no-left ' : '') + (!right ? 'no-right' : '')}>
-        {left && (
-          <aside className="explorer" style={{ width: treeWidth }}>
-            <ResizeBar side="left" resize={(treeWidth) => options({ treeWidth })} />
-            <div className="section-heading">
-              <b>{doc ? 'Document' : 'Changes'}</b>
-              <span className="count">{files.length}</span>
-              <span className="grow" />
-              <button title="Hide files" className="icon" onClick={() => tree(false)}>
-                <PanelLeft />
-              </button>
-            </div>
-            {!doc && (
-              <>
-                <div className="version-select">
-                  <label>
-                    From
-                    <select
-                      aria-label="Base iteration"
-                      value={from || ''}
-                      onChange={(e) => base(+e.target.value || undefined)}
-                    >
-                      <option value="">Base</option>
-                      {versions
-                        .filter((i) => i.id < (to || s.iteration.id))
-                        .map((i) => (
-                          <option key={i.id} value={i.id}>
-                            v{i.id}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <ArrowRightIcon />
-                  <label>
-                    To
-                    <select
-                      aria-label="Destination iteration"
-                      value={to || ''}
-                      onChange={(e) => {
-                        const n = +e.target.value
-                        dest(n || undefined)
-                        if (from && from >= (n || s.iteration.id)) base(undefined)
-                      }}
-                    >
-                      <option value="">
-                        v{s.iteration.id} · {liveReview.newer ? 'loaded' : 'latest'}
-                      </option>
-                      {versions
-                        .filter((i) => i.id !== s.iteration.id)
-                        .map((i) => (
-                          <option key={i.id} value={i.id}>
-                            v{i.id}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                </div>
-                <div
-                  className="personal-progress"
-                  title="Your review of the latest iteration · independent of AI coverage"
-                >
-                  <small>
-                    Files you marked{' '}
-                    <b>
-                      {done} / {s.files.length}
-                    </b>
-                  </small>
-                  <div className="progress">
-                    <i style={{ width: `${(done / Math.max(1, s.files.length)) * 100}%` }} />
-                  </div>
-                  <select
-                    aria-label="Review progress filter"
-                    disabled={compare}
-                    value={compare ? 'All' : fileFilter}
-                    onChange={(e) => filterFiles(e.target.value)}
-                  >
-                    <option value="All">All files</option>
-                    <option value="Unreviewed">Unreviewed · {s.files.length - done}</option>
-                    <option value="Changed">Changed since review · {changed.size}</option>
-                  </select>
-                </div>
-              </>
-            )}
-            <input
-              className="filter"
-              type="search"
-              value={text}
-              onChange={(e) => search(e.target.value)}
-              placeholder="Filter files…"
-            />
-            <div className="file-list">
-              {[...grouped].map(([dir, items]) => (
-                <section key={dir}>
-                  {dir !== '/' && (
-                    <button
-                      className="dir"
-                      title={dir}
-                      onClick={() =>
-                        toggle((prev) => (prev.includes(dir) ? prev.filter((v) => v !== dir) : [...prev, dir]))
-                      }
-                    >
-                      {collapsed.includes(dir) ? <ChevronRight /> : <ChevronDown />}
-                      <Folder />
-                      <span>{dir}</span>
-                    </button>
-                  )}
-                  {!collapsed.includes(dir) &&
-                    items.map((f) => {
-                      const count = counts.get(f.path) ?? 0
-                      return (
-                        <div key={f.path} className={'file ' + (file === f.path ? 'chosen' : '')}>
-                          {!doc && checkbox(f.path)}
-                          <button className="file-name" title={f.path} onClick={() => choose(f.path)}>
-                            {of(f.path) ? <FileText /> : <FileCode2 />}
-                            <span className="grow">
-                              <span className="crop">{nameOf(f.path)}</span>
-                              {!compare && changed.has(f.path) && (
-                                <small>
-                                  {s.review.checkpoints?.[f.path]?.iteration
-                                    ? `Changed since v${s.review.checkpoints[f.path].iteration}`
-                                    : 'Updated since review'}
-                                </small>
-                              )}
-                            </span>
-                          </button>
-                          {!!count && (
-                            <small className="purple" title={`${count} annotations`}>
-                              {count}
-                            </small>
-                          )}
-                          {!doc && (
-                            <span className={'mark ' + f.change_type} title={pretty(f.change_type)}>
-                              {f.change_type[0].toUpperCase()}
-                            </span>
-                          )}
-                        </div>
-                      )
-                    })}
-                </section>
-              ))}
-              {!files.length && (
-                <small className="caption">
-                  {compare && !historicalFiles ? 'Loading comparison…' : 'No changed files'}
-                </small>
-              )}
-              {!!files.length && !grouped.size && (
-                <button
-                  className="text-btn"
-                  onClick={() => {
-                    search('')
-                    filterFiles('All')
-                  }}
-                >
-                  No matching files · Clear filters
-                </button>
-              )}
-            </div>
-            <button className="summary-btn" onClick={() => selectPanel('Details')}>
-              <Info />
-              Review details
-              <ChevronRight />
-            </button>
-          </aside>
-        )}
-        <section className="viewer">
-          <div className="viewer-bar">
-            {!left && (
-              <button className="icon" title="Show files" onClick={() => tree(true)}>
-                <PanelLeft />
-              </button>
-            )}
-            {!doc && (
-              <div className="segmented stream-toggle" role="group" aria-label="File navigation">
-                <button
-                  aria-label="One file"
-                  aria-pressed={!continuous}
-                  disabled={creating}
-                  className={!continuous ? 'on' : ''}
-                  title="Focus on one file"
-                  onClick={() => changeFlow(false)}
-                >
-                  <FileCode2 />
-                  <span>One file</span>
-                </button>
-                <button
-                  aria-label="All changes"
-                  aria-pressed={continuous}
-                  disabled={creating}
-                  className={continuous ? 'on' : ''}
-                  title="Scroll continuously through matching changes"
-                  onClick={() => changeFlow(true)}
-                >
-                  <Files />
-                  <span>All changes</span>
-                </button>
-              </div>
-            )}
-            <b className="crop grow" title={file}>
-              {continuous ? `${[...grouped.values()].flat().length} matching` : file ? nameOf(file) : 'Changes'}
-            </b>
-            {!doc && !continuous && available && checkbox(file, true)}
-            <div className="segmented">
-              {(Object.keys(modes) as Mode[])
-                .filter((k) =>
-                  md && !continuous
-                    ? !doc || !['split', 'inline'].includes(k)
-                    : !['preview', 'both'].includes(k) && (!doc || k === 'code'),
-                )
-                .map((k) => {
-                  const [label, Icon] = modes[k]
-                  return (
-                    <button
-                      key={k}
-                      className={mode === k ? 'on' : ''}
-                      aria-label={label}
-                      title={label}
-                      onClick={() => {
-                        if (!creating) select(undefined)
-                        showInline(undefined)
-                        updateReader({ mode: k })
-                      }}
-                    >
-                      <Icon />
-                      <span>{label}</span>
-                    </button>
-                  )
-                })}
-            </div>
-            {['split', 'inline'].includes(mode) && (
-              <button
-                title="Fold unchanged lines"
-                className={'icon ' + (hidden ? 'purple' : '')}
-                onClick={() => updateReader({ hidden: !hidden })}
-              >
-                <ChevronsUpDown />
-              </button>
-            )}
-            <button
-              title="Wrap lines"
-              className={'icon ' + (wrap ? 'purple' : '')}
-              onClick={() => updateReader({ wrap: !wrap })}
-            >
-              <WrapText />
-            </button>
-            <button
-              title="Find in file · Ctrl+F"
+              title="Open in Azure DevOps"
               className="icon"
-              onClick={() => window.dispatchEvent(new Event('studio-find'))}
+              onClick={() => external(sourceLink(url, selection?.file, selection?.start))}
             >
-              <Search />
+              <ExternalLink />
             </button>
-            <button title="Toggle inspector" className="icon" onClick={() => inspect(!right)}>
-              <PanelRight />
+          )}
+          <button
+            className={'icon' + (view.saved ? ' on' : '')}
+            title={view.saved ? 'Remove from saved' : 'Save for later'}
+            onClick={() => bookmark().catch(report)}
+          >
+            <Bookmark fill={view.saved ? 'currentColor' : 'none'} />
+          </button>
+          {local ? (
+            <button title="Refresh review · F5" className="icon" disabled={busy} onClick={() => refresh()}>
+              <RefreshCw className={busy ? 'spin' : ''} />
+            </button>
+          ) : (
+            <LiveState live={liveReview} busy={busy} refresh={() => refresh()} />
+          )}
+          {!working && (
+            <button
+              className="outline run-ai"
+              title={recoverable ? latest!.error : 'Configure an AI review'}
+              onClick={startReview}
+            >
+              <Sparkles />
+              {recoverable ? (latest!.run ? 'Resume / retry…' : 'Retry review…') : 'Run AI review'}
+            </button>
+          )}
+          {!local && (
+            <>
+              <button
+                className="outline"
+                disabled={!canPublish}
+                title="Select vote"
+                onClick={() => {
+                  startVote(s.revision)
+                  voting(s.vote || 'approve')
+                }}
+              >
+                {s.vote && s.vote !== 'no_vote' ? <VoteLabel vote={votes[s.vote]?.[1] ?? 0} /> : 'Vote'}
+                <ChevronDown />
+              </button>
+              <button
+                className="primary"
+                disabled={!canPublish}
+                onClick={() => api('preview', { url }).then(submitPreview).catch(report)}
+              >
+                <Send />
+                Submit review <span>{pending.length}</span>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      {!doc && s.iteration.id > 0 && (
+        <div className="head-strip">
+          <Versions
+            ids={versions.map((i) => i.id).filter(Boolean)}
+            marks={marks}
+            current={s.iteration.id}
+            newer={liveReview.newer}
+            from={from}
+            to={to}
+            seen={leftOff}
+            pick={showVersions}
+          />
+          {liveReview.newer && (
+            <button
+              className="load-new"
+              title="Show the newest version. Your drafts and marks stay."
+              disabled={busy}
+              onClick={() => refresh(true)}
+            >
+              Load v{liveReview.newer}
+            </button>
+          )}
+          {coverage}
+          {!local && (
+            <SignOff
+              label="Approvals"
+              reviewers={reviewers}
+              org={org}
+              url={pr.status === 'active' ? url : undefined}
+              checks={checks || s.checks}
+              checked={checked}
+              limit={7}
+              size={26}
+            />
+          )}
+        </div>
+      )}
+    </header>
+  )
+
+  const discuss = (
+    <>
+      {triage ? (
+        <div className="attention-scope" role="group" aria-label="Discussion inbox">
+          <button
+            aria-pressed={filter === attentionFilter}
+            onClick={() => filterBy(attentionFilter)}
+            title="Your next actions and decisions"
+          >
+            Needs my attention <span>{attentionCount}</span>
+          </button>
+          <button aria-pressed={filter === 'All'} onClick={() => filterBy('All')}>
+            All discussions <span>{scope.length}</span>
+          </button>
+          <span className="grow" />
+          {arrows}
+          <button className="icon" title="Add draft" disabled={historic} onClick={() => create(selection)}>
+            <Plus />
+          </button>
+        </div>
+      ) : (
+        panel === 'Discuss' && (
+          <div className="attention-scope">
+            <b>{comments.length ? `${comments.length} in this review` : 'No discussions'}</b>
+            <span className="grow" />
+            {arrows}
+            <button className="icon" title="Add draft" disabled={historic} onClick={() => create(selection)}>
+              <Plus />
             </button>
           </div>
-          {!compare && !continuous && changed.has(file) && (
-            <div className="history-strip rereview">
-              <History />
-              {previousReview
-                ? `Changed since you reviewed v${previousReview}`
-                : 'Updated since your last review'}
-              {previousReview && previousReview < s.iteration.id && (
-                <button className="text-btn" onClick={() => base(previousReview)}>
-                  Compare v{previousReview} → v{s.iteration.id}
-                </button>
-              )}
-            </div>
+        )
+      )}
+      <div className="discuss-bar">
+        {panel === 'Discuss' && (
+          <select aria-label="Filter comments" value={filter} onChange={(e) => filterBy(e.target.value)}>
+            {triage && (
+              <optgroup label="Attention">
+                <option value={attentionFilter}>Needs me · {attentionCount}</option>
+                {(Object.keys(buckets) as Bucket[]).map((key) => (
+                  <option value={key} key={key}>
+                    {buckets[key]} · {countOf(key)}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {[
+              'All',
+              'To me',
+              'Other replies',
+              'My threads',
+              'My comments',
+              'My resolved',
+              'Unresolved',
+              'Resolved',
+              'Won’t fix',
+              'Drafts',
+              'Approved',
+            ].map((f) => (
+              <option key={f}>{f}</option>
+            ))}
+          </select>
+        )}
+        <select aria-label="Filter by author" value={authors} onChange={(e) => showAuthors(e.target.value)}>
+          {['Everyone', 'People', 'You', 'AI', 'PowerReviewer', 'External AI', 'Automation', 'Unknown'].map(
+            (name) => (
+              <option key={name}>{name}</option>
+            ),
           )}
-          {compare && (
-            <div className="history-strip">
-              <History /> {from ? `v${from}` : 'Base'} → v{to || s.iteration.id} · Historical comparison{' '}
+        </select>
+        <button
+          className="scope-toggle"
+          aria-pressed={fileOnly}
+          title={fileOnly ? 'Show comments from every file' : `Show only comments on ${nameOf(file)}`}
+          onClick={() => only(!fileOnly)}
+        >
+          Current file <span>{currentFile.length}</span>
+        </button>
+        <span className="grow" />
+        <Arrange
+          layout={layout}
+          choose={(next) => {
+            showInline(undefined)
+            options({ layout: next })
+          }}
+          any={!!visible.length}
+          canInline={!!eligible.length}
+          changed={!!Object.keys(deck).length}
+          minimize={() => update({ minimized: [...new Set([...minimized, ...visibleIds])] })}
+          expand={() => update({ minimized: [...minimized].filter((id) => !visibleIds.has(id)) })}
+          inline={() => placeAll(true)}
+          float={() => placeAll(false)}
+          reset={() => {
+            showInline(undefined)
+            update(() => ({}))
+          }}
+        />
+      </div>
+      {creating && !selection && composer}
+      <div className="scroll comments">
+        {showDecisions && (
+          <ThreadDecisions
+            fileThreads={fileThreads}
+            evidence={(evidence) => runId && showProof({ run: runId, evidence })}
+            report={board?.report}
+            comments={comments}
+            actions={actions}
+            open={(c) => {
+              selectPanel('Discuss')
+              filterBy('All')
+              only(false)
+              navigate(c)
+            }}
+          />
+        )}
+        {triage && filter === attentionFilter && countOf('issues') > 0 && (
+          <button className="assessment-issues-link" onClick={() => filterBy('issues')}>
+            {countOf('issues')} assessment {countOf('issues') === 1 ? 'issue' : 'issues'} · Inspect separately{' '}
+            <ChevronRight />
+          </button>
+        )}
+        {layout === 'markers' && <p className="hint">Click a numbered marker to read its discussion.</p>}
+        {visible.map((item) => {
+          const c = byId.get(item.id) ?? item
+          const away = floats[c.id] || stack.includes(c.id)
+          if (layout === 'markers' && c.ordinal && !away && !expandedIds.has(c.id)) return null
+          return away || expandedIds.has(c.id) ? (
+            <button
+              className={'pin-trail' + (hovered.includes(c.id) ? ' linked' : '')}
+              key={c.id}
+              data-tone={tone(c)}
+              title="Bring this comment back to the panel"
+              onClick={() => dock(c.id)}
+            >
+              <Grip />
+              {c.ordinal && `${c.ordinal} · `}
+              {c.author} · {lines(c)} · {away ? 'Floating' : 'Inline'} · Return
+            </button>
+          ) : (
+            <Card key={c.id} comment={c} actions={actions} selected={c.id === chosen} />
+          )
+        })}
+        {agentNotes &&
+          !fileOnly &&
+          board?.report?.follow_ups?.map((f: any) => (
+            <div className="comment" key={f.previous}>
+              <small>
+                {pretty(f.outcome)} · {pretty(f.action)}
+              </small>
+              <b>{f.title}</b>
+              <p>{f.reason}</p>
+              {f.message && <blockquote>{f.message}</blockquote>}
+            </div>
+          ))}
+        {!visible.length &&
+          !creating &&
+          !showDecisions &&
+          (toDisplay.length || (panel === 'Agent' && board?.report?.thread_reviews?.length) ? (
+            <Empty
+              icon={MessageSquare}
+              title={
+                filter === attentionFilter ? 'Nothing needs your attention here' : 'No matches in this view'
+              }
+            >
               <button
                 className="text-btn"
                 onClick={() => {
-                  base(undefined)
-                  dest(undefined)
+                  if (!fileOnly && authors === 'Everyone') filterBy('All')
+                  showAuthors('Everyone')
+                  only(false)
                 }}
               >
-                Return to latest
+                {fileOnly || authors !== 'Everyone' ? 'Show all files and authors' : 'All discussions'}
               </button>
-            </div>
-          )}
-          <div className="editor-host">
-            {continuous ? (
-              <ChangeStream
-                key={presentation.comparison}
-                url={url}
-                from={from}
-                to={to}
-                files={[...grouped.values()].flat()}
-                active={file}
-                request={streamTarget}
-                jump={jump}
-                counts={counts}
-                locked={creating}
-                activate={(path) => {
-                  if (!creating) choose(path, false)
-                }}
-                single={(path) => changeFlow(false, path)}
-                checkbox={(path) => checkbox(path, true)}
-                render={renderEditor}
-              />
-            ) : diffError ? (
-              <Empty icon={TriangleAlert} title="Couldn't load file">
-                {diffError}
-              </Empty>
-            ) : !file ? (
-              <Empty icon={FileText} title="No file selected">
-                Open a file from Changes.
-              </Empty>
-            ) : diff && diff.path === file ? (
-              renderEditor(diff)
-            ) : (
-              <Loading text="Preparing comparison…" />
-            )}
-          </div>
-          <div className="statusline">
-            <span className="crop">{file}</span>
-            <span className="grow" />
-            <details className="annotation-key">
-              <summary title="Annotation colors and shortcuts">
-                <i className="key-dot ai" /> Authors <Info />
-              </summary>
-              <div>
-                <strong>Line annotations</strong>
-                <span>
-                  <i className="key-dot ai" /> Sparkles · PowerReviewer
-                </span>
-                <span>
-                  <i className="key-dot discussion" /> Person · human reviewer
-                </span>
-                <span>
-                  <i className="key-dot you" />
-                  Blue · your comments and notes
-                </span>
-                <span>
-                  <i className="key-dot external_ai" />
-                  Robot · external AI
-                </span>
-                <span>
-                  <i className="key-dot automation" />
-                  Gear · automation · ? unknown
-                </span>
-                <p>Click a number to read inline. Drag a card by its grip to float it.</p>
-                <p>Click + or a line number to comment. Ctrl+Enter uses your selection or the whole line.</p>
-              </div>
-            </details>
-            <span>{short(diff?.right.revision || '')}</span>
-            <span>
-              {eligible.length !== inFile.length ? `${eligible.length} of ` : ''}
-              {inFile.length} {inFile.length === 1 ? 'comment' : 'comments'}
-            </span>
-          </div>
-        </section>
-        {right && (
-          <aside className="inspector" style={{ width }}>
-            <ResizeBar side="right" resize={(width) => options({ width })} />
-            {menu}
-            {chat ? (
-              <Assistant
-                key={chat.topic}
-                chat={chat}
-                url={url}
-                setup={setup}
-                close={() => ask(undefined)}
-                write={write}
-                view={view}
-                proof={showProof}
-                iteration={`${from || 'base'} to ${to || s.iteration.id}`}
-              />
-            ) : panel === 'Details' ? (
-              <div className="scroll details">
-                <h3>{title}</h3>
-                <div className="person">
-                  <Avatar name={pr.author.name || 'You'} />
-                  {pr.author.name || 'You'}
-                </div>
-                <Markdown source={pr.description || 'No description provided.'} discussion />
-                {!local && (
-                  <button className="text-btn" onClick={() => external(url)}>
-                    Azure DevOps <ExternalLink />
-                  </button>
-                )}
-                {!!pr.work_items?.length && (
-                  <>
-                    <h4>Linked work items</h4>
-                    {pr.work_items.map((w: any) => (
-                      <button className="choice" key={w.id} onClick={() => external(w.url)}>
-                        #{w.id} {w.title}
-                        <ExternalLink />
-                      </button>
-                    ))}
-                  </>
-                )}
-                {!!pr.reviewers?.length && (
-                  <>
-                    <h4>Reviewers</h4>
-                    {pr.reviewers.map((r: any, i: number) => (
-                      <div className="person" key={i}>
-                        <Avatar size={22} name={r.name} />
-                        <span className="grow crop">{r.name}</span>
-                        <Vote value={r.vote} required={r.is_required} declined={r.has_declined} />
-                      </div>
-                    ))}
-                  </>
-                )}
-                {!local && (
-                  <>
-                    <h4>Policy & tests</h4>
-                    <button
-                      className="outline"
-                      onClick={() =>
-                        api('checks', { url })
-                          .then((v) => {
-                            setChecks(v)
-                            load()
-                          })
-                          .catch(report)
-                      }
-                    >
-                      <RefreshCw />
-                      Load checks
-                    </button>
-                    {(checks || s.checks)?.items?.map((i: any, n: number) => (
-                      <div key={n} className="choice">
-                        <span>
-                          <b>{i.name}</b>
-                          <small>
-                            {i.state} · {i.detail}
-                          </small>
-                        </span>
-                        {i.url && (
-                          <button className="icon" title="Open check" onClick={() => external(i.url)}>
-                            <ExternalLink />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </>
-                )}
-                {!!s.assessments?.length && (
-                  <>
-                    <h4>Review workflows</h4>
-                    {s.assessments.map((a: any, i: number) => (
-                      <div className="choice" key={i}>
-                        <span>
-                          <b>{a.origin.reviewer_id || a.origin.client_id}</b>
-                          <small>{a.result.summary}</small>
-                        </span>
-                      </div>
-                    ))}
-                  </>
-                )}
-                {!!Object.keys(s.deleted_drafts || {}).length && (
-                  <>
-                    <h4>Discarded drafts</h4>
-                    {Object.entries<any>(s.deleted_drafts).map(([id, d]) => (
-                      <div key={id} className="choice">
-                        <span>{d.body || d.note || d.operation_type}</span>
-                        <button onClick={() => write('restore', { id })}>Restore</button>
-                      </div>
-                    ))}
-                  </>
-                )}
-                <h4>Review timeline</h4>
-                {s.history
-                  .slice(-30)
-                  .reverse()
-                  .map((e: any, i: number) => (
-                    <div className="activity-row" key={i}>
-                      {pretty(e.kind)} <span className="grow crop">{e.origin?.reviewer_id || e.actor}</span>
-                      <time>{ago(e.at)}</time>
-                    </div>
-                  ))}
-                <button className="outline" onClick={settings}>
-                  <Sparkles />
-                  Evidence connections
-                </button>
-              </div>
-            ) : (
-              <>
-                {panel === 'Agent' ? (
-                  <div className="agent-header">
-                    {runId &&
-                      board?.report?.run_id === runId &&
-                      jobs.some((j) => j.run === runId && j.ready) && (
-                        <div className="report-attention">
-                          <Sparkles /> New AI results
-                          <button
-                            className="outline"
-                            onClick={() => markSeen(runId)}
-                            title="Clear the AI ready highlight for this review"
-                          >
-                            Mark seen
-                          </button>
-                        </div>
-                      )}
-                    {!!runs.length && (
-                      <div className="run-picker">
-                        <select
-                          value={runId}
-                          aria-label="Review run"
-                          onChange={(e) => {
-                            pickRun(e.target.value)
-                            showInline(undefined)
-                            focus('')
-                          }}
-                        >
-                          {runs.map((r) => (
-                            <option value={r.id} key={r.id}>
-                              {r.iteration ? `v${r.iteration} · ` : ''}
-                              {when(r.started)} · {r.reviewer} · {short(r.id)}
-                              {r.completed
-                                ? ''
-                                : r.running
-                                  ? ' (running)'
-                                  : ` (${pretty(jobs.find((j) => j.run === r.id)?.state || 'interrupted')})`}
-                            </option>
-                          ))}
-                        </select>
-                        {arrows}
-                      </div>
-                    )}
-                    {board?.report && (
-                      <>
-                        <small>
-                          Started {new Date(selectedRun!.started).toLocaleString()}
-                          {progressJob?.ended && ` · Finished ${new Date(progressJob.ended).toLocaleString()}`}
-                        </small>
-                        {selectedRun?.iteration && Number(selectedRun.iteration) !== s.iteration.id && (
-                          <b className="red">
-                            Older results · v{selectedRun.iteration} reviewed · latest v{s.iteration.id}
-                          </b>
-                        )}
-                        <p>{board.report.summary}</p>
-                        <RunLimits job={progressJob} limitations={board.report.limitations} />
-                        <button className="text-btn" onClick={() => showProof({ run: board.report.run_id })}>
-                          <Link />
-                          Browse all evidence
-                        </button>
-                        {board.report.usage && (
-                          <small>
-                            {board.report.usage.agent_calls} calls · {board.report.usage.tool_calls} tools ·{' '}
-                            {board.report.usage.experiments} experiments
-                          </small>
-                        )}
-                      </>
-                    )}
-                    {jobs
-                      .filter((j) => j.run === runId && j.run)
-                      .map((j) => (
-                        <button key={j.id} className="text-btn" onClick={() => track(j.id)}>
-                          View progress · {j.incomplete ? 'Incomplete' : pretty(j.state)}
-                        </button>
-                      ))}
-                  </div>
-                ) : (
-                  <>
-                    {triage && (
-                      <div className="attention-scope" role="group" aria-label="Discussion inbox">
-                        <button
-                          aria-pressed={filter === attentionFilter}
-                          onClick={() => filterBy(attentionFilter)}
-                          title="Your next actions and decisions"
-                        >
-                          Needs my attention <span>{attentionCount}</span>
-                        </button>
-                        <button aria-pressed={filter === 'All'} onClick={() => filterBy('All')}>
-                          All discussions <span>{scope.length}</span>
-                        </button>
-                      </div>
-                    )}
-                    <div className="discuss-bar">
-                      <select
-                        aria-label="Filter comments"
-                        value={filter}
-                        onChange={(e) => filterBy(e.target.value)}
-                      >
-                        {triage && (
-                          <optgroup label="Attention">
-                            <option value={attentionFilter}>Actions & review · {attentionCount}</option>
-                            {(Object.keys(buckets) as Bucket[]).map((key) => (
-                              <option value={key} key={key}>
-                                {buckets[key]} · {countOf(key)}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                        {[
-                          'All',
-                          'To me',
-                          'Other replies',
-                          'My threads',
-                          'My comments',
-                          'My resolved',
-                          'Unresolved',
-                          'Resolved',
-                          'Won’t fix',
-                          'Drafts',
-                          'Approved',
-                        ].map((f) => (
-                          <option key={f}>{f}</option>
-                        ))}
-                      </select>
-                      <span className="grow" />
-                      {arrows}
-                      <button
-                        className="icon"
-                        title="Add draft"
-                        disabled={historic}
-                        onClick={() => create(selection)}
-                      >
-                        <Plus />
-                      </button>
-                    </div>
-                  </>
-                )}
-                <div className="comment-scope">
-                  <div className="segmented">
-                    <button
-                      aria-pressed={!fileOnly}
-                      className={!fileOnly ? 'on' : ''}
-                      onClick={() => only(false)}
-                    >
-                      All files · {filtered.length}
-                    </button>
-                    <button aria-pressed={fileOnly} className={fileOnly ? 'on' : ''} onClick={() => only(true)}>
-                      Current file · {currentFile.length}
-                    </button>
-                  </div>
-                  <select
-                    aria-label="Filter by author"
-                    value={authors}
-                    onChange={(e) => showAuthors(e.target.value)}
-                  >
-                    {[
-                      'Everyone',
-                      'People',
-                      'You',
-                      'AI',
-                      'PowerReviewer',
-                      'External AI',
-                      'Automation',
-                      'Unknown',
-                    ].map((name) => (
-                      <option key={name}>{name}</option>
-                    ))}
-                  </select>
-                </div>
-                {creating && !selection && composer}
-                <div className="layout-buttons">
-                  <select
-                    aria-label="Comment layout"
-                    title="Preferred comment layout"
-                    value={layout}
-                    onChange={(e) => {
-                      showInline(undefined)
-                      options({ layout: e.target.value as keyof typeof layouts })
-                    }}
-                  >
-                    {Object.entries(layouts).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                  {!!visible.length && (
-                    <>
-                      <button
-                        onClick={() => update({ minimized: [...new Set([...minimized, ...visibleIds])] })}
-                      >
-                        Minimize all
-                      </button>
-                      <button
-                        onClick={() =>
-                          update({ minimized: [...minimized].filter((id) => !visibleIds.has(id)) })
-                        }
-                      >
-                        Expand all
-                      </button>
-                      <button
-                        title="Show all matching comments inline for the current file"
-                        disabled={!eligible.length}
-                        onClick={() => placeAll(true)}
-                      >
-                        Inline all
-                      </button>
-                      <button
-                        title="Float all filtered comments in a movable stack"
-                        onClick={() => placeAll(false)}
-                      >
-                        Float all
-                      </button>
-                      {!!Object.keys(deck).length && (
-                        <button
-                          className="text-btn"
-                          title="Restore the selected layout for this file and panel"
-                          onClick={() => {
-                            showInline(undefined)
-                            update(() => ({}))
-                          }}
-                        >
-                          <RotateCcw />
-                          Reset layout
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-                <div className="scroll comments">
-                  {showDecisions && (
-                    <ThreadDecisions
-                      fileThreads={fileThreads}
-                      evidence={(evidence) => runId && showProof({ run: runId, evidence })}
-                      report={board?.report}
-                      comments={comments}
-                      actions={actions}
-                      open={(c) => {
-                        selectPanel('Discuss')
-                        filterBy('All')
-                        only(false)
-                        navigate(c)
-                      }}
-                    />
-                  )}
-                  {triage && filter === attentionFilter && countOf('issues') > 0 && (
-                    <button className="assessment-issues-link" onClick={() => filterBy('issues')}>
-                      {countOf('issues')} assessment {countOf('issues') === 1 ? 'issue' : 'issues'} · Inspect
-                      separately <ChevronRight />
-                    </button>
-                  )}
-                  {layout === 'markers' && (
-                    <p className="hint">Click a numbered marker to read its discussion.</p>
-                  )}
-                  {visible.map((item) => {
-                    const c = byId.get(item.id) ?? item
-                    const away = floats[c.id] || stack.includes(c.id)
-                    if (layout === 'markers' && c.ordinal && !away && !expandedIds.has(c.id)) return null
-                    return away || expandedIds.has(c.id) ? (
-                      <button
-                        className={'pin-trail' + (hovered.includes(c.id) ? ' linked' : '')}
-                        key={c.id}
-                        data-tone={tone(c)}
-                        onClick={() => dock(c.id)}
-                      >
-                        <Grip />
-                        {c.ordinal && `${c.ordinal} · `}
-                        {c.author} · {lines(c)} · {away ? 'Floating' : 'Inline'} · Return
-                      </button>
-                    ) : (
-                      <Card key={c.id} comment={c} actions={actions} selected={c.id === chosen} />
-                    )
-                  })}
-                  {agentNotes &&
-                    !fileOnly &&
-                    board?.report?.follow_ups?.map((f: any) => (
-                      <div className="comment" key={f.previous}>
-                        <small>
-                          {pretty(f.outcome)} · {pretty(f.action)}
-                        </small>
-                        <b>{f.title}</b>
-                        <p>{f.reason}</p>
-                        {f.message && <blockquote>{f.message}</blockquote>}
-                      </div>
-                    ))}
-                  {!visible.length &&
-                    !creating &&
-                    !showDecisions &&
-                    (toDisplay.length || (panel === 'Agent' && board?.report?.thread_reviews?.length) ? (
-                      <Empty
-                        icon={MessageSquare}
-                        title={
-                          filter === attentionFilter
-                            ? 'Nothing needs your attention here'
-                            : 'No matches in this view'
-                        }
-                      >
-                        <button
-                          className="text-btn"
-                          onClick={() => {
-                            if (!fileOnly && authors === 'Everyone') filterBy('All')
-                            showAuthors('Everyone')
-                            only(false)
-                          }}
-                        >
-                          {fileOnly || authors !== 'Everyone'
-                            ? 'Show all files and authors'
-                            : 'All discussions'}
-                        </button>
-                      </Empty>
-                    ) : (
-                      <Empty
-                        icon={panel === 'Agent' ? Bot : MessageSquare}
-                        title={
-                          panel !== 'Agent'
-                            ? 'No conversations here'
-                            : working
-                              ? 'Review in progress'
-                              : !selectedRun
-                                ? 'No PowerReviewer run yet'
-                                : !selectedRun.completed
-                                  ? 'No report produced'
-                                  : 'No findings in this report'
-                        }
-                      >
-                        {panel === 'Agent' ? (
-                          <button
-                            className="outline"
-                            onClick={() =>
-                              working
-                                ? track(working.id)
-                                : latest?.error && !latest.external
-                                  ? latest.run
-                                    ? track(latest.id)
-                                    : retry(latest)
-                                  : start()
-                            }
-                          >
-                            {working
-                              ? 'View progress'
-                              : latest?.error && !latest.external
-                                ? latest.run
-                                  ? 'Resume / retry…'
-                                  : 'Retry with settings'
-                                : 'Run PowerReviewer'}
-                          </button>
-                        ) : (
-                          'Select text or click a line number to start a conversation.'
-                        )}
-                      </Empty>
-                    ))}
-                </div>
-                <div className="inspector-footer">
-                  <button className="outline fill" onClick={() => talk({ topic: 'review', title })}>
-                    <Sparkles /> Ask PowerReviewer
-                  </button>
-                </div>
-              </>
-            )}
-          </aside>
-        )}
-      </div>
-      {!!stack.length && (
-        <FloatingStack
-          at={deck.stackPosition}
-          moved={(stackPosition) => update({ stackPosition })}
-          close={() => update({ stack: stacked.filter((id) => !visibleIds.has(id)) })}
-        >
-          {stack.map((id) => {
-            const c = byId.get(id) ?? toDisplay.find((c) => c.id === id)
-            return c && <Card key={id} comment={c} actions={actions} selected={chosen === id} detached />
-          })}
-        </FloatingStack>
-      )}
-      {Object.entries(floats).map(([id, [rx, ry]]) => {
-        const x = Math.max(6, rx * (window.innerWidth - 348)),
-          y = 98 + ry * (window.innerHeight - 243)
-        const c = byId.get(id) ?? toDisplay.find((c) => c.id === id)
-        return (
-          c && (
-            <div
-              key={id}
-              className="floating-note"
-              style={{
-                left: `min(${x}px, 100vw - 350px)`,
-                top: `min(${y}px, 100vh - 135px)`,
-                maxHeight: `min(62vh, max(127px, 100vh - ${y + 8}px))`,
-                maxWidth: `min(610px, max(340px, 100vw - ${x + 8}px))`,
-              }}
-            >
-              <Trail id={id} x={x} y={y} color={tone(c)} />
-              {c.start && (
-                <button className="jump-back" onClick={() => navigate(c)}>
-                  Off screen · Go to {lines(c)}
-                </button>
-              )}
-              <Card comment={c} actions={actions} selected={chosen === id} detached />
-            </div>
-          )
-        )
-      })}
-      {proof && <ProofDialog item={proof} url={url} close={() => showProof(undefined)} />}
-      {grading && (
-        <Modal title="Rate this finding" close={() => grade(undefined)}>
-          <p>{grading.title}</p>
-          {[
-            'excellent',
-            'useful',
-            'valid_but_unnecessary',
-            'incorrect',
-            'duplicate',
-            'needs_investigation',
-          ].map((v) => (
-            <button
-              className="choice"
-              key={v}
-              onClick={() =>
-                api('rate', { url, id: grading.run, finding: grading.finding, rating: v })
-                  .then(() => {
-                    grade(undefined)
-                    notify('Rating saved')
-                    bump((n) => n + 1)
-                  })
-                  .catch(report)
+            </Empty>
+          ) : (
+            <Empty
+              icon={panel === 'Agent' ? Sparkles : MessageSquare}
+              title={
+                panel !== 'Agent'
+                  ? 'No conversations here'
+                  : working
+                    ? 'Review in progress'
+                    : !selectedRun
+                      ? 'No PowerReviewer run yet'
+                      : !selectedRun.completed
+                        ? 'No report produced'
+                        : 'No findings in this report'
               }
             >
-              {pretty(v)}
-            </button>
+              {panel === 'Agent' ? (
+                <button className="outline" onClick={startReview}>
+                  {working
+                    ? 'View progress'
+                    : recoverable
+                      ? latest!.run
+                        ? 'Resume / retry…'
+                        : 'Retry with settings'
+                      : 'Run PowerReviewer'}
+                </button>
+              ) : (
+                'Select text or click a line number to start a conversation.'
+              )}
+            </Empty>
           ))}
-        </Modal>
-      )}
-      {vote && (
-        <Confirm
-          title="Cast your review vote"
-          close={() => voting('')}
-          label="Send vote"
-          action={async () => {
-            install(await api('vote', { url, vote, revision: voteRevision }))
-            notify('Vote recorded')
-          }}
-        >
-          <p>Vote on #{pr.id}. This leaves unsubmitted drafts in your workspace.</p>
-          {Object.entries(votes).map(([id, label]) => (
-            <label className="choice" key={id}>
-              <input type="radio" name="vote" checked={vote === id} onChange={() => voting(id)} />
-              <Vote value={voteValue[id]} caption={label} />
-            </label>
-          ))}
-        </Confirm>
-      )}
-      {preview && (
-        <Submission
-          url={url}
-          preview={preview}
-          revision={s.revision}
-          drafts={drafts}
-          write={write}
-          load={load}
-          close={() => submitPreview(undefined)}
-        />
-      )}
-    </main>
-  )
-  return <Mentions.Provider value={directory}>{cockpit}</Mentions.Provider>
-}
-
-function ArrowRightIcon() {
-  return <span className="subtle">→</span>
-}
-
-function ResizeBar({ side, resize }: { side: 'left' | 'right'; resize: (w: number | undefined) => void }) {
-  const clamp = (w: number) =>
-    resize(
-      Math.max(side === 'right' ? 315 : 184, Math.min(w, window.innerWidth * (side === 'right' ? 0.43 : 0.28))),
-    )
-  return (
-    <div
-      role="separator"
-      aria-label={`Resize ${side === 'right' ? 'inspector' : 'file list'}`}
-      aria-orientation="vertical"
-      tabIndex={0}
-      className={'resize-bar ' + side}
-      onDoubleClick={() => resize(undefined)}
-      onKeyDown={(e) => {
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
-          clamp(
-            e.currentTarget.parentElement!.clientWidth +
-              (e.key === 'ArrowLeft' ? -24 : 24) * (side === 'left' ? 1 : -1),
-          )
-      }}
-      onPointerDown={(e) => {
-        e.preventDefault()
-        e.currentTarget.setPointerCapture(e.pointerId)
-      }}
-      onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId))
-          clamp(side === 'left' ? e.clientX : window.innerWidth - e.clientX)
-      }}
-    />
-  )
-}
-
-function FloatingStack({
-  close,
-  children,
-  at,
-  moved,
-}: {
-  close: () => void
-  children: React.ReactNode
-  at?: Point
-  moved: (point: Point) => void
-}) {
-  const pos = {
-    left: Math.min(window.innerWidth - 360, at?.[0] ?? Math.max(6, window.innerWidth * 0.5 - 185)),
-    top: Math.min(window.innerHeight - 120, at?.[1] ?? 145),
-  }
-  const offset = useRef({ x: 0, y: 0 })
-  return (
-    <section
-      className="float-stack"
-      style={{
-        left: `min(${pos.left}px, 100vw - 360px)`,
-        top: `min(${pos.top}px, 100vh - 155px)`,
-        maxHeight: `min(71vh, max(148px, 100vh - ${pos.top + 7}px))`,
-      }}
-    >
-      <div
-        className="stack-head"
-        onPointerDown={(e) => {
-          if ((e.target as HTMLElement).closest('button')) return
-          e.currentTarget.setPointerCapture(e.pointerId)
-          const bounds = e.currentTarget.parentElement!.getBoundingClientRect()
-          offset.current = { x: e.clientX - bounds.left, y: e.clientY - bounds.top }
-        }}
-        onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId))
-            moved([
-              Math.min(window.innerWidth - 360, Math.max(0, e.clientX - offset.current.x)),
-              Math.min(window.innerHeight - 120, Math.max(46, e.clientY - offset.current.y)),
-            ])
-        }}
-      >
-        <Grip /> Floating comments <span className="grow" />
-        <button onClick={close}>
-          <PanelRight />
-          Return all
-        </button>
       </div>
-      <div className="scroll">{children}</div>
-    </section>
+    </>
+  )
+
+  const agent = (
+    <div className="agent-header">
+      {runId && board?.report?.run_id === runId && selectedJob?.ready && (
+        <div className="report-attention">
+          <Sparkles /> New AI results
+          <button
+            className="text-btn"
+            onClick={() => markSeen(runId)}
+            title="Clear the AI ready highlight for this review"
+          >
+            Mark seen
+          </button>
+        </div>
+      )}
+      {!!runs.length && (
+        <div className="run-picker">
+          <select
+            value={runId}
+            aria-label="Review run"
+            onChange={(e) => {
+              pickRun(e.target.value)
+              showInline(undefined)
+              focus('')
+            }}
+          >
+            {runs.map((r) => (
+              <option value={r.id} key={r.id}>
+                {r.iteration ? `v${r.iteration} · ` : ''}
+                {when(r.started)} · {r.reviewer} · {short(r.id)}
+                {r.completed
+                  ? ''
+                  : r.running
+                    ? ' (running)'
+                    : ` (${pretty(jobs.find((j) => j.run === r.id)?.state || 'interrupted')})`}
+              </option>
+            ))}
+          </select>
+          {arrows}
+        </div>
+      )}
+      {board?.report && (
+        <>
+          <small>
+            Started {new Date(selectedRun!.started).toLocaleString()}
+            {selectedJob?.ended && ` · Finished ${new Date(selectedJob.ended).toLocaleString()}`}
+          </small>
+          {selectedRun?.iteration && Number(selectedRun.iteration) !== s.iteration.id && (
+            <b className="wait">
+              Older results · v{selectedRun.iteration} reviewed · latest v{s.iteration.id}
+            </b>
+          )}
+          <p>{board.report.summary}</p>
+          <RunLimits job={selectedJob} limitations={board.report.limitations} />
+          <button className="text-btn" onClick={() => showProof({ run: board.report.run_id })}>
+            <Link />
+            Browse all evidence
+          </button>
+          {board.report.usage && (
+            <small>
+              {board.report.usage.agent_calls} calls · {board.report.usage.tool_calls} tools ·{' '}
+              {board.report.usage.experiments} experiments
+            </small>
+          )}
+        </>
+      )}
+      {selectedJob && (
+        <button className="text-btn" onClick={() => track(selectedJob.id)}>
+          View progress · {selectedJob.incomplete ? 'Incomplete' : pretty(selectedJob.state)}
+        </button>
+      )}
+    </div>
+  )
+
+  return (
+    <Mentions.Provider value={directory}>
+      <main className="cockpit" ref={root}>
+        {head}
+        {warning && <div className="warning strip">{warning}</div>}
+        {error && (
+          <div className="warning strip" role="alert">
+            <TriangleAlert />
+            <span className="grow">This review can’t be updated right now. {error}</span>
+            <button className="text-btn" onClick={() => void load()}>
+              Try again
+            </button>
+            <button className="text-btn" onClick={close}>
+              Close
+            </button>
+          </div>
+        )}
+        {!local && (
+          <Since
+            changes={view.changes}
+            visit={openThread}
+            compare={showVersions}
+            open={() => selectPanel('Activity')}
+            seen={() => markChanges(view.changes!.seq).catch(report)}
+          />
+        )}
+        <div className={'workspace' + (!left ? ' no-left' : '') + (!right ? ' no-right' : '')}>
+          {left && (
+            <Explorer
+              document={doc}
+              total={files.length}
+              groups={grouped}
+              active={file}
+              choose={choose}
+              checkbox={checkbox}
+              counts={counts}
+              fresh={freshFiles}
+              unsaved={unsaved}
+              changed={changed}
+              checkpoints={s.review.checkpoints}
+              comparing={compare}
+              loading={compare && !historicalFiles}
+              query={text}
+              search={search}
+              filter={fileFilter}
+              filterBy={filterFiles}
+              done={done}
+              folded={collapsed}
+              fold={(dir) =>
+                toggle((prev) => (prev.includes(dir) ? prev.filter((v) => v !== dir) : [...prev, dir]))
+              }
+              width={treeWidth}
+              resize={(treeWidth) => options({ treeWidth })}
+              hide={() => tree(false)}
+            />
+          )}
+          <section className="viewer">
+            <div className="viewer-bar">
+              {!left && (
+                <button className="icon" title="Show files" onClick={() => tree(true)}>
+                  <PanelLeft />
+                </button>
+              )}
+              {!doc && (
+                <div className="segmented stream-toggle" role="group" aria-label="File navigation">
+                  <button
+                    aria-label="One file"
+                    aria-pressed={!continuous}
+                    disabled={creating}
+                    className={!continuous ? 'on' : ''}
+                    title="Focus on one file"
+                    onClick={() => changeFlow(false)}
+                  >
+                    <FileCode2 />
+                    <span>One file</span>
+                  </button>
+                  <button
+                    aria-label="All changes"
+                    aria-pressed={continuous}
+                    disabled={creating}
+                    className={continuous ? 'on' : ''}
+                    title="Scroll continuously through matching changes"
+                    onClick={() => changeFlow(true)}
+                  >
+                    <Files />
+                    <span>All changes</span>
+                  </button>
+                </div>
+              )}
+              <b className="crop grow" title={file}>
+                {continuous ? `${shownFiles.length} matching` : file ? nameOf(file) : 'Changes'}
+              </b>
+              {!doc && !continuous && available && checkbox(file, true)}
+              <div className="segmented" role="group" aria-label="How to show this file">
+                {(Object.keys(modes) as Mode[])
+                  .filter((k) =>
+                    md && !continuous
+                      ? !doc || !['split', 'inline'].includes(k)
+                      : !['preview', 'both'].includes(k) && (!doc || k === 'code'),
+                  )
+                  .map((k) => {
+                    const [label, Icon] = modes[k]
+                    return (
+                      <button
+                        key={k}
+                        className={mode === k ? 'on' : ''}
+                        aria-pressed={mode === k}
+                        aria-label={label}
+                        title={label}
+                        onClick={() => {
+                          if (!creating) select(undefined)
+                          showInline(undefined)
+                          updateReader({ mode: k })
+                        }}
+                      >
+                        <Icon />
+                        <span>{label}</span>
+                      </button>
+                    )
+                  })}
+              </div>
+              {['split', 'inline'].includes(mode) && (
+                <button
+                  title="Fold unchanged lines"
+                  aria-pressed={hidden}
+                  className="icon"
+                  onClick={() => updateReader({ hidden: !hidden })}
+                >
+                  <ChevronsUpDown />
+                </button>
+              )}
+              <button
+                title="Wrap lines"
+                aria-pressed={wrap}
+                className="icon"
+                onClick={() => updateReader({ wrap: !wrap })}
+              >
+                <WrapText />
+              </button>
+              <button
+                title="Find in file · Ctrl+F"
+                className="icon"
+                onClick={() => window.dispatchEvent(new Event('studio-find'))}
+              >
+                <Search />
+              </button>
+              <button
+                title="Toggle inspector"
+                aria-pressed={right}
+                className="icon"
+                onClick={() => inspect(!right)}
+              >
+                <PanelRight />
+              </button>
+            </div>
+            {!compare && !continuous && changed.has(file) && (
+              <div className="history-strip rereview">
+                <History />
+                {previousReview
+                  ? `Changed since you reviewed v${previousReview}`
+                  : 'Updated since your last review'}
+                {previousReview && previousReview < s.iteration.id && (
+                  <button className="text-btn" onClick={() => base(previousReview)}>
+                    Compare v{previousReview} → v{s.iteration.id}
+                  </button>
+                )}
+              </div>
+            )}
+            {compare && (
+              <div className="history-strip">
+                <History /> {from ? `v${from}` : 'Base'} → v{to || s.iteration.id} · Historical comparison{' '}
+                <button className="text-btn" onClick={() => showVersions(undefined, undefined)}>
+                  Return to latest
+                </button>
+              </div>
+            )}
+            <div className="editor-host">
+              {continuous ? (
+                <ChangeStream
+                  key={presentation.comparison}
+                  url={url}
+                  from={from}
+                  to={to}
+                  files={shownFiles}
+                  active={file}
+                  request={streamTarget}
+                  jump={jump}
+                  counts={counts}
+                  locked={creating}
+                  activate={(path) => {
+                    if (!creating) choose(path, false)
+                  }}
+                  single={(path) => changeFlow(false, path)}
+                  checkbox={(path) => checkbox(path, true)}
+                  render={renderEditor}
+                />
+              ) : diffError ? (
+                <Empty icon={TriangleAlert} title="Couldn't load file">
+                  {diffError}
+                </Empty>
+              ) : !file ? (
+                <Empty icon={FileText} title="No file selected">
+                  Open a file from Changes.
+                </Empty>
+              ) : diff && diff.path === file ? (
+                renderEditor(diff)
+              ) : (
+                <Loading text="Preparing comparison…" />
+              )}
+            </div>
+            <div className="statusline">
+              <span className="crop">{file}</span>
+              <span className="grow" />
+              <Legend />
+              <span>{short(diff?.right.revision || '')}</span>
+              <span>
+                {eligible.length !== inFile.length ? `${eligible.length} of ` : ''}
+                {inFile.length} {inFile.length === 1 ? 'comment' : 'comments'}
+              </span>
+            </div>
+          </section>
+          {right && (
+            <aside className="inspector" style={{ width }}>
+              <Separator
+                label="Resize inspector"
+                side="right"
+                min={300}
+                max={() => window.innerWidth - (left ? 640 : 460)}
+                resize={(width) => options({ width })}
+                reset={() => options({ width: undefined })}
+              />
+              <div className="inspector-tabs" role="group" aria-label="Inspector">
+                {panels
+                  .filter((n) => n !== 'Activity' || !local)
+                  .map((n) => {
+                    const [count, weight] = panelCount[n] ?? [0, '']
+                    return (
+                      <button
+                        className={!chat && panel === n ? 'selected' : ''}
+                        aria-pressed={!chat && panel === n}
+                        key={n}
+                        onClick={() => selectPanel(n)}
+                      >
+                        {n}
+                        {!!count && <span data-tone={weight}>{count}</span>}
+                      </button>
+                    )
+                  })}
+                <span className="grow" />
+                <button
+                  title="Ask PowerReviewer"
+                  aria-pressed={!!chat}
+                  className={'ask' + (chat ? ' selected' : '')}
+                  onClick={() => talk({ topic: 'review', title })}
+                >
+                  <Sparkles />
+                  Ask
+                </button>
+              </div>
+              {chat ? (
+                <Assistant
+                  key={chat.topic}
+                  chat={chat}
+                  url={url}
+                  setup={setup}
+                  close={() => ask(undefined)}
+                  write={write}
+                  view={view}
+                  proof={showProof}
+                  iteration={`${from || 'base'} to ${to || s.iteration.id}`}
+                />
+              ) : panel === 'Details' ? (
+                <About
+                  view={view}
+                  url={url}
+                  reviewers={reviewers}
+                  checks={checks || s.checks}
+                  checked={checked}
+                  write={write}
+                  connections={settings}
+                />
+              ) : panel === 'Activity' ? (
+                <ActivityFeed
+                  view={view}
+                  open={openThread}
+                  versions={showVersions}
+                  seen={() => markChanges(view.changes!.seq).catch(report)}
+                />
+              ) : (
+                <>
+                  {panel === 'Agent' && agent}
+                  {discuss}
+                </>
+              )}
+            </aside>
+          )}
+        </div>
+        {!!stack.length && (
+          <FloatingStack
+            at={deck.stackPosition}
+            moved={(stackPosition) => update({ stackPosition })}
+            close={() => update({ stack: stacked.filter((id) => !visibleIds.has(id)) })}
+          >
+            {stack.map((id) => {
+              const c = byId.get(id) ?? toDisplay.find((c) => c.id === id)
+              return c && <Card key={id} comment={c} actions={actions} selected={chosen === id} detached />
+            })}
+          </FloatingStack>
+        )}
+        <Notes root={root} notes={shownNotes} pinned={pinned} lifted={lifted} go={navigate}>
+          {(c) => <Card comment={c} actions={actions} selected={chosen === c.id} detached note />}
+        </Notes>
+        {prActions.dialog}
+        {proof && <ProofDialog item={proof} url={url} close={() => showProof(undefined)} />}
+        {grading && (
+          <Modal title="Rate this finding" close={() => grade(undefined)}>
+            <p>{grading.title}</p>
+            {[
+              'excellent',
+              'useful',
+              'valid_but_unnecessary',
+              'incorrect',
+              'duplicate',
+              'needs_investigation',
+            ].map((v) => (
+              <button
+                className="choice"
+                key={v}
+                onClick={() =>
+                  api('rate', { url, id: grading.run, finding: grading.finding, rating: v })
+                    .then(() => {
+                      grade(undefined)
+                      notify('Rating saved')
+                      bump((n) => n + 1)
+                    })
+                    .catch(report)
+                }
+              >
+                {pretty(v)}
+              </button>
+            ))}
+          </Modal>
+        )}
+        {vote && (
+          <Confirm
+            title="Cast your review vote"
+            close={() => voting('')}
+            label="Send vote"
+            action={async () => {
+              install(await api('vote', { url, vote, revision: voteRevision }))
+              notify('Vote recorded')
+            }}
+          >
+            <p>Vote on #{pr.id}. This leaves unsubmitted drafts in your workspace.</p>
+            {Object.entries(votes).map(([id, [label, value]]) => (
+              <label className="choice" key={id}>
+                <input type="radio" name="vote" checked={vote === id} onChange={() => voting(id)} />
+                <VoteLabel vote={value} text={label} />
+              </label>
+            ))}
+          </Confirm>
+        )}
+        {preview && (
+          <Submission
+            url={url}
+            preview={preview}
+            revision={s.revision}
+            drafts={drafts}
+            write={write}
+            load={load}
+            close={() => submitPreview(undefined)}
+          />
+        )}
+      </main>
+    </Mentions.Provider>
   )
 }
 
-function Trail({ id, x, y, color }: { id: string; x: number; y: number; color: string }) {
-  const line = useRef<SVGPathElement>(null)
-  useEffect(() => {
-    let frame = 0
-    const trace = () => {
-      const bounds = document.querySelector('.canvas')?.getBoundingClientRect()
-      const container = line.current?.closest<HTMLElement>('.floating-note')
-      const card = container?.getBoundingClientRect()
-      const at = Array.from(document.querySelectorAll(`.trace-${id.replace(/[^\w-]/g, '_')}`))
-        .map((el) => el.getBoundingClientRect())
-        .filter((rect) => bounds && rect.width && rect.top >= bounds.top && rect.top < bounds.bottom)
-        .sort((a, b) => Math.abs(x - a.left) - Math.abs(x - b.left))[0]
-      if (container) container.classList.toggle('offscreen', !at)
-      if (at && card) {
-        const a = at.left + at.width / 2,
-          b = at.top + at.height / 2,
-          edge = a < card.left + card.width / 2 ? card.left : card.right
-        line.current?.setAttribute(
-          'd',
-          `M${a},${b} C${(a + edge) / 2},${b} ${(a + edge) / 2},${card.top + 24} ${edge},${card.top + 24}`,
-        )
-      } else line.current?.removeAttribute('d')
-      frame = requestAnimationFrame(trace)
-    }
-    trace()
-    return () => cancelAnimationFrame(frame)
-  }, [id, x, y])
+/** Where comments live on screen. Used now and then, so it stays behind one button. */
+function Arrange({
+  layout,
+  choose,
+  any,
+  canInline,
+  changed,
+  minimize,
+  expand,
+  inline,
+  float,
+  reset,
+}: {
+  layout: keyof typeof layouts
+  choose: (layout: keyof typeof layouts) => void
+  any: boolean
+  canInline: boolean
+  changed: boolean
+  minimize: () => void
+  expand: () => void
+  inline: () => void
+  float: () => void
+  reset: () => void
+}) {
+  const owner = useRef<HTMLButtonElement>(null)
+  const [open, set] = useState(false)
+  const act = (run: () => void) => () => {
+    set(false)
+    run()
+  }
   return (
-    <svg
-      aria-hidden="true"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        width: '100vw',
-        height: '100vh',
-        pointerEvents: 'none',
-        zIndex: -1,
-      }}
-    >
-      <path ref={line} stroke={`var(--pin-${color})`} strokeDasharray="5 4" strokeWidth="1.6" fill="none" />
-    </svg>
+    <>
+      <button
+        ref={owner}
+        className="icon"
+        title="Arrange comments"
+        aria-expanded={open}
+        onClick={() => set(!open)}
+      >
+        <LayoutPanelLeft />
+      </button>
+      {open && (
+        <Panel anchor={owner} close={() => set(false)} label="Arrange comments" className="arrange" align="end">
+          <label>
+            Show comments
+            <select
+              data-autofocus
+              aria-label="Comment layout"
+              title="Preferred comment layout"
+              value={layout}
+              onChange={(e) => choose(e.target.value as keyof typeof layouts)}
+            >
+              {Object.entries(layouts).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="arrange-actions">
+            <button disabled={!any} onClick={act(minimize)}>
+              Minimize all
+            </button>
+            <button disabled={!any} onClick={act(expand)}>
+              Expand all
+            </button>
+            <button
+              title="Show all matching comments inline for the current file"
+              disabled={!canInline}
+              onClick={act(inline)}
+            >
+              Inline all
+            </button>
+            <button title="Float all filtered comments in a movable stack" disabled={!any} onClick={act(float)}>
+              Float all
+            </button>
+          </div>
+          {changed && (
+            <button
+              className="text-btn"
+              title="Restore the selected layout for this file and panel"
+              onClick={act(reset)}
+            >
+              <RotateCcw />
+              Reset layout
+            </button>
+          )}
+        </Panel>
+      )}
+    </>
+  )
+}
+
+function Legend() {
+  return (
+    <details className="annotation-key">
+      <summary title="Annotation colors and shortcuts">
+        <i className="key-dot ai" />
+        <i className="key-dot discussion" />
+        <i className="key-dot you" /> Authors <Info />
+      </summary>
+      <div>
+        <strong>Who wrote it</strong>
+        <span>
+          <i className="key-dot you" /> You
+        </span>
+        <span>
+          <i className="key-dot discussion" /> Another person
+        </span>
+        <span>
+          <i className="key-dot ai" /> PowerReviewer
+        </span>
+        <span>
+          <i className="key-dot external_ai" /> Another AI reviewer
+        </span>
+        <span>
+          <i className="key-dot automation" /> Automation
+        </span>
+        <p>Round marks are people, square marks are machines.</p>
+        <p>Click a number to read inline. Drag a card by its grip to float it.</p>
+        <p>Click + or a line number to comment. Ctrl+Enter uses your selection or the whole line.</p>
+      </div>
+    </details>
   )
 }

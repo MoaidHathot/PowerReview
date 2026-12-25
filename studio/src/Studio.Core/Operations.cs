@@ -55,11 +55,14 @@ public sealed partial class StudioDesk
                 var mode = p.Required("mode");
                 return (await Reviews.OpenLocalAsync(p.Required("path"), new(mode, p.Optional("base"), p.Optional("head"), Flag(p, "untracked")), ct)).Session.PullRequest.Url;
             case "open": return await OpenViewAsync(Url(), Flag(p, "refresh"), ct);
-            case "arrange": return _files.Arrange(Url(),p.GetProperty("panes"),p.GetProperty("review"));
+            case "arrange":
+                // The closing window also says how much of the change history was on screen.
+                if (Number(p, "through") is { } through) MarkChangesSeen(Url(), through);
+                return _files.Arrange(Url(),p.GetProperty("panes"),p.GetProperty("review"));
             case "session":
                 if (!IsDocument(Url()) && p.TryGetProperty("revision", out _) && Reviews.SessionSince(Url(), Revision(p))?.Unchanged == true)
                     return new { unchanged = true };
-                return View(Url(), false);
+                return View(Url(), false, layout: Flag(p, "layout"));
             case "refresh": return await OpenViewAsync(Url(), true, ct);
             case "activity": return await ActivityAsync(Url(),ct);
             case "save":
@@ -80,6 +83,9 @@ public sealed partial class StudioDesk
             case "pr_state": return await ChangeStateAsync(Url(), p.Required("action"), ct);
             case "inbox_view": return _files.InboxView = Value<InboxView>(p, "view");
             case "workspaces": return DescribeWorkspaces();
+            case "tabs":
+                _files.Write("tabs", Value<OpenTab[]>(p, "tabs").Take(40).ToArray());
+                return true;
             case "replies": return Reviews.GetNewReplies(Url(), p.Optional("scope") ?? "all");
             case "ack": return _drafts.AcknowledgeReplies(Session(Url()).Id, [(p.GetProperty("thread").GetInt32(), p.GetProperty("through").GetInt32())]);
             case "reviewed": return Flag(p, "value")

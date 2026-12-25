@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 type Result = { id: number; data?: unknown; error?: string }
 type Host = {
@@ -9,6 +9,7 @@ declare global {
   interface Window {
     chrome?: { webview?: Host }
     studioTest?: (msg: unknown) => Promise<Result>
+    studioTheme?: string
   }
 }
 const host = window.chrome?.webview
@@ -36,26 +37,36 @@ export function api<T = any>(method: string, params: Record<string, unknown> = {
 export function report(e: unknown) {
   notify(e instanceof Error ? e.message : String(e), true)
 }
-export function notify(text: string, error = false) {
-  window.dispatchEvent(new CustomEvent('toast', { detail: { text, error } }))
+export type ToastAction = { label: string; run: () => void }
+export function notify(text: string, error = false, action?: ToastAction) {
+  window.dispatchEvent(new CustomEvent('toast', { detail: { text, error, action } }))
 }
 export const external = (url: string) => api('external', { url }).catch(report)
+// Open reviews stay mounted behind the one on screen, and React runs their
+// effects again when they return. This one runs only when an input changes, and
+// an answer that arrives in the background counts until a newer one is asked for.
+export function useInputs(run: (current: () => boolean) => void, inputs: unknown[]) {
+  const last = useRef<unknown[]>(undefined),
+    turn = useRef(0)
+  useEffect(() => {
+    if (last.current?.length === inputs.length && last.current.every((v, i) => Object.is(v, inputs[i]))) return
+    last.current = inputs
+    const mine = ++turn.current
+    run(() => mine === turn.current)
+  }, inputs)
+}
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   const [state, set] = useState<{ value?: T; error?: string }>({})
-  useEffect(() => {
-    let dead = false
+  useInputs((current) => {
     set({})
     load().then(
       (value) => {
-        if (!dead) set({ value })
+        if (current()) set({ value })
       },
       (e) => {
-        if (!dead) set({ error: e.message })
+        if (current()) set({ error: e.message })
       },
     )
-    return () => {
-      dead = true
-    }
   }, deps)
   return state
 }
@@ -75,6 +86,28 @@ export function repositoryPolicy(rules?: InboxRepositories) {
     exceptions.get(key.toLowerCase()) ??
     (keys.has(key.toLowerCase()) === (rules?.include != null) ? 'all' : 'hidden')
 }
+
+export type InboxView = {
+  group: 'none' | 'repository' | 'author' | 'status'
+  sort: 'attention' | 'title' | 'author' | 'signoff' | 'changes' | 'updated' | 'created'
+  descending: boolean
+  collapsed?: string[]
+}
+export type Change = {
+  seq: number
+  kind: string
+  at: string
+  actor?: string
+  actor_id?: string
+  thread?: number
+  comment?: number
+  from?: string
+  to?: string
+  mine: boolean
+  to_me: boolean
+}
+export type Changes = { seq: number; seen: number; seen_at?: string; unseen: number; items: Change[] }
+export type SavedTab = { url: string; title: string; number?: number }
 
 export type Settings = {
   projects: string[]
@@ -141,6 +174,8 @@ export type Setup = {
   build: string
   workspace: string
   workspaces: string[]
+  inbox_view: InboxView
+  tabs?: SavedTab[]
   settings: Settings
   config_path: string
   open_code_file: string
@@ -190,6 +225,7 @@ export type Inbox = {
   states: Record<string, string>
   warnings: string[]
   iterations?: Record<string, number>
+  changes?: Record<string, Changes>
 }
 export type Voter = {
   id: string
@@ -197,9 +233,14 @@ export type Voter = {
   display_name?: string
   vote?: number
   is_required?: boolean
+  is_container?: boolean
   has_declined?: boolean
 }
 export type Row = {
+  organization?: string
+  authorId?: string
+  changes?: Changes
+  mergeStatus?: string
   source?: string
   url: string
   title: string
@@ -404,6 +445,7 @@ export type View = {
   layout?: import('./layout').Layout
   reportId?: string
   document: boolean
+  changes?: Changes
   capabilities?: any
   comparison: string
   saved: boolean
@@ -449,13 +491,19 @@ export function rows(data: Inbox): Row[] {
       number: s.pr_id,
       repo: s.repository,
       repositoryKey: s.provider_type === 'local' ? '' : key(s),
+      organization: s.provider_type === 'local' ? undefined : s.organization,
       inboxEligible: eligible.has(s.pr_url),
       author: s.author || '',
+      authorId: s.author_id,
+      changes: data.changes?.[s.pr_url],
       project: s.project,
       reasons: [],
       unread: s.unread || 0,
       revision: s.revision,
-      status: s.provider_type === 'local' ? 'private' : data.states[s.pr_url] || s.pr_status,
+      status:
+        s.provider_type === 'local'
+          ? 'private'
+          : data.states[s.pr_url] || (s.is_draft && s.pr_status === 'active' ? 'draft' : s.pr_status),
       created: s.pr_created_at || s.created_at,
       touched: s.updated_at || v?.at,
       myId: s.my_id,
@@ -484,7 +532,11 @@ export function rows(data: Inbox): Row[] {
       inboxEligible: true,
       reviewerOrigin: pr.reviewer_origin,
       project: pr.project,
+      organization: pr.organization,
       author: pr.author,
+      authorId: pr.author_id || saved?.authorId,
+      changes: saved?.changes,
+      mergeStatus: pr.merge_status,
       reasons: pr.reasons,
       unread: saved?.unread ?? pr.unread,
       revision: saved?.revision,
@@ -510,7 +562,7 @@ export function rows(data: Inbox): Row[] {
         (pr.commit && saved?.source !== pr.commit && v?.source !== pr.commit
           ? undefined
           : saved?.iteration || v?.iteration),
-      fresh: !v?.at && !pr.last_reviewed && !saved,
+      fresh: !v?.at && !pr.last_reviewed && !saved && !pr.reasons.includes('mine'),
     })
   }
   for (const doc of data.documents)
@@ -561,6 +613,15 @@ export const pretty = (value: string) =>
 export const nameOf = (path: string) => path.split('/').pop() || path
 export const short = (s: string) => s?.slice(0, 8) || ''
 export const active = (job: Job) => ['queued', 'running'].includes(job.state)
+export const isDark = (theme: string) => theme !== 'light'
+
+// dev.azure.com and visualstudio.com name the same PR. Compare its organization
+// and number, never the address someone happened to paste.
+export function subjectKey(url: string) {
+  const match =
+    /^https?:\/\/(?:dev\.azure\.com\/([^/]+)|([^/.]+)\.visualstudio\.com)\/.*\/pullrequest\/(\d+)/i.exec(url)
+  return match ? `${(match[1] || match[2]).toLowerCase()}/${match[3]}` : url.toLowerCase()
+}
 export function sourceLink(url: string, file?: string, line?: number) {
   if (!file || !/^https?:/.test(url)) return url
   const u = new URL(url)

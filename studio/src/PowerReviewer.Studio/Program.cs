@@ -4,6 +4,7 @@ using Microsoft.Win32;
 using PowerReview.Harness;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
@@ -55,9 +56,17 @@ public sealed class Program : Window
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new(6),
             GlassFrameThickness = new(0), UseAeroCaptionButtons = false, CornerRadius = new(0) });
         Content = _web;
+        // This runs once the window is ours alone but not on screen yet, so its
+        // first frame already has the workspace's colours.
+        ExceptionDispatchInfo? unopened = null;
+        SourceInitialized += (_, _) =>
+        {
+            try { Select(Arg("--workspace")); }
+            catch (Exception ex) { unopened = ExceptionDispatchInfo.Capture(ex); }
+        };
         Loaded += async (_, _) =>
         {
-            try { Select(Arg("--workspace")); await InitializeAsync(); }
+            try { unopened?.Throw(); await InitializeAsync(); }
             catch (Exception ex)
             {
                 _exitCode = 1;
@@ -109,6 +118,22 @@ public sealed class Program : Window
     {
         var files = new StudioFiles(workspace, _config);
         if (!_desks.TryGetValue(files.Workspace, out _desk!)) _desks[files.Workspace] = _desk = new(files);
+        Dress();
+    }
+
+    // The window shows before the page does, and while it is being resized. Give
+    // both the page's own background (theme.css), so nothing flashes white.
+    private void Dress()
+    {
+        var (r, g, b) = _desk.Theme switch
+        {
+            "light" => ((byte)0xf4, (byte)0xf4, (byte)0xf1),
+            "graphite" => ((byte)0x1b, (byte)0x1c, (byte)0x1e),
+            "wine" => ((byte)0x1b, (byte)0x1a, (byte)0x1b),
+            _ => ((byte)0x17, (byte)0x1b, (byte)0x1b)
+        };
+        Background = new SolidColorBrush(Color.FromRgb(r, g, b));
+        _web.DefaultBackgroundColor = System.Drawing.Color.FromArgb(r, g, b);
     }
 
     private async Task InitializeAsync()
@@ -130,6 +155,7 @@ public sealed class Program : Window
         core.NewWindowRequested += (_, e) => { e.Handled = true; if (e.IsUserInitiated) OpenExternal(e.Uri); };
         core.DownloadStarting += (_, e) => e.Cancel = true;
         core.WebMessageReceived += Receive;
+        await core.AddScriptToExecuteOnDocumentCreatedAsync($"window.studioTheme={ReviewJson.Write(_desk.Theme)}");
         _web.Source = new Uri(Origin + "/index.html");
     }
 
@@ -149,8 +175,10 @@ public sealed class Program : Window
         var badge = new DrawingGroup();
         using (var canvas = badge.Open())
         {
-            canvas.DrawEllipse(new SolidColorBrush(Color.FromRgb(96, 70, 219)), new Pen(Brushes.White, 1), new(8, 8), 7.5, 7.5);
-            var check = new Pen(Brushes.White, 2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            // Citron means "the AI did it" everywhere in Studio.
+            var ink = new SolidColorBrush(Color.FromRgb(20, 17, 12));
+            canvas.DrawEllipse(new SolidColorBrush(Color.FromRgb(243, 217, 91)), new Pen(ink, 1), new(8, 8), 7.5, 7.5);
+            var check = new Pen(ink, 2.2) { StartLineCap = PenLineCap.Square, EndLineCap = PenLineCap.Square };
             canvas.DrawLine(check, new(4, 8), new(7, 11));
             canvas.DrawLine(check, new(7, 11), new(12, 5));
         }
@@ -216,6 +244,7 @@ public sealed class Program : Window
                     try
                     {
                         var result = await task;
+                        if (method == "settings" && desk == _desk) Dress();
                         if (!_closing) _web.CoreWebView2.PostWebMessageAsJson(result);
                     }
                     finally { _active.Remove(task); if (publishing) _publishing--; }

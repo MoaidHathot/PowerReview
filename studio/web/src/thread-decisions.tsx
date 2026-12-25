@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, MessageSquare, Trash2 } from 'lucide-react'
+import { Check, MessageSquare, Trash2 } from './icons'
 import { pretty, type Comment } from './api'
 import { Markdown } from './markdown'
 import type { CardActions } from './discussions'

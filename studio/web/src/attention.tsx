@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlarmClock, Check, CircleAlert, Clock3, Eye, RotateCcw, SquareCheck } from 'lucide-react'
+import { AlarmClock, Check, CircleAlert, Clock3, Eye, RotateCcw, SquareCheck } from './icons'
 import { nameOf, pretty, type Comment, type ThreadJudgment, type View } from './api'
 import type { AttentionMark } from './layout'
 
@@ -217,15 +217,14 @@ export function AttentionRow({
           Draft like
         </button>
       )}
-      <span className="grow" />
       {value.marked || value.until ? (
-        <button className="small" onClick={() => save()} title="Undo this local review or reminder">
+        <button className="small last" onClick={() => save()} title="Undo this local review or reminder">
           <RotateCcw />
           Restore
         </button>
       ) : (
         active && (
-          <>
+          <span className="last">
             <button
               className="small"
               title="Mark reviewed · Hide until the discussion, relevant code or assessment changes"
@@ -257,7 +256,7 @@ export function AttentionRow({
                 <option value="tomorrow">Tomorrow at 9 AM</option>
               </select>
             </label>
-          </>
+          </span>
         )
       )}
     </div>

@@ -19,11 +19,22 @@ class ActivityFeed:
         self.s['threads']['synced_at'] = self.at(0)
         self.calls = []
         self.refreshes = 0
+        self.view['changes'] = dict(seq=0, seen=0, seen_at=self.at(-7200), unseen=0, items=[])
 
     def at(self, seconds):
         return (self.start + timedelta(seconds=seconds)).isoformat()
 
+    def note(self, kind, **facts):
+        log = self.view['changes']
+        log['seq'] += 1
+        log['unseen'] += 1
+        log['items'].append(dict(dict(seq=log['seq'], kind=kind, at=self.at(len(self.calls)), mine=False, to_me=True), **facts))
+
     def request(self, method, **args):
+        if method == 'changes_seen':
+            log = self.view['changes']
+            log.update(seen=args['through'], unseen=log['seq'] - args['through'], seen_at=self.at(200))
+            return log
         if method == 'init':
             setup = self.desk.request(method)
             setup['settings'].update(discussion_seconds=30, metadata_seconds=75)
@@ -59,15 +70,20 @@ class ActivityFeed:
             thread['comments'].append(message)
             self.s['threads']['items'][1]['comments'].append(dict(message,thread_id=13,id=2,body='Second discussion updated'))
             a.update(comments=[12,13])
+            self.note('reply', thread=12, comment=3, actor='Alex Chen')
+            self.note('reply', thread=13, comment=2, actor='Alex Chen')
         elif seconds == 60:
             thread['status'] = 'fixed'
             a.update(resolved=[12], metadata_error='Temporarily unavailable')
+            self.note('status', thread=12, **{'from': 'Active', 'to': 'Fixed'})
         elif seconds == 75:
             self.s['pull_request']['reviewers'][1]['vote'] = 10
             a.update(reviewers_changed=True,new_iteration=2)
+            self.note('voted', actor='Avery', actor_id='avery', **{'from': '-5', 'to': '10'})
         elif seconds == 130:
             thread['status'] = 'active'
             a.update(reopened=[12])
+            self.note('status', thread=12, **{'from': 'Fixed', 'to': 'Active'})
         self.s['revision'] += 1
         return dict(activity=a, threads=seconds!=75, metadata=seconds in (60,75), view=self.view, next_check=self.at(due))
 
@@ -101,14 +117,17 @@ class ActivityFeed:
         card.get_by_text('New reply on the pinned comparison',exact=True).wait_for()
         check(59,1)
         check(60,2)
-        page.locator('.live-bar button',has_text='1 resolved').wait_for()
-        page.locator('.live-bar .red',has_text='Temporarily unavailable').wait_for()
+        news=page.locator('.since button')
+        news.filter(has_text='1 resolved').wait_for()
+        assert 'Since' in page.locator('.since-when').inner_text()
         page.locator('.live-state.cached').wait_for()
+        assert 'Temporarily unavailable' in page.locator('.live-state').get_attribute('title')
         check(74,2)
         check(75,3)
-        page.locator('.live-bar button',has_text='Load v2').wait_for()
+        page.locator('.load-new',has_text='Load v2').wait_for()
         page.locator('.live-state.live').wait_for()
-        page.locator('.live-bar button',has_text='Reviewers or votes changed').wait_for()
+        news.filter(has_text='Avery approved').wait_for()
+        page.locator('.head-strip .signoff',has_text='2 approved').wait_for()
         assert page.get_by_label('Destination iteration').locator('option:checked').inner_text().startswith('v1')
         assert page.locator('.modified .focus-strip').count() >= 1
         assert text.input_value() == 'Keep my draft during the update'
@@ -120,17 +139,20 @@ class ActivityFeed:
         page.get_by_title('Close dialog').click();check(90,4)
         page.locator('.live-state.throttled').wait_for();check(129,4)
         check(130,5)
-        page.locator('.live-bar button',has_text='1 reopened').wait_for()
-        assert not page.locator('.live-bar button',has_text='resolved').count()
-        page.locator('.live-bar button',has_text='new or edited').click()
+        news.filter(has_text='1 reopened').wait_for()
+        assert not news.filter(has_text='resolved').count()
+        news.filter(has_text='2 replies to you').click()
         page.locator('.modified .focus-strip').first.wait_for()
         card.get_by_text('New reply on the pinned comparison',exact=True).wait_for()
-        page.locator('.live-bar button',has_text='new or edited').click()
+        news.filter(has_text='2 replies to you').click()
         page.locator('[data-comment="thread:13"]').get_by_text('Second discussion updated',exact=True).wait_for()
         assert text.input_value() == 'Keep my draft during the update'
-        click('Dismiss notice')
-        page.locator('.live-bar button',has_text='Load v2').click()
-        page.locator('.live-bar button',has_text='Load v2').wait_for(state='detached')
+        # New replies carry a mark of their own until they are seen.
+        assert card.locator('.reply.new').count()==1
+        click('Mark all seen');page.locator('.since').wait_for(state='detached')
+        assert not card.locator('.reply.new').count()
+        page.locator('.load-new',has_text='Load v2').click()
+        page.locator('.load-new').wait_for(state='detached')
         assert page.get_by_label('Destination iteration').locator('option:checked').inner_text().startswith('v2')
         assert self.refreshes==1
         page.keyboard.press('F5');page.get_by_text('Review updated',exact=True).first.wait_for()

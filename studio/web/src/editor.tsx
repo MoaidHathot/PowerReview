@@ -25,7 +25,8 @@ import 'monaco-editor/languages/definitions/bicep/register.js'
 import 'monaco-editor/languages/definitions/shell/register.js'
 import 'monaco-editor/languages/definitions/css/register.js'
 import 'monaco-editor/languages/definitions/html/register.js'
-import { type Anchor, type Diff, type Mode, type Comment } from './api'
+import { isDark, type Anchor, type Diff, type Mode, type Comment } from './api'
+import { registerPane } from './surfaces'
 import { Markdown } from './markdown'
 import {
   CodeThread,
@@ -42,7 +43,8 @@ import {
 import { useReadingPosition } from './reading-position'
 import { FileFind, centerStreamLine } from './file-find'
 import type { BookmarkPosition } from './layout'
-import { languageOf } from './snippets'
+import { languageOf, showDiff } from './snippets'
+import { Separator } from './split'
 ;(globalThis as any).MonacoEnvironment = { getWorker: () => new Worker('./worker.js', { type: 'module' }) }
 export const bytes = (s: string) => new TextEncoder().encode(s).length
 export function utf16(line: string, col: number) {
@@ -80,6 +82,9 @@ type Props = {
   theme: string
   wrap: boolean
   hidden: boolean
+  /** Share of the width given to raw text beside its rendered page. */
+  split?: number | null
+  onSplit?: (share?: number) => void
 }
 const text = (s: string | null) => (s || '').replace(/\r\n?/g, '\n')
 
@@ -106,8 +111,13 @@ export function Editor({
   theme,
   wrap,
   hidden,
+  split: share,
+  onSplit,
 }: Props) {
-  const box = useRef<HTMLDivElement>(null),
+  // A cleared size is saved as null, so a default parameter isn't enough.
+  const split = share ?? 0.5
+  const host = useRef<HTMLDivElement>(null),
+    box = useRef<HTMLDivElement>(null),
     edit = useRef<Record<string, Pane>>({}),
     latest = useRef({ comments, onMarker, onSelect, onCreate, onHover }),
     location = useRef<Locate>(() => undefined)
@@ -126,7 +136,7 @@ export function Editor({
       return
     }
     const show = () => {
-      const box = document.querySelector<HTMLInputElement>('.file-find input')
+      const box = host.current?.querySelector<HTMLInputElement>('.file-find input')
       if (box) {
         box.focus()
         box.select()
@@ -163,21 +173,30 @@ export function Editor({
   const layout = combined ? mode : code ? 'single' : 'paper'
   useEffect(() => {
     if (!box.current || !code) return
-    const dark = theme === 'dark'
+    const dark = isDark(theme)
+    // The code sits on the same sheet as the rest of the page.
+    const css = getComputedStyle(document.documentElement),
+      ink = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback
+    const sheet = ink('--code', dark ? '#191d1d' : '#ffffff')
     monaco.editor.defineTheme('studio', {
       base: dark ? 'vs-dark' : 'vs',
       inherit: true,
       rules: [{ token: 'comment', fontStyle: 'italic' }],
       colors: {
-        'editor.background': dark ? '#171922' : '#ffffff',
-        'editorGutter.background': dark ? '#171922' : '#ffffff',
-        'editorLineNumber.foreground': dark ? '#797c94' : '#a2a4b0',
-        'editor.lineHighlightBackground': dark ? '#222530' : '#f7f7fb',
-        'diffEditor.insertedLineBackground': dark ? '#12483277' : '#d9fae5aa',
-        'diffEditor.removedLineBackground': dark ? '#65344066' : '#ffe3e8aa',
-        'diffEditor.insertedTextBackground': '#24c88632',
-        'diffEditor.removedTextBackground': '#f651772e',
-        'editor.selectionBackground': '#8972fe50',
+        'editor.background': sheet,
+        'editorGutter.background': sheet,
+        'editorLineNumber.foreground': ink('--code-number', dark ? '#6f7a76' : '#9aa19c'),
+        'editor.lineHighlightBackground': ink('--code-line', dark ? '#20262600' : '#f3f4f000'),
+        'editor.lineHighlightBorder': '#00000000',
+        'diffEditor.insertedLineBackground': dark ? '#1e4a3352' : '#d8f3e1aa',
+        'diffEditor.removedLineBackground': dark ? '#5a2a2a5c' : '#ffe2deaa',
+        'diffEditor.insertedTextBackground': dark ? '#3fb67a2e' : '#6fce9444',
+        'diffEditor.removedTextBackground': dark ? '#e0685a38' : '#f0938744',
+        'diffEditor.diagonalFill': dark ? '#ffffff0a' : '#0000000d',
+        'editor.selectionBackground': dark ? '#5c8fb866' : '#a9cdeb99',
+        'editorOverviewRuler.border': '#00000000',
+        'scrollbarSlider.background': dark ? '#ffffff1c' : '#0000001f',
+        'scrollbarSlider.hoverBackground': dark ? '#ffffff30' : '#00000033',
         focusBorder: '#00000000',
       },
     })
@@ -222,13 +241,9 @@ export function Editor({
         diffWordWrap: wrap ? 'on' : 'off',
         hideUnchangedRegions: { enabled: hidden, contextLineCount: 4 },
       })
-      d.setModel({ original: left, modified: right })
+      dispose = showDiff(d, left, right)
       comparison = d
       edit.current = { left: d.getOriginalEditor(), right: d.getModifiedEditor() }
-      dispose = () => {
-        d.setModel(null)
-        d.dispose()
-      }
     } else {
       const original = diff.right.missing
       const e = monaco.editor.create(box.current, { ...common, model: original ? left : right })
@@ -361,6 +376,22 @@ export function Editor({
       })
     }
     const listeners: monaco.IDisposable[] = []
+    for (const [side, pane] of Object.entries(edit.current)) {
+      const node = pane.getDomNode()!
+      const dispose = registerPane({
+        kind: 'source',
+        side,
+        node,
+        anchor: (c) => {
+          const model = pane.getModel()
+          if (!model || !c.start || c.start > model.getLineCount()) return
+          const box = node.getBoundingClientRect()
+          return { x: box.left + 22, y: box.top + pane.getTopForLineNumber(c.start) - pane.getScrollTop() + 11 }
+        },
+        spine: () => node.getBoundingClientRect().left + pane.getLayoutInfo().contentLeft - 8,
+      })
+      listeners.push({ dispose })
+    }
     let frame = 0
     if (measure) {
       // Monaco normally owns vertical scrolling. In All changes each block
@@ -467,7 +498,10 @@ export function Editor({
               linesDecorationsTooltip: markerTitle([c]),
               className: `note-strip ${tone(c)}${active ? ' focus-strip' : ''}${a !== b ? ' multi' : ''}`,
               overviewRuler: {
-                color: c.ai ? '#8568f8' : '#e78940',
+                color:
+                  getComputedStyle(document.documentElement)
+                    .getPropertyValue(`--pin-${tone(c)}`)
+                    .trim() || '#7cc0f5',
                 position: monaco.editor.OverviewRulerLane.Full,
               },
             },
@@ -546,7 +580,11 @@ export function Editor({
   if (diff.right.binary || diff.left.binary) return <div className="empty">Binary file · No text preview</div>
   return (
     <div
+      ref={host}
       className={'canvas ' + mode}
+      style={
+        mode === 'both' ? { gridTemplateColumns: `minmax(0, ${split}fr) minmax(0, ${1 - split}fr)` } : undefined
+      }
       onPointerDownCapture={(e) => {
         const node = e.target as Element
         if (!node.closest('.file-find'))
@@ -566,6 +604,19 @@ export function Editor({
         />
       )}
       {code && <div ref={box} className="source-pane" />}
+      {mode === 'both' && onSplit && (
+        <Separator
+          label="Resize raw and rendered text"
+          side="left"
+          className="middle"
+          style={{ left: `${split * 100}%` }}
+          size={() => box.current!.getBoundingClientRect().width}
+          min={host.current ? Math.min(220, host.current.clientWidth * 0.2) : 220}
+          max={() => host.current!.clientWidth * 0.8}
+          resize={(width) => onSplit(Math.round((width / host.current!.clientWidth) * 1000) / 1000)}
+          reset={() => onSplit(undefined)}
+        />
+      )}
       {code &&
         glyphs.map(({ node, group }) =>
           createPortal(<Marker item={group[0]} group={group.length > 1} />, node, group[0].id),

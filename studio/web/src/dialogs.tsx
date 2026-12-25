@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   FileText,
   FolderGit2,
@@ -15,7 +15,7 @@ import {
   FlaskConical,
   ScanSearch,
   Layers,
-} from 'lucide-react'
+} from './icons'
 import {
   api,
   notify,
@@ -100,7 +100,7 @@ export function OpenDialog({
         <div className="inline-field">
           <Link />
           <input
-            autoFocus
+            data-autofocus
             value={ref}
             onChange={(e) => set(e.target.value)}
             placeholder="Paste a link or type #12345"
@@ -650,6 +650,12 @@ export function ReviewDialog({
   )
 }
 
+const appearances = [
+  ['dark', 'Pine'],
+  ['graphite', 'Graphite'],
+  ['wine', 'Wine'],
+  ['light', 'Paper'],
+]
 export function SettingsDialog({
   setup,
   repositories,
@@ -671,6 +677,14 @@ export function SettingsDialog({
   const [startup, configure] = useState<Defaults>(setup.defaults)
   const [repos, setRepos] = useState(() => Object.entries(setup.defaults.repositories || {}))
   const [persist, setPersist] = useState(false)
+  const kept = useRef(setup.settings.theme)
+  // The appearance shows itself while choosing. Closing without saving takes it back.
+  useEffect(
+    () => () => {
+      document.documentElement.dataset.theme = kept.current
+    },
+    [],
+  )
   const projects = config.projects.map((x) => x.trim()).filter(Boolean)
   const traffic = useLoad(() => api<AzureTraffic>('traffic'), [page]).value
   function changeDefaults(value: Partial<Defaults>) {
@@ -729,6 +743,7 @@ export function SettingsDialog({
             : undefined,
         }),
       )
+      kept.current = config.theme
       if (persist) notify('studio.json saved. Startup workspace, paths and checkouts apply on next launch.')
       close()
     } catch (e: any) {
@@ -974,13 +989,29 @@ export function SettingsDialog({
                 </small>
               </div>
             )}
-            <label>
-              Appearance
-              <select value={config.theme} onChange={(e) => edit({ theme: e.target.value })}>
-                <option value="light">Porcelain</option>
-                <option value="dark">Midnight</option>
-              </select>
-            </label>
+            <fieldset className="appearance">
+              <legend>Appearance</legend>
+              {appearances.map(([id, label]) => (
+                <label key={id}>
+                  <input
+                    type="radio"
+                    name="theme"
+                    value={id}
+                    checked={config.theme === id}
+                    onChange={() => {
+                      edit({ theme: id })
+                      document.documentElement.dataset.theme = id
+                    }}
+                  />
+                  <span className="swatch" data-theme={id} aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  {label}
+                </label>
+              ))}
+            </fieldset>
             <div className="path-box">{setup.config_path}</div>
           </>
         ) : (
@@ -1102,12 +1133,14 @@ export function Confirm({
   close,
   action,
   label,
+  danger = false,
 }: {
   title: string
   children: ReactNode
   close: () => void
   action: () => Promise<void>
   label: string
+  danger?: boolean
 }) {
   const [busy, set] = useState(false),
     [err, fail] = useState('')
@@ -1118,7 +1151,7 @@ export function Confirm({
       <div className="footer">
         <button onClick={close}>Cancel</button>
         <button
-          className="primary"
+          className={'primary' + (danger ? ' destructive' : '')}
           disabled={busy}
           onClick={async () => {
             set(true)

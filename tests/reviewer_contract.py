@@ -139,7 +139,8 @@ def main():
             print('Independent observations:', len(result['observations']), 'Drafts:', len(drafts), 'Limitations:', result['limitations'])
             print('Evidence:', [e['tool'] for e in map(lambda f: json.loads(f.read_text()),root.glob('**/runs/*/evidence/*.json'))])
             return
-        assert len(drafts) == 1 and result['reviewer'] == 'PowerReviewer/team'
+        # The binding adds the team's rules on top of the selected base, which keeps its name.
+        assert len(drafts) == 1 and result['reviewer'] == 'PowerReviewer/default'
 
         def cli(*args, stdin=None):
             return json.loads(run(tool + list(args) + ['--workspace','lab'], stdin))

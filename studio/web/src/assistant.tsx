@@ -11,7 +11,7 @@ import {
   Wand2,
   FileCode,
   FlaskConical,
-} from 'lucide-react'
+} from './icons'
 import {
   api,
   report,
@@ -24,7 +24,8 @@ import {
   type View,
   type Profile,
 } from './api'
-import { Avatar, Empty, Loading, Modal } from './ui'
+import { Face } from './people'
+import { Empty, Loading, Modal } from './ui'
 import { Markdown } from './markdown'
 import { EvidenceCode } from './snippets'
 import type { Write } from './discussions'
@@ -506,7 +507,7 @@ export function Assistant({
         {messages.map((m, i) => (
           <div key={m.id || i} className={'message ' + (m.speaker === 'You' ? 'me' : '')}>
             <div className="byline">
-              <Avatar size={22} ai={m.speaker !== 'You'} name={m.speaker} />
+              <Face size={22} kind={m.speaker === 'You' ? 'person' : 'ai'} name={m.speaker} />
               <b>{m.speaker}</b>
               <small>
                 {m.at && new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}

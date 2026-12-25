@@ -185,6 +185,17 @@ def seed_azure(s,folder):
     return url
 
 
+def arrange(page, action=None, layout=None):
+    """Where comments live on screen sits behind one button in the discussion bar."""
+    page.get_by_title('Arrange comments').click()
+    panel=page.get_by_role('dialog',name='Arrange comments')
+    if layout:
+        panel.get_by_label('Comment layout').select_option(layout)
+        page.keyboard.press('Escape')
+    else:panel.get_by_role('button',name=action,exact=True).click()
+    panel.wait_for(state='detached')
+
+
 def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
     from playwright.sync_api import sync_playwright
     remote=[]
@@ -232,7 +243,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 assert not errors,errors
                 return
             if recovery:
-                page.locator('.sidebar button',has_text='Review queue').click()
+                page.locator('.sidebar button',has_text='AI reviews').click()
                 click('Resume / retry…');page.get_by_text('2 saved steps available',exact=True).wait_for()
                 assert '120 min total · 40 min per assignment' in page.locator('.recovery-card').inner_text()
                 screen('resume');click('Resume review')
@@ -244,12 +255,15 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 click('Review history')
                 page.locator('.subject').filter(has_text='Orders').first.click()
                 machine=page.locator('.comment.machine').first
-                page.locator('.coverage-chip',has_text='v1 · AI reviewed').wait_for()
+                status=page.locator('.ai-status')
+                status.get_by_text('New AI results',exact=True).wait_for();screen('ai-results');status.click()
+                status.get_by_text('AI reviewed',exact=True).wait_for();assert 'v1' in status.inner_text()
                 page.get_by_label('Review coverage',exact=True).click()
                 page.locator('.coverage-body',has_text='1/1 parts checked').wait_for()
                 screen('review-coverage');page.get_by_title('Close dialog').click()
-                page.locator('.job-summary').click()
+                click('View progress · Complete')
                 page.get_by_text('Investigations ·',exact=False).wait_for();screen('progress');click('Close')
+                page.locator('.inspector-tabs button',has_text='Discuss').click()
                 machine.get_by_text('Evidence',exact=True).click()
                 page.locator('.proof-card').first.wait_for()
                 page.get_by_text('Operations',exact=True).first.wait_for()
@@ -262,13 +276,13 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 page.get_by_role('button',name='Current file',exact=False).first.click()
                 page.locator('.comments .comment .card-title').first.click()
                 page.locator('.canvas.code .ai.focus-strip').first.wait_for()
-                click('Inline all');page.locator('.code-thread .card-title').first.wait_for()
+                arrange(page,'Inline all');page.locator('.code-thread .card-title').first.wait_for()
                 screen('agent-current-file')
                 page.locator('.inspector-tabs button',has_text='Discuss').click()
                 assert not page.locator('.code-thread').count()
                 page.locator('.inspector-tabs button',has_text='Agent').click()
                 page.locator('.code-thread .card-title').first.wait_for()
-                click('Reset layout');page.get_by_role('button',name='All files',exact=False).first.click()
+                arrange(page,'Reset layout');page.get_by_role('button',name='Current file',exact=False).first.click()
                 page.get_by_title('Close PR view').click()
                 click('Open review');page.get_by_placeholder('Paste a link or type #12345').fill('#4242')
                 click('Queue instead');page.get_by_text('Run PowerReviewer',exact=True).wait_for()
@@ -318,22 +332,23 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 page.get_by_role('radio',name='Deep',exact=True).check()
                 page.get_by_label('Specialist').select_option('performance');click('Queue review')
                 page.get_by_text('Run PowerReviewer',exact=True).wait_for(state='detached')
-                page.locator('.sidebar button',has_text='Review queue').click();page.locator('.job').first.wait_for();screen('queue')
+                page.locator('.sidebar button',has_text='AI reviews').click();page.locator('.job').first.wait_for();screen('queue')
                 assert not errors,errors
                 return
             page.locator('.subject').filter(has_text='#4242').wait_for();screen('inbox')
             assert page.locator('.row-dates time').nth(1).get_attribute('datetime').startswith('2026-10-04')
-            click('Votes for #4242');page.get_by_text('Approved with suggestions',exact=True).last.wait_for();page.get_by_text('Waiting for author',exact=True).wait_for();screen('votes')
-            page.get_by_title('Close dialog').click()
-            click('Review history');click('Merged')
+            click('Votes for #4242');votes=page.get_by_role('dialog',name='Approvals')
+            votes.get_by_text('Approved with suggestions',exact=True).wait_for();votes.get_by_text('Waiting for author',exact=True).wait_for();screen('votes')
+            page.keyboard.press('Escape');votes.wait_for(state='detached')
+            click('Review history');page.locator('.feed-meta .tabs button',has_text='Merged').click()
             page.get_by_label('Select visible reviews').check();click('Discard 2 sessions');screen('bulk')
             page.locator('dialog').get_by_role('button',name='Discard 2 sessions').click()
             page.get_by_text('2 sessions discarded').wait_for()
             assert len(desk.request('inbox')['sessions'])==2
             page.locator('.sidebar button',has_text='Inbox').first.click()
-            page.get_by_title('Toggle theme').click()
+            page.get_by_label('Toggle theme').click()
             page.locator('html[data-theme=dark]').wait_for();screen('midnight')
-            page.get_by_title('Toggle theme').click()
+            page.get_by_label('Toggle theme').click()
             page.locator('html[data-theme=light]').wait_for()
             page.locator('.subject').filter(has_text='#4242').click()
             page.get_by_text('The order may be empty.',exact=True).wait_for()
@@ -359,12 +374,11 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             page.get_by_text('Submit 2 approved').wait_for();screen('submission')
             page.locator('.submission-list .choice').filter(has_text='Unlike').locator('input').uncheck();click('Submit 1 approved')
             page.get_by_text('1 submitted to Azure DevOps').wait_for()
-            page.locator('.toast button').click()
             assert remote[0][0]=='vote' and remote[0][1]['vote']=='wait_for_author'
             assert remote[1][0]=='submit' and len(remote[1][1]['ids'])==1
             reply=desk.request('session',url=remote[1][1]['url'])['session']['draft_operations'][remote[1][1]['ids'][0]]
             assert reply['parent_comment_id']==2 and reply['thread_id']==12
-            click('Review details');page.get_by_text('available stock',exact=True).wait_for()
+            page.locator('.inspector-tabs button',has_text='Details').click();page.get_by_text('available stock',exact=True).wait_for()
             page.get_by_text('Checkout reliability',exact=False).wait_for()
             page.get_by_title('Close PR view').click()
             click('Review history');page.locator('.subject').first.wait_for();screen('history')
@@ -376,8 +390,8 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             screen('diff')
             handle=page.get_by_title('Drag to arrange').first.bounding_box()
             page.mouse.move(handle['x']+4,handle['y']+4);page.mouse.down();page.mouse.move(660,420,steps=8);page.mouse.up()
-            page.locator('.floating-note svg>path[d^="M"][stroke-dasharray]').wait_for(state='attached')
-            screen('detached');click('Reset layout');assert not page.locator('.floating-note').count()
+            page.locator('.notes .tail[d^="M"]').wait_for(state='attached')
+            screen('detached');arrange(page,'Reset layout');assert not page.locator('.floating-note').count()
             page.get_by_title('Edit wording').first.click()
             page.locator('.composer textarea').fill('What should happen when the list is empty?')
             click('Save edit');page.get_by_text('Edited',exact=True).first.click()
@@ -436,7 +450,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
 def progress_ui(page,click,screen):
     click('Local files');page.locator('.subject').filter(has_text='Orders').first.click()
     page.get_by_text('Changed since v1',exact=True).wait_for()
-    page.locator('.coverage-chip',has_text='v2 · Last AI · v1').wait_for()
+    page.locator('.ai-status',has_text='Last AI · v1').wait_for()
     page.get_by_label('Review coverage',exact=True).click()
     page.locator('.coverage-body',has_text='No matching run').wait_for()
     page.get_by_title('Close dialog').click()
@@ -470,7 +484,12 @@ def repository_ui(page,click,screen):
     def policy(key):return page.get_by_label('Inbox policy for '+key,exact=True)
     row(4569).wait_for()
     assert not row(4242).count() and not row(4567).count()
-    assert page.locator('.metric b').all_inner_texts()[:3]==['3','0','0']
+    filters=page.locator('.feed-meta .tabs button')
+    assert filters.first.inner_text().split()==['All','3'] and not filters.filter(has_text='Replies').count()
+    # A list opens grouped by repository; any heading sorts it and the choice is kept.
+    # Two of these are called Commerce but belong to different projects.
+    groups=[' '.join(t.split()) for t in page.locator('.group-head').all_inner_texts()]
+    assert sorted(groups)==['Commerce another / team 1','Commerce example / other 1','Orders 1'],groups
     click('My pull requests');row(4568).wait_for()
     click('Saved');row(4242).wait_for()
     click('Review history');row(4242).wait_for()
@@ -500,7 +519,7 @@ def repository_ui(page,click,screen):
     assert policy('example/team/Inventory').input_value()=='hidden'
     click('Hide all');policy('example/team/Orders').select_option('all');click('Save preferences')
     row(4570).wait_for(state='detached');assert page.locator('.subject').count()==1
-    assert page.locator('.repos button').all_inner_texts()==['Orders']
+    assert page.locator('.repos button .crop').all_inner_texts()==['Orders']
     click('Open review');page.get_by_placeholder('Paste a link or type #12345').fill('#4242')
     click('Queue instead');page.get_by_text('Run PowerReviewer',exact=True).wait_for();click('Cancel')
     click('Open review');page.get_by_placeholder('Paste a link or type #12345').fill('https://example.visualstudio.com/team/_git/Commerce/pullrequest/4242')
@@ -650,7 +669,7 @@ def external_review_contract(work,env,url,snapshot):
     report=invoke('review',*args)
     run=report['run_id']
     def review_ui(page,click,screen):
-        page.locator('.ready-counter').wait_for()
+        page.locator('.queue-counter.ready',has_text='1 AI result ready').wait_for()
         assert '#4242' in page.locator('.subject').first.inner_text()
         assert page.locator('.pr-row.awaiting').count()==1
         screen('ai-ready')
@@ -660,17 +679,17 @@ def external_review_contract(work,env,url,snapshot):
         page.get_by_text('Avoid the second pass',exact=True).first.wait_for()
         assert page.get_by_label('Review run',exact=True).input_value()==run
         screen('ai-report');page.get_by_title('Close PR view').click()
-        page.locator('.sidebar button',has_text='Review queue').click()
+        page.locator('.sidebar button',has_text='AI reviews').click()
         page.locator('.job').get_by_text('Open PR',exact=True).wait_for();screen('external-queue')
         assert not page.locator('.job').get_by_text('Cancel',exact=True).count()
         click('Open PR');page.get_by_title('Close PR view').click()
-        page.locator('.job-summary').click();page.locator('dialog').get_by_text('Open PR',exact=True).wait_for()
+        page.locator('.job .job-state').click();page.locator('dialog').get_by_text('Open PR',exact=True).wait_for()
         screen('external-details');page.locator('dialog').get_by_text('Open PR',exact=True).click()
         page.get_by_title('Close PR view').click()
         page.set_viewport_size(dict(width=950,height=620));screen('compact-queue')
         click('View results');page.locator('.agent-header').wait_for()
         assert page.get_by_label('Review run',exact=True).input_value()==run
-        page.locator('.ready-counter').wait_for(state='detached')
+        page.locator('.queue-counter.ready').wait_for(state='detached')
         assert not page.locator('.report-attention').count()
         page.get_by_title('Close PR view').click()
     d=Desk(env)
@@ -732,18 +751,18 @@ def external_review_contract(work,env,url,snapshot):
 
 
 def decision_ui(page,click,screen):
-    page.locator('.ready-counter').wait_for()
+    page.locator('.queue-counter.ready').wait_for()
     page.get_by_title('View AI results').click()
     page.get_by_text('Closed in Azure · concern remains',exact=True).wait_for()
     # A prior complete review and a newer partial review cover this same version.
-    page.locator('.coverage-chip',has_text='AI reviewed · Latest run partial').wait_for()
+    page.locator('.ai-status',has_text='AI reviewed · Latest run partial').wait_for()
     page.locator('.inspector-tabs button',has_text='Discuss').click()
     page.get_by_role('button',name='All discussions',exact=False).click()
     check=page.locator('.comment[data-comment="thread:13"] .thread-check')
     check.locator('summary').click();assert 'Missing guard.' in check.inner_text()
     assert 'Thread changed' not in check.inner_text()
     page.locator('.inspector-tabs button',has_text='Agent').click()
-    page.get_by_text('Review incomplete',exact=True).first.wait_for()
+    page.locator('.limit-reason').get_by_text('Partial review',exact=True).wait_for()
     page.locator('.limit-reason summary').click()
     assert 'Agent call limit reached (64)' in page.locator('.limit-reason').inner_text()
     assert 'v1' in page.get_by_label('Review run',exact=True).locator('option:checked').inner_text()

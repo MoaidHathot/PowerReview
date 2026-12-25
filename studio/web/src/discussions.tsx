@@ -4,7 +4,7 @@ import {
   Check,
   CircleCheck,
   ExternalLink,
-  GripHorizontal,
+  GripVertical,
   History,
   Link,
   Minus,
@@ -12,10 +12,12 @@ import {
   PanelRightOpen,
   PictureInPicture2,
   Pencil,
+  Pin,
+  PinOff,
   Reply,
   Sparkles,
   ThumbsUp,
-} from 'lucide-react'
+} from './icons'
 import { ago, external, nameOf, pretty, type Anchor, type Comment, type Chat, type View } from './api'
 import { MentionInput } from './mentions'
 import {
@@ -27,8 +29,10 @@ import {
   type Judgment,
 } from './attention'
 import type { AttentionMark } from './layout'
+import { followDrag } from './drag'
 import { Markdown } from './markdown'
-import { annotationTitle, lines, tone, identify, authorKind, authorKinds, AuthorIcon } from './annotations'
+import { annotationTitle, lines, tone, identify, authorKind, authorKinds, AuthorFace } from './annotations'
+import type { CardMemory } from './notebook'
 
 export function commentsFor(view: View, positions?: any[], destination?: number): Comment[] {
   const s = view.session,
@@ -115,7 +119,6 @@ export function commentsFor(view: View, positions?: any[], destination?: number)
 }
 const closedThread = (s: string) => ['closed', 'fixed', 'wont_fix', 'by_design'].includes(s)
 export type Write = (action: string, args: Record<string, unknown>) => Promise<boolean>
-export type CardMemory = { mode?: string; text?: string }
 export function Composer({
   anchor,
   write,
@@ -128,7 +131,9 @@ export function Composer({
   base,
   local = false,
   memory,
+  hint,
 }: {
+  hint?: string
   anchor?: Partial<Anchor>
   write: Write
   close: () => void
@@ -177,6 +182,7 @@ export function Composer({
           {preview ? 'Write' : 'Preview'}
         </button>
       </div>
+      {hint && <small className="wait">{hint}</small>}
       {!id && !thread && !local && !anchor?.start && anchor?.file && (
         <label className="check">
           <input type="checkbox" checked={general} onChange={(e) => setGeneral(e.target.checked)} />
@@ -218,6 +224,11 @@ export type CardActions = {
   originalIteration: (c: Comment) => number | undefined
   collapsed: Set<string>
   minimize: (id: string, value: boolean) => void
+  /** Floating notes that stay in view when their line scrolls away. */
+  pinned: Set<string>
+  pin: (id: string, value: boolean) => void
+  /** Comments that arrived since the last look, by thread. */
+  fresh: Map<number, Set<number>>
   mineOnly: boolean
   memory: Map<string, CardMemory>
   inline: (c: Comment) => void
@@ -239,19 +250,23 @@ export function Card({
   actions: a,
   selected,
   detached = false,
+  note = false,
   inline = false,
 }: {
   comment: Comment
   actions: CardActions
   selected: boolean
   detached?: boolean
+  /** A single floating note, which can be pinned. */
+  note?: boolean
   inline?: boolean
 }) {
   const memory = a.memory.get(c.id) ?? {}
   a.memory.set(c.id, memory)
   const minimized = a.collapsed.has(c.id)
   const [mode, setMode] = useState(memory.mode || '')
-  const showReplies = a.replies[c.id] ?? (inline || selected || !!c.unread)
+  const news = c.kind === 'thread' ? a.fresh.get(c.raw.id) : undefined
+  const showReplies = a.replies[c.id] ?? (inline || selected || !!c.unread || !!news?.size)
   function set(next: string) {
     if (next !== memory.mode) memory.text = undefined
     memory.mode = next
@@ -274,6 +289,9 @@ export function Card({
   const root = thread && a.mineOnly ? messages[0] : undefined
   const threadId = thread ? d.id : d.thread_id
   const kind = root ? identify(root, identity) : authorKind(c)
+  const author: string = root?.author.name || c.author
+  const org: string | undefined = a.view.capabilities?.remote ? a.view.session.provider.organization : undefined
+  const pinned = a.pinned.has(c.id)
   const judgment = thread ? a.judgments.get(d.id) : undefined
   const priority = a.attention.get(c.id)
   const changedSince =
@@ -326,17 +344,11 @@ export function Card({
     const rect = e.currentTarget.closest('.floating-note')?.getBoundingClientRect()
     const dx = rect ? x - rect.left : 24,
       dy = rect ? y - rect.top : 24
-    const move = (m: PointerEvent) => {
-      if (Math.abs(m.clientX - x) + Math.abs(m.clientY - y) > 4) a.detach(c, m.clientX - dx, m.clientY - dy)
-    }
-    const end = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', end)
-      window.removeEventListener('pointercancel', end)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', end)
-    window.addEventListener('pointercancel', end)
+    let lifted = false
+    followDrag(e, (left, top) => {
+      lifted ||= Math.abs(left - x) + Math.abs(top - y) > 4
+      if (lifted) a.detach(c, left - dx, top - dy)
+    })
   }
   function reaction(item: any) {
     const liked = identity && item.likes?.some((l: any) => l.id === identity)
@@ -357,6 +369,7 @@ export function Card({
     <article
       className={
         'comment ' +
+        (news?.size ? 'has-news ' : '') +
         (selected && !a.hovered.length ? 'chosen ' : '') +
         (ready ? 'approved ' : '') +
         (c.ai ? 'machine ' : '') +
@@ -389,10 +402,95 @@ export function Card({
       onMouseEnter={() => a.hover(c.id)}
       onMouseLeave={() => a.hover()}
     >
-      <div className="comment-head">
-        <button title="Drag to arrange" className="drag-card" onPointerDown={begin}>
-          <GripHorizontal />
-        </button>
+      <div
+        className="comment-head"
+        onPointerDown={
+          detached && note
+            ? (e) => {
+                if (e.button === 0 && !(e.target as Element).closest('button, a, select')) begin(e)
+              }
+            : undefined
+        }
+      >
+        <AuthorFace
+          kind={kind}
+          name={author}
+          id={(root ?? messages[0])?.author.id}
+          org={org}
+          size={minimized ? 20 : 26}
+        />
+        <span className="who">
+          <b className="crop" title={author}>
+            {author}
+          </b>
+          {kind !== 'person' && kind !== 'unknown' && !author.startsWith(authorKinds[kind][0]) && (
+            <small className="kind">{authorKinds[kind][0]}</small>
+          )}
+          <time title={new Date(root?.created_at || c.when || '').toLocaleString()}>
+            {ago(root?.created_at || c.when)}
+          </time>
+          {news?.has(messages[0]?.id) && <small className="fresh">New</small>}
+        </span>
+        <span className="grow" />
+        {c.unread && <i className="led" title="Unread activity" aria-label="Unread activity" />}
+        <span
+          className="badge"
+          data-status={thread ? c.status : c.stale ? 'stale' : ready ? 'approved' : 'draft'}
+          title={thread ? 'Azure status at the last discussion sync' : undefined}
+        >
+          {status}
+        </span>
+        <span className="card-tools">
+          {threadId && !local && !minimized && (
+            <button className="icon" title="Show in Azure DevOps" onClick={() => showInAzure(messages[0]?.id)}>
+              <ExternalLink />
+            </button>
+          )}
+          {note && (
+            <button
+              className="icon"
+              title={pinned ? 'Let it leave with its line' : 'Keep in view when its line scrolls away'}
+              aria-label="Keep in view"
+              aria-pressed={pinned}
+              onClick={() => a.pin(c.id, !pinned)}
+            >
+              {pinned ? <PinOff /> : <Pin />}
+            </button>
+          )}
+          <button
+            className="icon"
+            title={minimized ? 'Expand comment' : 'Minimize comment'}
+            onClick={() => a.minimize(c.id, !minimized)}
+          >
+            {minimized ? <Plus /> : <Minus />}
+          </button>
+          {detached ? (
+            <button className="icon" title="Return to panel" onClick={() => a.detach(c, -1, -1)}>
+              <PanelRightOpen />
+            </button>
+          ) : (
+            <button
+              className="icon"
+              title="Float comment"
+              onClick={(e) => {
+                const rect = e.currentTarget.closest('article')!.getBoundingClientRect()
+                a.detach(c, inline ? rect.left + 20 : rect.left - 352, rect.top)
+              }}
+            >
+              <PictureInPicture2 />
+            </button>
+          )}
+          {inline && (
+            <button className="icon" title="Collapse inline comment" onClick={() => a.inline(c)}>
+              <PanelRightOpen />
+            </button>
+          )}
+          <button title="Drag to arrange" className="drag-card" onPointerDown={begin}>
+            <GripVertical />
+          </button>
+        </span>
+      </div>
+      <div className="where">
         {c.ordinal && (
           <button
             className="annotation-index"
@@ -421,91 +519,21 @@ export function Card({
           )}
         </button>
         <span className="grow" />
-        {c.unread && <i className="led" title="Unread activity" aria-label="Unread activity" />}
-        <span
-          title={thread ? 'Azure status at the last discussion sync' : undefined}
-          className={
-            'badge ' +
-            (thread
-              ? c.status === 'fixed'
-                ? 'teal'
-                : ''
-              : c.stale
-                ? 'coral'
-                : ready
-                  ? 'teal'
-                  : c.ai
-                    ? 'violet'
-                    : '')
-          }
-        >
-          {status}
-        </span>
-        <button
-          className="icon"
-          title={minimized ? 'Expand comment' : 'Minimize comment'}
-          onClick={() => a.minimize(c.id, !minimized)}
-        >
-          {minimized ? <Plus /> : <Minus />}
-        </button>
-        {detached ? (
-          <button className="icon" title="Return to panel" onClick={() => a.detach(c, -1, -1)}>
-            <PanelRightOpen />
-          </button>
-        ) : (
-          <button
-            className="icon"
-            title="Float comment"
-            onClick={(e) => {
-              const rect = e.currentTarget.closest('article')!.getBoundingClientRect()
-              a.detach(c, inline ? rect.left + 20 : rect.left - 352, rect.top)
-            }}
-          >
-            <PictureInPicture2 />
-          </button>
-        )}
-        {inline && (
-          <button className="icon" title="Collapse inline comment" onClick={() => a.inline(c)}>
-            <PanelRightOpen />
+        {c.private && <small className="private">Private</small>}
+        {history?.original_body && !minimized && (
+          <button className="small" onClick={() => set(mode === 'history' ? '' : 'history')}>
+            <History />
+            Edited
           </button>
         )}
       </div>
       {minimized && (
         <button className="compact-thread crop" onClick={() => a.minimize(c.id, false)}>
-          {root?.author.name || c.author} · {root?.body || c.title || c.body}
+          {root?.body || c.title || c.body}
         </button>
       )}
       {!minimized && (
         <>
-          <div className="byline">
-            <AuthorIcon kind={kind} />
-            <b className="crop">{root?.author.name || c.author}</b>
-            {kind !== 'person' &&
-              kind !== 'unknown' &&
-              !(root?.author.name || c.author).startsWith(authorKinds[kind][0]) && (
-                <span className="ai-label">{authorKinds[kind][0]}</span>
-              )}
-            {c.private && <span className="badge">Private</span>}
-            <span className="grow" />
-            <time title={new Date(root?.created_at || c.when || '').toLocaleString()}>
-              {ago(root?.created_at || c.when)}
-            </time>
-            {threadId && !local && (
-              <button
-                className="small"
-                title="Show in Azure DevOps"
-                onClick={() => showInAzure(messages[0]?.id)}
-              >
-                <ExternalLink />
-              </button>
-            )}
-            {history?.original_body && (
-              <button className="small" onClick={() => set(mode === 'history' ? '' : 'history')}>
-                <History />
-                Edited
-              </button>
-            )}
-          </div>
           {priority && !mode && (
             <AttentionRow
               value={priority}
@@ -593,12 +621,19 @@ export function Card({
           {thread &&
             showReplies &&
             messages.slice(1).map((m: any) => (
-              <section className="reply" key={m.id}>
+              <section className={'reply' + (news?.has(m.id) ? ' new' : '')} key={m.id}>
                 <div className="byline">
-                  <AuthorIcon kind={identify(m, identity)} />
-                  <b>{m.author.name}</b>
-                  <span className="grow" />
+                  <AuthorFace
+                    kind={identify(m, identity)}
+                    name={m.author.name}
+                    id={m.author.id}
+                    org={org}
+                    size={20}
+                  />
+                  <b className="crop">{m.author.name}</b>
                   <time title={new Date(m.created_at).toLocaleString()}>{ago(m.created_at)}</time>
+                  {news?.has(m.id) && <small className="fresh">New</small>}
+                  <span className="grow" />
                   <button
                     className="small"
                     title="Show reply in Azure DevOps"

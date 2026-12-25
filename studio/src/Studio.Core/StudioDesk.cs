@@ -35,6 +35,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private ReviewService Reviews => _pr.Reviews;
     private PowerReviewConfig Platform => _files.Platform;
     private Preferences Settings => _files.Settings;
+    public string Theme => Settings.Theme;
     public bool Busy => _queue.Items.Any(i => i.State == "running") || !_turns.IsEmpty;
     public StudioDesk(StudioFiles files)
     {
@@ -113,6 +114,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
         await using var personal = _files.Reviewer.Sources();
         var profiles = _files.BaseProfiles.Select(name => DescribeProfile(Preview(null,name))).ToArray();
         return new { _files.Workspace, settings = Settings, workspaces = ConfigLoader.Workspaces(Platform), _files.InboxView,
+            tabs = _files.Read<OpenTab[]>("tabs", []),
             projects = Projects(), _files.ConfigPath, _files.OpenCodeFile, _files.Reviewer.DefaultProfile,
             defaults = _files.Defaults, profiles, hasBindings = _files.Reviewer.Bindings is {Length:>0}, sources = personal.Connections, connectionWarning = personal.Warning, Version, Build };
     }
@@ -366,7 +368,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
         return versions;
     }
 
-    private object View(string url, bool visit, string? warning = null)
+    private object View(string url, bool visit, string? warning = null, bool layout = false)
     {
         var s = Session(url);
         // Observe before recording the visit: a first baseline dates back to the previous one.
@@ -376,7 +378,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
         return new { session = s, document = IsDocument(url), capabilities = IsDocument(url) ? null : ReviewService.Capabilities(s), changes,
             threadVersions = s.Threads.Items.Where(t=>!t.IsDeleted).ToDictionary(t=>t.Id,t=>SessionService.DiscussionVersion(s,t)),
             attentionVersions = AttentionVersions(s),
-            layout = visit || warning != null ? _files.Layout(url) : null,
+            layout = visit || layout || warning != null ? _files.Layout(url) : null,
             warning, comparison = ReviewService.ComparisonId(s), saved = _files.Visits.GetValueOrDefault(url)?.Saved == true };
     }
 

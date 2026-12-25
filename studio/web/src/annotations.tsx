@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 import type { Anchor, Comment } from './api'
-import { Bot, Cog, Info, UserRound, UserRoundCheck, Sparkles, CircleHelp } from 'lucide-react'
+import { Bot, Cog, Info, UserRound, UserRoundCheck, Sparkles, CircleHelp } from './icons'
+import { Face } from './people'
 
 export type Surface = 'source' | 'preview'
 export type InlineThread = {
@@ -61,18 +62,40 @@ export function identify(message: any, me?: string): AuthorKind {
 export function authorKind(c: Comment): AuthorKind {
   return c.authorKind || (c.ai ? 'reviewer' : c.mine ? 'you' : 'unknown')
 }
-export function AuthorIcon({ kind }: { kind: AuthorKind }) {
-  const [name, Icon] = authorKinds[kind]
+/** Who wrote this. People have faces, reviewers and automation have marks. */
+export function AuthorFace({
+  kind,
+  name,
+  id,
+  org,
+  size = 24,
+}: {
+  kind: AuthorKind
+  name: string
+  id?: string
+  org?: string
+  size?: number
+}) {
+  const person = kind === 'you' || kind === 'person' || kind === 'unknown'
   return (
-    <span className={'author-icon ' + kind} title={name} aria-label={name}>
-      <Icon />
+    <span className={'author-face ' + kind}>
+      <Face
+        name={name}
+        id={id}
+        org={org}
+        size={size}
+        kind={
+          person ? 'person' : kind === 'reviewer' ? 'ai' : kind === 'external_ai' ? 'other_ai' : 'automation'
+        }
+        title={authorKinds[kind][0] === name ? name : `${name} · ${authorKinds[kind][0]}`}
+      />
     </span>
   )
 }
+// Shape says who (round: a person, square: a machine), the number says which.
 export function Marker({ item, group }: { item: Comment; group: boolean }) {
   return (
     <>
-      <AuthorIcon kind={authorKind(item)} />
       {item.ordinal}
       {group && '+'}
     </>

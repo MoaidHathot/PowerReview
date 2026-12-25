@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useRef, useState } from 'react'
-import { AtSign, Search } from 'lucide-react'
+import { AtSign, Search } from './icons'
 import { api, type View } from './api'
 
 type Person = { id: string; name: string; unique_name?: string }

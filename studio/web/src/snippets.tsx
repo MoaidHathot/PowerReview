@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import * as monaco from 'monaco-editor/editor/editor.api.js'
-import { Copy, Expand, GitCompare, Search, WrapText } from 'lucide-react'
+import { Copy, Expand, GitCompare, Search, WrapText } from './icons'
 import { api, notify, report, type Diff } from './api'
 import { Modal } from './ui'
 
@@ -47,6 +47,23 @@ export function languageOf(path: string, hint = '') {
       ? name
       : 'plaintext'
 }
+/** Show two texts in a diff editor and return how to let go of them. Given plain
+ * models, Monaco makes a view model it never releases: that leaks, and a diff
+ * still being computed fails instead of being cancelled. So own it here. */
+export function showDiff(
+  editor: monaco.editor.IStandaloneDiffEditor,
+  original: monaco.editor.ITextModel,
+  modified: monaco.editor.ITextModel,
+) {
+  const view = editor.createViewModel({ original, modified })
+  editor.setModel(view)
+  return () => {
+    editor.setModel(null)
+    view.dispose()
+    editor.dispose()
+  }
+}
+
 export type Suggestion = { url: string; file: string; start: number; end: number; commit: string }
 
 // Style the original text nodes, preserving Markdown source offsets, browser
@@ -133,11 +150,11 @@ function Expanded({
           originalEditable: false,
           renderSideBySide: true,
         })
-      d.setModel({ original, modified: model })
+      const release = showDiff(d, original, model)
       editor.current = d.getModifiedEditor()
       editor.current.focus()
       return () => {
-        d.dispose()
+        release()
         original.dispose()
         model.dispose()
       }

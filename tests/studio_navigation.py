@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from studio_contract import browser, CAPTURES, Desk, seed_azure
+from studio_contract import arrange, browser, CAPTURES, Desk, seed_azure
 
 
 def layout(page, click, screen):
@@ -44,7 +44,7 @@ def layout(page, click, screen):
     click('Code')
     page.locator('.file-name',has_text='A.cs').click()
     a.wait_for();assert page.locator('.comments .comment').count()==3
-    click('Inline all')
+    arrange(page,'Inline all')
     page.locator('.code-thread').nth(2).wait_for(state='attached')
     page.locator('.code-thread [data-comment="thread:12"]').wait_for()
     page.locator('.code-thread [data-comment="thread:12"]').get_by_text('Hide replies').click()
@@ -74,20 +74,20 @@ def reopen(page, click, screen):
     assert page.locator('.inspector').bounding_box()['width'] > 400
     page.locator('.code-thread').nth(1).wait_for(state='attached')
     assert page.get_by_role('button',name='Current file',exact=False).first.get_attribute('aria-pressed')=='true'
-    screen('layout-restored');click('Reset layout')
+    screen('layout-restored');arrange(page,'Reset layout')
     assert not page.locator('.floating-note, .inline-thread').count()
-    page.get_by_role('button',name='All files',exact=False).first.click()
+    page.get_by_role('button',name='Current file',exact=False).first.click()
     page.locator('.comments [data-comment="thread:17"] .anchor').click()
     page.locator('.canvas.code .view-line',has_text='value102').first.wait_for()
     page.locator('.file-name',has_text='A.cs').click()
     page.locator('.modified .pin').first.wait_for()
     page.locator('.file-name',has_text='B.cs').click()
     page.locator('.canvas.code .view-line',has_text='value102').first.wait_for()
-    page.get_by_label('Comment layout').select_option('markers')
+    arrange(page,layout='markers')
     assert not page.locator('.comments [data-comment="thread:17"]').count()
     page.locator('.pin.external_ai').first.click()
     page.locator('.inline-thread [data-comment="thread:17"]').wait_for()
-    page.get_by_label('Comment layout').select_option('mixed')
+    arrange(page,layout='mixed')
     page.get_by_label('Filter by author').select_option('AI')
     page.keyboard.press('Alt+ArrowDown')
     page.locator('.file.chosen',has_text='A.cs').wait_for()
@@ -106,13 +106,13 @@ def reopen(page, click, screen):
         page.locator('.file.chosen',has_text=filename).wait_for()
         page.locator('.comments .chosen .anchor',has_text=label).wait_for()
     page.get_by_role('button',name='Current file',exact=False).first.click()
-    page.get_by_label('Comment layout').select_option('inline')
+    arrange(page,layout='inline')
     page.locator('.code-thread [data-comment="thread:14"]').wait_for()
-    page.get_by_label('Comment layout').select_option('sidebar')
+    arrange(page,layout='sidebar')
     page.locator('.original .pin').first.click()
     page.locator('.comments .comment[data-comment="thread:14"]').wait_for()
     assert not page.locator('.inline-thread').count()
-    page.get_by_label('Comment layout').select_option('floating')
+    arrange(page,layout='floating')
     page.locator('.float-stack [data-comment="thread:14"]').wait_for()
     header=page.locator('.stack-head').bounding_box()
     page.mouse.move(header['x']+25,header['y']+9);page.mouse.down();page.mouse.move(1090,470);page.mouse.up()
@@ -121,7 +121,7 @@ def reopen(page, click, screen):
                             return r.right<=innerWidth && r.bottom<=innerHeight}''')
     screen('compact-stack')
     click('Return all')
-    page.get_by_label('Comment layout').select_option('mixed')
+    arrange(page,layout='mixed')
     page.get_by_title('Close PR view').click()
 
 

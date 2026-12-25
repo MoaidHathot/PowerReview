@@ -1,0 +1,561 @@
+/* The lists. One sentence says where things stand; the table says the rest. */
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(18px, 3.2vh, 34px) clamp(18px, 2.4vw, 46px) 0;
+}
+.mast {
+  flex: none;
+}
+.mast h1 {
+  font-size: clamp(19px, 1.5vw, 25px);
+}
+/* The tab and the rail already name the page. Keep the heading for screen readers. */
+.mast:has(.brief:not(:empty)) h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.brief {
+  max-width: 62em;
+  color: var(--mute);
+  font-size: clamp(19px, 1.5vw, 25px);
+  font-weight: 500;
+  line-height: 1.32;
+}
+.brief button,
+.brief-fact {
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--soft);
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+.brief button {
+  background: linear-gradient(var(--tone, var(--line)), var(--tone, var(--line))) 0 100% / 100% 2px no-repeat;
+}
+.brief button:hover {
+  background-size: 100% 4px;
+  color: var(--ink);
+}
+.brief strong {
+  color: var(--ink);
+}
+
+.feed-meta {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: clamp(14px, 2.6vh, 26px);
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+}
+.tabs button {
+  gap: 6px;
+  padding: 5px 9px 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.tabs button:hover:not(:disabled) {
+  background: none;
+  color: var(--ink);
+}
+.tabs button.selected {
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+}
+.feed-meta .tabs {
+  margin-left: -9px;
+}
+.tabs button span {
+  font-variant-numeric: tabular-nums;
+}
+.tabs button span.ready-count {
+  color: var(--ai);
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--mute);
+  border-bottom: 1px solid var(--line);
+}
+.search:focus-within {
+  border-color: var(--ink);
+}
+.search svg {
+  width: 15px;
+  height: 15px;
+}
+.search input:not([type='checkbox'], [type='radio'], [type='range']) {
+  width: clamp(110px, 12vw, 230px);
+  padding: 5px 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+}
+.pick-one {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--mute);
+  font-size: 13px;
+}
+.pick-one select {
+  padding: 5px 22px 5px 4px;
+  border-color: transparent;
+  background-color: transparent;
+}
+.feed-meta .icon {
+  margin-left: -8px;
+}
+.inline-warning {
+  justify-content: flex-start;
+  max-height: 84px;
+  margin-top: 12px;
+  overflow: auto;
+  border-radius: 0;
+  text-align: left;
+}
+
+.board {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 10px;
+}
+.records {
+  flex: 1;
+  min-height: 0;
+  margin: 0 -10px;
+  padding: 0 10px 14px;
+  overflow-y: auto;
+}
+.pr-row {
+  --columns: 16px minmax(0, 1fr) minmax(130px, 13%) minmax(150px, 14%) minmax(180px, 21%) 116px;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--columns);
+  align-items: center;
+  gap: 0 18px;
+  min-height: 55px;
+  padding: 7px 8px;
+  border-radius: 4px;
+}
+.of-mine .pr-row {
+  --columns: 16px minmax(0, 1fr) minmax(104px, 9%) minmax(170px, 17%) minmax(180px, 21%) 116px;
+}
+.pr-row:not(.labels):hover,
+.pr-row.at,
+.pr-row.pick {
+  background: var(--lift);
+}
+.pr-row.at {
+  box-shadow: inset 2px 0 var(--ink);
+}
+/* The dot says "this wants you". Under the pointer it becomes the checkbox. */
+.pr-row.wants::before {
+  content: '';
+  position: absolute;
+  left: 12px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--need);
+}
+.pr-row.awaiting.wants::before {
+  border-radius: 1px;
+  background: var(--ai);
+}
+.pr-row > input {
+  opacity: 0;
+}
+.pr-row:is(:hover, .at, .pick, .labels:hover) > input,
+.picking .pr-row > input,
+.pr-row > input:focus-visible {
+  opacity: 1;
+}
+.pr-row:is(:hover, .at, .pick)::before,
+.picking .pr-row::before {
+  display: none;
+}
+.pr-row.labels {
+  flex: none;
+  min-height: 34px;
+  padding-block: 2px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--mute);
+  font-size: 13px;
+}
+.labels button {
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 4px 0;
+  border: 0;
+  color: var(--mute);
+  font-size: 13px;
+  font-weight: 400;
+}
+.labels button:hover {
+  background: none;
+  color: var(--ink);
+}
+.labels button.sorted {
+  color: var(--ink);
+  font-weight: 600;
+}
+.labels svg {
+  width: 13px;
+  height: 13px;
+}
+.date-heads,
+.row-dates {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  text-align: right;
+}
+.row-dates time {
+  min-width: 48px;
+  white-space: nowrap;
+}
+.row-dates time:first-child {
+  color: var(--soft);
+}
+.group-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 3px;
+  background: var(--bg);
+  font-size: 14.5px;
+}
+.group-head::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.group-head button {
+  gap: 7px;
+  padding: 3px 6px 3px 2px;
+  color: var(--ink);
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.group-head svg {
+  width: 14px;
+  height: 14px;
+  color: var(--mute);
+}
+.group-head small {
+  font-size: 13.5px;
+  font-weight: 400;
+}
+.group-head .wants-you,
+.subject .wants-you {
+  color: var(--need);
+}
+.pr-row .subject {
+  justify-content: flex-start;
+  gap: 11px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.subject > svg {
+  align-self: flex-start;
+  width: 15px;
+  height: 15px;
+  margin-top: 3px;
+  color: var(--mute);
+}
+[data-state='active'] .subject > svg {
+  color: var(--ok);
+}
+[data-state='completed'] .subject > svg {
+  color: var(--people);
+}
+[data-state='abandoned'] .subject > svg {
+  color: var(--no);
+}
+.subject b,
+.subject small {
+  display: block;
+}
+.subject b {
+  color: var(--ink);
+  font-size: 14.5px;
+}
+.subject:hover b {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.subject small {
+  margin-top: 1px;
+  font-weight: 400;
+}
+.subject small > * + *::before {
+  content: '·';
+  margin: 0 6px;
+  color: var(--mute);
+}
+.subject small .saved svg {
+  width: 11px;
+  height: 11px;
+  vertical-align: -1px;
+}
+.pr-row .person {
+  min-width: 0;
+  color: var(--soft);
+  font-size: 13.5px;
+}
+.signoff {
+  gap: 10px;
+  max-width: 100%;
+  padding: 2px 6px 2px 0;
+  border: 0;
+  text-align: left;
+}
+.signoff:hover .signoff-text b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.signoff:hover {
+  background: none;
+}
+.signoff-text {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.28;
+}
+.signoff-text :is(b, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.signoff-text b {
+  color: var(--tone, var(--soft));
+  font-size: 13px;
+}
+.signoff.compact {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+.signoff.compact .signoff-text b {
+  color: var(--tone, var(--mute));
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.pr-row:hover .stamp,
+.pr-row.at .stamp {
+  box-shadow: 0 0 0 2px var(--lift);
+}
+.news {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  font-size: 13.5px;
+}
+.phrases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  max-height: 2.9em;
+  overflow: hidden;
+  line-height: 1.42;
+}
+.phrases span {
+  color: var(--tone, var(--soft));
+}
+.phrases [data-tone='need'] {
+  font-weight: 600;
+}
+.ai-line {
+  justify-content: flex-start;
+  width: 100%;
+  max-width: 330px;
+  padding: 0;
+  border: 0;
+  color: var(--ai);
+  text-align: left;
+  font-size: 13.5px;
+}
+.ai-line:hover {
+  background: none;
+  color: var(--ai);
+}
+.ai-line .run-progress {
+  flex: 1;
+}
+.ai-line svg {
+  width: 13px;
+  height: 13px;
+}
+.ready-badge {
+  color: var(--ai);
+  font-weight: 600;
+}
+.ai-line.ready-badge:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ai-line.failed {
+  color: var(--no);
+}
+.pr-row .actions {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: flex;
+  padding-left: 26px;
+  background: linear-gradient(90deg, transparent, var(--lift) 22px);
+  opacity: 0;
+  transform: translateY(-50%);
+}
+.pr-row:is(:hover, .at) .actions,
+.pr-row .actions:focus-within {
+  opacity: 1;
+}
+.feed-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  min-height: 42px;
+  border-top: 1px solid var(--line);
+  color: var(--mute);
+  font-size: 12.5px;
+}
+.keys {
+  white-space: nowrap;
+}
+.keys kbd:not(:first-child) {
+  margin-left: 9px;
+}
+.keys kbd:nth-child(2) {
+  margin-left: 2px;
+}
+.board-tools {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--soft);
+}
+.runs .group-head {
+  padding-block: 16px 5px;
+}
+@media (max-width: 1420px) {
+  .pr-row {
+    --columns: 16px minmax(0, 1fr) minmax(108px, 12%) minmax(136px, 15%) minmax(150px, 21%) 62px;
+    column-gap: 14px;
+  }
+  .of-mine .pr-row {
+    --columns: 16px minmax(0, 1fr) 104px minmax(150px, 18%) minmax(150px, 21%) 62px;
+  }
+  .row-dates time:last-child,
+  .date-heads button:last-child {
+    display: none;
+  }
+}
+@media (max-width: 1120px) {
+  .home {
+    grid-template-columns: 176px minmax(0, 1fr);
+  }
+  .pr-row {
+    --columns: 16px minmax(0, 1fr) 30px 124px minmax(120px, 20%) 58px;
+    column-gap: 10px;
+  }
+  .pr-row .person .crop,
+  .labels > button:nth-of-type(2) {
+    display: none;
+  }
+  .keys {
+    display: none;
+  }
+}
+
+/* Who signed, and what still stands in the way */
+.signoff-panel {
+  width: 400px;
+}
+.signoff-list {
+  display: grid;
+  gap: 14px;
+}
+.signoff-list h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  color: var(--soft);
+  font-weight: 500;
+}
+.signoff-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+}
+.signoff-list li :is(b, small) {
+  display: block;
+}
+.signoff-list li small {
+  line-height: 1.25;
+}
+.signoff-list .verdict {
+  color: var(--mute);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.signoff-list :is([data-vote='10'], [data-vote='5']) .verdict,
+.signoff-list [data-tone='ok'] .verdict {
+  color: var(--ok);
+}
+.signoff-list [data-vote='-5'] .verdict,
+.signoff-list [data-tone='wait'] .verdict {
+  color: var(--wait);
+}
+.signoff-list [data-vote='-10'] .verdict,
+.signoff-list [data-tone='no'] .verdict {
+  color: var(--no);
+}
+.check-dot {
+  width: 9px;
+  height: 9px;
+  margin: 0 3px;
+  background: var(--tone);
+}
+.signoff-panel .stamp {
+  box-shadow: 0 0 0 2px var(--lift);
+}

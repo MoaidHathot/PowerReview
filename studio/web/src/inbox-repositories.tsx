@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plus, Search, X } from 'lucide-react'
+import { Plus, Search, X } from './icons'
 import { nameOf, repositoryPolicy, type Policy, type InboxRepositories } from './api'
 
 const scopeOf = (key: string) => key.slice(0, key.lastIndexOf('/'))

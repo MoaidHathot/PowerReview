@@ -11,7 +11,7 @@ from studio_contract import browser, CAPTURES, Desk, seed_azure
 def exercise(page, click, screen):
     page.locator('.subject',has_text='#4242').click()
     card=page.locator('.comments [data-comment="thread:12"]')
-    page.locator('.coverage-chip',has_text='v10 · No review recorded').wait_for()
+    page.locator('.ai-status',has_text='No AI review yet').get_by_text('v10',exact=True).wait_for()
     page.get_by_label('Review coverage',exact=True).click()
     page.locator('.coverage-body',has_text='2 current reviewer votes').wait_for()
     screen('no-review-recorded');page.get_by_title('Close dialog').click()

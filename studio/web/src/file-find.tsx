@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, CaseSensitive, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, CaseSensitive, X } from './icons'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 
 export function centerStreamLine(pane: editor.ICodeEditor, line: number) {

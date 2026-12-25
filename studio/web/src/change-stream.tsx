@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, FileCode2, Maximize2, MessageSquare, RotateCw } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileCode2, Maximize2, MessageSquare, RotateCw } from './icons'
 import { api, nameOf, pretty, type Diff } from './api'
 import type { StreamSize } from './editor'
 
@@ -215,7 +215,12 @@ export function ChangeStream(props: Props) {
     for (const block of box.querySelectorAll('.change-block')) observer.observe(block)
     return () => observer.disconnect()
   }, [paths])
+  const answered = useRef<unknown>(null)
   useLayoutEffect(() => {
+    // Returning to this tab runs layout effects again. The reader's own scroll
+    // position is still right then, so follow each request only once.
+    if (answered.current === (request ?? undefined)) return
+    answered.current = request
     const box = host.current!
     const path = request?.path || initial.current
     const block = Array.from(box.querySelectorAll<HTMLElement>('.change-block')).find(

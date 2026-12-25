@@ -70,7 +70,7 @@ def stream(page,click,screen):
     blocks.nth(5).locator('.stream-stats').wait_for();frames()
     page.get_by_label('Inline',exact=True).click()
     blocks.nth(5).locator('.canvas.inline').wait_for()
-    page.get_by_placeholder('Filter files…').fill('06.md')
+    page.get_by_label('Filter files',exact=True).fill('06.md')
     assert blocks.count()==1
     page.set_viewport_size(dict(width=960,height=640));frames();screen('stream-compact')
     assert page.evaluate('document.body.scrollWidth<=innerWidth')

@@ -24,7 +24,6 @@ for (const library of [
   'scheduler',
   'lucide-react',
   'dompurify',
-  '@fontsource-variable/geist',
   'monaco-editor',
   '@vscode/diff',
   'marked',

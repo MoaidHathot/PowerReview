@@ -1,0 +1,441 @@
+/* The window: a coloured frame with one tab per open review, and the lists behind them. */
+.studio {
+  display: grid;
+  grid-template-rows: 42px minmax(0, 1fr);
+  height: 100dvh;
+}
+.studio > .home,
+.studio > .cockpit,
+.studio > .opening {
+  grid-row: 2;
+  min-height: 0;
+}
+.titlebar {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  background: var(--frame);
+  color: var(--on-frame);
+  user-select: none;
+  app-region: drag;
+}
+.titlebar button {
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  color: color-mix(in srgb, var(--on-frame) 82%, transparent);
+  app-region: no-drag;
+}
+.titlebar button:hover {
+  background: color-mix(in srgb, var(--on-frame) 10%, transparent);
+  color: var(--on-frame);
+}
+.titlebar button:focus-visible {
+  outline-color: var(--on-frame);
+  outline-offset: -3px;
+}
+.titlebar .brand {
+  gap: 9px;
+  flex: none;
+  width: 208px;
+  justify-content: flex-start;
+  padding: 0 0 0 20px;
+}
+.brand .mark {
+  color: var(--ai);
+}
+:root[data-theme='light'] .brand .mark {
+  color: #e3e86a;
+}
+.version-tag {
+  font-size: 12.5px;
+  color: color-mix(in srgb, var(--on-frame) 58%, transparent);
+}
+.titlebar .drag {
+  flex: 1 1 48px;
+}
+.tab-strip {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tab {
+  position: relative;
+  display: flex;
+  flex: 0 1 236px;
+  min-width: 92px;
+  max-width: 236px;
+}
+.tab [role='tab'] {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 0 0 15px;
+}
+.tab:last-child [role='tab']:last-child {
+  padding-right: 15px;
+}
+.tab b {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab.on,
+.tab.on button:hover {
+  background: var(--bg);
+}
+.tab.on button {
+  color: var(--ink);
+}
+.tab.on b {
+  font-weight: 600;
+}
+.home-tab {
+  flex: none;
+  min-width: 0;
+}
+.home-tab [role='tab'] {
+  padding-right: 15px;
+}
+.tab-close {
+  flex: none;
+  width: 26px;
+  padding: 0;
+  opacity: 0;
+}
+.tab-close svg {
+  width: 13px;
+  height: 13px;
+}
+.tab:hover .tab-close,
+.tab.on .tab-close,
+.tab-close:focus-visible {
+  opacity: 0.8;
+}
+.news-count {
+  color: var(--need);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* On paper the frame stays dark, so its accents keep their bright versions. */
+:root[data-theme='light'] .titlebar :not(.on) > button .news-count {
+  color: #ff7fa9;
+}
+.tab-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 26%;
+  height: 2px;
+  background: var(--ai);
+  transition: width 0.4s;
+}
+.tab-progress.loading {
+  width: 100%;
+  background: linear-gradient(90deg, transparent, var(--on-frame), transparent) 0 / 45% 100% no-repeat;
+  animation: loading 1.1s linear infinite;
+}
+@keyframes loading {
+  from {
+    background-position: -80% 0;
+  }
+  to {
+    background-position: 180% 0;
+  }
+}
+.titlebar .open-new {
+  flex: none;
+  width: 40px;
+}
+.titlebar .queue-counter {
+  flex: none;
+  padding: 0 13px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.titlebar :is(.queue-counter.running, .queue-counter.ready) {
+  color: var(--ai);
+  font-weight: 600;
+}
+:root[data-theme='light'] .titlebar :is(.queue-counter.running, .queue-counter.ready) {
+  color: #e3e86a;
+}
+.titlebar > .icon {
+  width: 40px;
+}
+.sys {
+  display: flex;
+  flex: none;
+}
+.sys button {
+  width: 46px;
+  padding: 0;
+}
+.sys button:nth-child(2) svg {
+  width: 12px;
+  height: 12px;
+}
+.sys button:last-child:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+@media (max-width: 1180px) {
+  .titlebar .brand {
+    width: auto;
+    padding-right: 12px;
+  }
+  .version-tag {
+    display: none;
+  }
+}
+
+.home {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+}
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 20px 10px 10px 12px;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  user-select: none;
+}
+.sidebar nav {
+  display: grid;
+  flex: none;
+}
+.sidebar button {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 7px 9px;
+  font-size: 14px;
+  font-weight: 400;
+  text-align: left;
+}
+.sidebar .count {
+  margin-left: auto;
+  padding-left: 8px;
+}
+.sidebar button.active {
+  background: var(--lift);
+  color: var(--ink);
+  font-weight: 600;
+}
+.repo-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 22px 0 4px;
+  padding-left: 9px;
+}
+.repo-heading h2 {
+  color: var(--mute);
+  font-size: 13px;
+  font-weight: 500;
+}
+.repo-heading .text-btn {
+  width: auto;
+  padding: 2px 9px;
+  font-size: 12.5px;
+}
+.repos {
+  flex: 0 1 auto;
+  min-height: 44px;
+  overflow-y: auto;
+}
+.sidebar .repos button {
+  font-size: 13px;
+}
+.rail-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.rail-foot .icon {
+  flex: none;
+  width: auto;
+}
+.sidebar .space {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.3;
+}
+.space b,
+.space small {
+  display: block;
+}
+.space b {
+  color: var(--ink);
+  font-size: 13.5px;
+}
+.space-panel {
+  width: 370px;
+}
+.space-panel p {
+  margin: 7px 0 12px;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.space-panel li + li {
+  border-top: 1px solid var(--line);
+}
+.space-panel li button {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 9px 7px;
+  text-align: left;
+  color: var(--ink);
+}
+.space-panel li button:disabled {
+  opacity: 1;
+}
+.space-panel li :is(b, small) {
+  display: block;
+}
+.shortcuts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 22px;
+}
+.shortcuts h4 {
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--line);
+}
+.shortcuts dl > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 13px;
+  color: var(--soft);
+}
+.shortcuts dt {
+  flex: none;
+  min-width: 82px;
+}
+
+/* AI reviews: a quick look in the tray, everything on its own page. */
+.tray {
+  width: 470px;
+  padding: 6px;
+}
+.tray .hint {
+  padding: 12px;
+}
+.tray-all {
+  width: 100%;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 9px;
+}
+.job {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 11px 10px;
+}
+.job + .job {
+  border-top: 1px solid var(--line);
+}
+.job > svg {
+  width: 17px;
+  height: 17px;
+  color: var(--mute);
+}
+.job > svg.ai {
+  color: var(--ai);
+}
+.job > svg.ok {
+  color: var(--ok);
+}
+.job > svg.wait {
+  color: var(--wait);
+}
+.job > svg.no {
+  color: var(--no);
+}
+.job-title,
+.job-state {
+  display: block;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  color: var(--ink);
+}
+.job :is(.job-title, .job-state):hover {
+  background: none;
+}
+.job-title:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.job-title :is(b, small) {
+  display: block;
+}
+.job-title b {
+  font-size: 14.5px;
+}
+.job-state {
+  margin-top: 4px;
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 400;
+}
+.job-state:hover {
+  color: var(--ink);
+}
+.job[data-state='partial'] .job-state b {
+  color: var(--wait);
+}
+.job:is([data-state='failed'], [data-state='timed_out'], [data-state='interrupted']) .job-state b {
+  color: var(--no);
+}
+.job.ready .job-state b {
+  color: var(--ai);
+}
+.job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.job.compact {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+}
+.job.compact > time {
+  display: none;
+}
+.job-state > .crop {
+  display: block;
+}
+.job:not(.compact, :hover, :focus-within) .job-actions .outline {
+  border-color: transparent;
+  color: var(--soft);
+}
+.run-progress {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ai);
+  font-weight: 500;
+}
+.run-progress > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-progress time {
+  color: inherit;
+  font-size: inherit;
+}
