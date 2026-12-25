@@ -98,6 +98,15 @@ def relevance(desk, url):
         page.locator('.comments [data-comment="new-1"].chosen').wait_for()
         card(page, 'old-5').get_by_role('button', name='Show discussion #12').click()
         page.locator('.comments [data-comment="thread:12"].chosen').wait_for()
+        # A jump keeps the list on one file when that file has the comment.
+        page.locator('.file-name', has_text='Guide.md').click()
+        page.get_by_role('button', name='Current file', exact=True).click()
+        page.locator('.inspector-tabs button', has_text='Agent').click()
+        page.locator('.comments .comment', has_text='New and severe').get_by_role('button', name='View draft').click()
+        page.locator('.comments [data-comment="new-1"].chosen').wait_for()
+        assert page.get_by_role('button', name='Current file', exact=True).get_attribute('aria-pressed') == 'true'
+        assert not card(page, 'principal').count()
+        page.get_by_role('button', name='Current file', exact=True).click()
         page.locator('.inbox-switch button').first.click()
         screen('triage-aside')
         before = desk.request('session', url=url)['session']

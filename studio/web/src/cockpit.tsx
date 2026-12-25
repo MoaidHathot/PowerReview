@@ -224,7 +224,7 @@ export default function Cockpit({
   } = reader
   const inspect = (right: boolean) => options({ right }),
     tree = (open: boolean) => options(lone ? { single: open } : { left: open }),
-    only = (fileOnly: boolean) => options({ fileOnly })
+    only = (fileOnly: boolean) => !lone && options({ fileOnly })
   const [facets, hear] = useState<Facets>(everyone)
   const [panel, tab] = useState(initial.reportId ? 'Agent' : 'Discuss'),
     [discussionFilter, filterBy] = useState(initial.capabilities?.remote ? attentionFilter : 'All'),
@@ -904,14 +904,15 @@ export default function Cockpit({
     }
     selectCard(true)
   }
-  /** Go to a comment. The list stays as it is when the comment is already in it. */
+  /** Go to a comment. The list stays as it is when it can show the comment. */
   function visitComment(c: Comment) {
     if (panel !== 'Discuss' || chat) selectPanel('Discuss')
-    if (panel !== 'Discuss' || !visibleIds.has(c.id)) {
+    if (panel !== 'Discuss' || !filtered.some((shown) => shown.id === c.id)) {
       filterBy('All')
       hear(everyone)
-      only(false)
     }
+    // Its file opens with it. Only a comment on the whole pull request has none.
+    if (!paths.resolve(c.file)) only(false)
     navigate(c)
   }
   /** Open one Azure discussion, from the change strip or the activity list. */
