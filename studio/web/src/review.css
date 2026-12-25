@@ -2803,6 +2803,10 @@ html[data-resizing] .editor-host {
   color: var(--ink);
   font-weight: 600;
 }
+.chat-focus .byline {
+  margin-top: 8px;
+  color: var(--ink);
+}
 .chat-focus blockquote {
   max-height: 84px;
   margin: 5px 0 0;
@@ -2888,6 +2892,15 @@ html[data-resizing] .editor-host {
   border-color: var(--line);
   background: var(--bg);
   box-shadow: none;
+}
+.unanswered {
+  flex-direction: column;
+  align-items: flex-start;
+  margin-left: 34px;
+  line-height: 1.5;
+}
+.unanswered svg {
+  color: inherit;
 }
 .trial-receipt {
   justify-content: flex-start;

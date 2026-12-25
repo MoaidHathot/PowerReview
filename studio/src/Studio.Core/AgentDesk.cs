@@ -258,6 +258,8 @@ public sealed partial class StudioDesk
         {
             var s = Session(url);
             var history = _files.Conversation(url, topic);
+            // Asking again after a failure is the same turn, not a second question.
+            if (history.LastOrDefault() is { Speaker: "You" } open && open.Text == question) history.RemoveAt(history.Count - 1);
             var pieces = topic.Split(':');
             var draft = s.DraftOperations.GetValueOrDefault(topic);
             var discussion = pieces.Length >= 2 && pieces[0] == "thread";
@@ -368,6 +370,8 @@ public sealed partial class StudioDesk
                 answer.RunId, answer.Answer, answer.Snapshot, trials, requireTrial));
             return _files.Conversation(url, topic);
         }
+        catch (OperationCanceledException) when (turn.IsCancellationRequested && !ct.IsCancellationRequested)
+        { throw new OperationCanceledException("You stopped this answer."); }
         finally { _turns.TryRemove(key, out _); }
     }
 

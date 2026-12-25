@@ -279,5 +279,10 @@ public sealed class StudioFiles
     private static string ChatPrefix(string url) => "conversation-" + ReviewJson.Hash(url) + "-";
     private static string ChatKey(string url, string topic) => ChatPrefix(url) + ReviewJson.Hash(topic);
     public List<Message> Conversation(string url, string topic) => Read<List<Message>>(ChatKey(url, topic), []);
-    public void Append(string url, string topic, Message message) => Change<List<Message>>(ChatKey(url, topic), [], list => list.Add(message));
+    /// <summary>A question asked again after a failure takes the place of the one that got no answer.</summary>
+    public void Append(string url, string topic, Message message) => Change<List<Message>>(ChatKey(url, topic), [], list =>
+    {
+        if (message.Speaker == "You" && list.LastOrDefault() is { Speaker: "You" } open && open.Text == message.Text) list.RemoveAt(list.Count - 1);
+        list.Add(message);
+    });
 }

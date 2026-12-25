@@ -63,11 +63,11 @@ def fixture_agent():
         work=Path(os.environ['STUDIO_RECOVERY_TEST'])
         with (work/'calls.txt').open('a',encoding='utf-8') as calls:
             print(job['id'],file=calls)
-        if job['id']=='whole' and (work/'block').exists():
+        if job['id'] in ('whole','ask') and (work/'block').exists():
             # Simulate a hung provider after planning. Cancellation kills this worker.
             sys.stdin.readline()
             raise SystemExit(2)
-        if job['id']=='whole' and (work/'unavailable').exists():
+        if job['id'] in ('whole','ask') and (work/'unavailable').exists():
             raise SystemExit(3)
     if job['id'] == 'ask' and data['question'].startswith('Check recording'):
         media = use('mcp_research', server='zakira-replay', tool='frames', arguments={
@@ -102,6 +102,8 @@ def fixture_agent():
         assert not context['mapped_to_source'] and not data['selection'].get('start')
         assert messages[0]['body'].startswith('Was initialization ordered') and messages[-1]['body']=='Yes, the role comes first now.'
         assert 'removed message' not in data['question'] and len(data['question'])<17000
+        asked=data['question'].split('\n')[0]
+        assert asked not in [t['text'] for t in data.get('conversation') or []],'A question asked again is still one question'
         if context.get('selected_comment_id'):
             assert next(m for m in messages if m['id']==context['selected_comment_id'])['body']=='Confirm permissions too.'
         if data['question'].startswith('Check discussion with a reply in focus'):

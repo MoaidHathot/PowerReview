@@ -5,10 +5,16 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
+from functools import partial
 from studio_contract import browser, CAPTURES, Desk, seed_azure
 
+# Holds the next question back until the test lets it go.
+HOLD='''()=>{const send=window.studioTest;window.studioTest=m=>m.method==='chat'?new Promise(done=>window.release=()=>{
+window.studioTest=send;done(send(m))}):send(m)}'''
 
-def exercise(page, click, screen):
+
+def exercise(work, page, click, screen):
     page.locator('.subject',has_text='#4242').click()
     card=page.locator('.comments [data-comment="thread:12"]')
     page.locator('.ai-status',has_text='No AI review yet').get_by_text('v10',exact=True).wait_for()
@@ -37,6 +43,28 @@ def exercise(page, click, screen):
     page.get_by_text('Checked the reply and the original concern on v10',exact=True).wait_for(timeout=20000)
     page.get_by_text('No C# experiment was recorded for this answer.',exact=True).wait_for()
     assert page.get_by_label('C# checks').input_value()=='auto'
+    # A question that fails keeps its place: one copy on screen, one on disk, and one click asks it again.
+    # Whatever was typed meanwhile stays in the box.
+    box=page.locator('.prompt textarea');retry=page.locator('.unanswered');again=retry.get_by_role('button',name='Try again')
+    mine=page.locator('.message.me',has_text='Check discussion again');answers=page.get_by_text('Checked the reply and the original concern on v10',exact=True)
+    (work/'unavailable').touch()
+    page.evaluate(HOLD);box.fill('Check discussion again');box.press('Enter')
+    page.get_by_text('Investigating…',exact=True).wait_for()
+    assert not retry.count()
+    box.fill('And one more thing');page.evaluate('release()')
+    retry.get_by_text('Agent closed without a result.',exact=False).wait_for()
+    assert box.input_value()=='And one more thing' and mine.count()==1
+    screen('ask-failed')
+    # The same after coming back to it later.
+    page.get_by_title('Back to discussions').click()
+    card.get_by_role('button',name='Ask about thread').click()
+    retry.get_by_text('No answer to this yet.',exact=False).wait_for()
+    assert not box.input_value() and mine.count()==1
+    again.click();retry.get_by_text('Agent closed without a result.',exact=False).wait_for()
+    assert box.input_value()=='Check discussion again' and mine.count()==1
+    (work/'unavailable').unlink();again.click()
+    answers.nth(1).wait_for(timeout=20000)
+    assert mine.count()==1 and not retry.count() and not box.input_value()
     page.get_by_title('Back to discussions').click()
     card.get_by_role('button',name='Ask about reply').first.click()
     panel.get_by_text('Reply in focus',exact=True).wait_for()
@@ -47,9 +75,9 @@ def main():
     CAPTURES.mkdir(parents=True, exist_ok=True)
     temp=Path(os.environ.get('LOCALAPPDATA',''))/'Temp/opencode'
     with tempfile.TemporaryDirectory(dir=temp if temp.exists() else None) as tmp:
-        root=Path(tmp);cfg=root/'PowerReview';cfg.mkdir()
+        root=Path(tmp);cfg=root/'PowerReview';cfg.mkdir();work=root/'agent';work.mkdir()
         env=dict(os.environ,XDG_CONFIG_HOME=tmp,XDG_DATA_HOME=tmp,POWERREVIEW_WORKSPACE='default',
-                 POWERREVIEW_STUDIO_CONFIG=str(cfg/'studio.json'),STUDIO_TEST_OFFLINE='')
+                 POWERREVIEW_STUDIO_CONFIG=str(cfg/'studio.json'),STUDIO_TEST_OFFLINE='',STUDIO_RECOVERY_TEST=str(work))
         (cfg/'studio.json').write_text(json.dumps(dict(refresh_minutes=0,connections=[],theme='dark')))
         (cfg/'powerreview.json').write_text(json.dumps(dict(auth=dict(azdo=dict(method='pat',pat_env_var='STUDIO_TEST_OFFLINE')))))
         agent=Path(__file__).resolve().with_name('studio_contract.py')
@@ -68,7 +96,21 @@ def main():
             opening,reply=thread['comments'];opening['body']='Was initialization ordered before assigning permissions?'
             reply.update(body='Confirm permissions too.',parent_comment_id=1)
             thread['comments'].extend([dict(reply,id=3,body='removed message',is_deleted=True),dict(reply,id=4,body='Yes, the role comes first now.')])
-            path.write_text(json.dumps(s));browser(d,url,None,CAPTURES,scenario=exercise)
+            path.write_text(json.dumps(s));browser(d,url,None,CAPTURES,scenario=partial(exercise,work))
+            saved=d.request('chat_state',url=url,topic='thread:12')
+            assert [m['speaker'] for m in saved['messages']]==['You','PowerReviewer']*2 and not saved['responding'],saved
+            # Stop reaches a hanging answer, and says so in our words instead of .NET's.
+            (work/'block').touch();calls=(work/'calls.txt').read_text()
+            def tell(number,method,**params):
+                d.proc.stdin.write(json.dumps(dict(id=number,method=method,params=dict(params,url=url,topic='thread:12')))+'\n');d.proc.stdin.flush()
+            tell(-1,'chat',question='Check discussion until stopped')
+            deadline=time.monotonic()+20
+            while (work/'calls.txt').read_text()==calls:
+                assert time.monotonic()<deadline,'The agent did not start';time.sleep(.05)
+            tell(-2,'stop')
+            replies={r['id']:r for r in (json.loads(d.proc.stdout.readline()) for _ in range(2))}
+            assert replies[-1]['error']=='You stopped this answer.' and replies[-2]['data'],replies
+            (work/'block').unlink()
             opening['body']+=' more text'*5000
             path.write_text(json.dumps(s))
             result=d.request('chat',url=url,topic='thread:12:2',question='Check discussion with oversized opening')

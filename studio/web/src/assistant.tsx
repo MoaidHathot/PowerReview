@@ -11,6 +11,7 @@ import {
   Wand2,
   FileCode,
   FlaskConical,
+  RotateCcw,
 } from './icons'
 import {
   api,
@@ -26,8 +27,11 @@ import {
 } from './api'
 import { Face } from './people'
 import { Empty, Loading, Modal } from './ui'
+import { AuthorFace } from './annotations'
+import { plain } from './changes'
 import { Markdown } from './markdown'
 import { EvidenceCode } from './snippets'
+import { speakerOf } from './speakers'
 import type { Write } from './discussions'
 
 function Exhibit({ data }: { data: any }) {
@@ -276,6 +280,10 @@ export function Assistant({
   const exchange: any[] = discussion?.comments.filter((m: any) => !m.is_deleted) ?? []
   const [focusId, focus] = useState(chat.parent)
   const target = exchange.find((m) => m.id === focusId)
+  const quoted = target ?? exchange.at(-1)
+  const me = view.session.local_identity,
+    org = view.capabilities?.remote ? view.session.provider.organization : undefined
+  const speaker = quoted && speakerOf(quoted, me?.id)
   const missing = c?.kind === 'thread' && (!exchange.length || (!!focusId && !target))
   const threadScope = chat.destination || view.session.iteration.id
   const codeChanged = !!chat.commit && !chat.historical && chat.commit !== view.session.iteration.source_commit
@@ -290,6 +298,8 @@ export function Assistant({
   const actor = agent === 'origin' ? original?.roles?.[0] || 'ask' : agent || 'ask'
   const canTest = selected?.scratch_csharp && selected.experiment_roles.includes(actor)
   const topic = chat.topic
+  const last = messages.at(-1)
+  const unanswered: string = !busy && last?.speaker === 'You' ? last.text : ''
   const currentTurn = useRef(0)
   useEffect(() => {
     const token = currentTurn.current
@@ -331,14 +341,15 @@ export function Assistant({
       node.removeEventListener('scroll', scroll)
     }
   }, [messages, busy])
-  async function send() {
-    if (!input.trim() || busy || missing || codeChanged) return
-    const question = input.trim()
+  async function send(text = input) {
+    const question = text.trim()
+    if (!question || busy || missing || codeChanged) return
     currentTurn.current++
     fail('')
-    set('')
+    // Asking again must not wipe something else that is being written.
+    set((draft) => (draft.trim() === question ? '' : draft))
     wait(true)
-    setMessages((m) => [...m, { speaker: 'You', text: question }])
+    if (question !== unanswered) setMessages((m) => [...m, { speaker: 'You', text: question }])
     try {
       const result = await api('chat', {
         url,
@@ -367,7 +378,7 @@ export function Assistant({
       if (trial === 'test') setTrial('auto')
     } catch (e: any) {
       fail(e.message)
-      set(question)
+      set((draft) => draft || question)
     } finally {
       wait(false)
     }
@@ -420,15 +431,17 @@ export function Assistant({
             </small>
             {exchange.length > 1 && target !== exchange[0] && (
               <span className="thread-opening" title={exchange[0].body}>
-                Concern · {exchange[0].body}
+                Concern · {plain(exchange[0].body)}
               </span>
             )}
-            <blockquote>
-              <b>{(target ?? exchange.at(-1))?.author.name}</b>{' '}
-              {!target && exchange.length > 1 ? '· Latest reply' : ''}
-              <br />
-              {(target ?? exchange.at(-1))?.body}
-            </blockquote>
+            {speaker && (
+              <div className="byline">
+                <AuthorFace kind={speaker.kind} name={speaker.name} id={speaker.id} org={org} size={20} />
+                <b>{speaker.name}</b>
+                {!target && exchange.length > 1 && <small>Latest reply</small>}
+              </div>
+            )}
+            <blockquote>{plain(quoted?.body ?? '')}</blockquote>
             <details className="thread-transcript">
               <summary>Review context & choose focus</summary>
               <p>
@@ -507,7 +520,11 @@ export function Assistant({
         {messages.map((m, i) => (
           <div key={m.id || i} className={'message ' + (m.speaker === 'You' ? 'me' : '')}>
             <div className="byline">
-              <Face size={22} kind={m.speaker === 'You' ? 'person' : 'ai'} name={m.speaker} />
+              {m.speaker === 'You' ? (
+                <Face size={22} name={me?.display_name || 'You'} id={me?.id} org={org} />
+              ) : (
+                <Face size={22} kind="ai" name={m.speaker} />
+              )}
               <b>{m.speaker}</b>
               <small>
                 {m.at && new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -562,7 +579,15 @@ export function Assistant({
             Investigating…
           </div>
         )}
-        {error && <div className="warning">{error}</div>}
+        {unanswered && (
+          <div className="warning unanswered">
+            {error || 'No answer to this yet.'}
+            <button className="outline" disabled={missing || codeChanged} onClick={() => send(unanswered)}>
+              <RotateCcw />
+              Try again
+            </button>
+          </div>
+        )}
       </div>
       <div className="chat-compose">
         <div className="chat-controls">
@@ -633,7 +658,7 @@ export function Assistant({
               title="Send"
               className="primary"
               disabled={!input.trim() || missing || codeChanged}
-              onClick={send}
+              onClick={() => send()}
             >
               <ArrowUp />
             </button>
