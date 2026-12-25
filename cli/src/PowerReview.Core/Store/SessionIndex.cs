@@ -10,7 +10,7 @@ public sealed partial class SessionStore
     // reads. Session JSON remains authoritative, including after a crash between
     // an atomic replacement and the next reconciliation.
     private sealed record PrHeader(int Id, string Title, string Url, PullRequestStatus Status, PersonIdentity? Author,
-        string? CreatedAt, Reviewer[]? Reviewers);
+        string? CreatedAt, Reviewer[]? Reviewers, bool IsDraft);
     private sealed record ThreadHeader(ReplyDeltas? Unread, string? SyncedAt);
     private sealed record OperationHeader(DraftStatus Status);
     private sealed record FixHeader(string? Path);
@@ -49,18 +49,22 @@ public sealed partial class SessionStore
         return Project(id) is { } row ? new(row.Revision, row.Summary.UpdatedAt) : null;
     }
 
+    // Rows indexed by an older release lack newer fields. Read those sessions again.
+    private static bool Current(Projection row) =>
+        row.Summary.PrCreatedAt != null && row.Summary.IsDraft != null && row.Summary.Revision == row.Revision;
+
     private static Projection? Project(string path, Projection? previous) => ReadWithRetry<Projection>(path, stream =>
     {
         // Stamp and projection refer to the SAME file handle, even if another
         // client replaces the path between these two operations.
         var stamp = SessionFileStamp.Read(stream);
-        if (previous?.Stamp == stamp && previous.Summary.PrCreatedAt != null && previous.Summary.Revision == previous.Revision) return previous;
+        if (previous?.Stamp == stamp && Current(previous)) return previous;
         var h = JsonSerializer.Deserialize<Header>(stream, JsonOptions);
         if (h?.PullRequest is not { } pr || h.Provider == null || h.Id != Path.GetFileNameWithoutExtension(path)) return null;
         var summary = new SessionSummary
         {
-            Id = h.Id, PrId = pr.Id, PrTitle = pr.Title, PrUrl = pr.Url, PrStatus = pr.Status,
-            Author = pr.Author?.Name ?? "", Iteration = h.Iteration?.Id, Source = h.Iteration?.SourceCommit,
+            Id = h.Id, PrId = pr.Id, PrTitle = pr.Title, PrUrl = pr.Url, PrStatus = pr.Status, IsDraft = pr.IsDraft,
+            Author = pr.Author?.Name ?? "", AuthorId = pr.Author?.Id, Iteration = h.Iteration?.Id, Source = h.Iteration?.SourceCommit,
             SyncedAt = h.Threads?.SyncedAt, Revision = h.Revision,
             PrCreatedAt = pr.CreatedAt ?? "", Reviewers = pr.Reviewers ?? [], MyId = h.LocalIdentity?.Id,
             MyVote = h.Vote.HasValue ? (int)h.Vote : pr.Reviewers?.FirstOrDefault(r => r.Id != null && r.Id == h.LocalIdentity?.Id)?.Vote,
@@ -103,7 +107,7 @@ public sealed partial class SessionStore
                 {
                     var id = Path.GetFileNameWithoutExtension(path);
                     var prior = _rows.GetValueOrDefault(id);
-                    var row = stamp != null && prior?.Stamp == stamp && prior.Summary.PrCreatedAt != null && prior.Summary.Revision == prior.Revision
+                    var row = stamp != null && prior?.Stamp == stamp && Current(prior)
                         ? prior : Project(path, prior);
                     if (row == null) continue;
                     seen.Add(id);

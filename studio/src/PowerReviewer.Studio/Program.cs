@@ -201,7 +201,7 @@ public sealed class Program : Window
                 case "attention": ShowAttention(p.GetProperty("count").GetInt32()); break;
                 case "switch": Select(p.Required("workspace")); break;
                 default:
-                    bool publishing = method is "vote" or "submit";
+                    bool publishing = method is "vote" or "submit" or "pr_state";
                     if (publishing) _publishing++;
                     // Preserve WebView message order across asynchronous disk writes,
                     // including when a review is reopened or discarded immediately.

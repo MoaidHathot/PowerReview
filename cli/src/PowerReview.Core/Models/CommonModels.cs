@@ -75,6 +75,15 @@ public sealed class Reviewer
     [JsonPropertyName("is_required")]
     public bool IsRequired { get; set; }
 
+    /// <summary>A team or security group rather than a person.</summary>
+    [JsonPropertyName("is_container")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsContainer { get; set; }
+
+    [JsonPropertyName("has_declined")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HasDeclined { get; set; }
+
     [JsonPropertyName("vote_label")]
     public string VoteLabel => Vote switch
     {

@@ -112,7 +112,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
     {
         await using var personal = _files.Reviewer.Sources();
         var profiles = _files.BaseProfiles.Select(name => DescribeProfile(Preview(null,name))).ToArray();
-        return new { _files.Workspace, settings = Settings, workspaces = ConfigLoader.Workspaces(Platform),
+        return new { _files.Workspace, settings = Settings, workspaces = ConfigLoader.Workspaces(Platform), _files.InboxView,
             projects = Projects(), _files.ConfigPath, _files.OpenCodeFile, _files.Reviewer.DefaultProfile,
             defaults = _files.Defaults, profiles, hasBindings = _files.Reviewer.Bindings is {Length:>0}, sources = personal.Connections, connectionWarning = personal.Warning, Version, Build };
     }
@@ -159,8 +159,8 @@ public sealed partial class StudioDesk : IAsyncDisposable
             // same session key for discussion, queue and unread state across both.
             var known = sessions.Where(s => s.ProviderType == ProviderType.AzDo)
                 .GroupBy(s => (s.Organization.ToUpperInvariant(), s.PrId)).ToDictionary(g => g.Key, g => g.First());
-            items = items.Select(i => known.TryGetValue((i.Organization.ToUpperInvariant(), i.Id), out var saved)
-                ? i with { Url = saved.PrUrl } : i).DistinctBy(i => i.Url, StringComparer.OrdinalIgnoreCase).ToList();
+            items = WithLatestStates(items.Select(i => known.TryGetValue((i.Organization.ToUpperInvariant(), i.Id), out var saved)
+                ? i with { Url = saved.PrUrl } : i).DistinctBy(i => i.Url, StringComparer.OrdinalIgnoreCase).ToList());
             CheckDismissals(items, removed, sessions);
             var states = _files.Read<Dictionary<string, string>>("remote-status", []);
             if (refresh && AzureTraffic.Snapshot().PausedUntil == null)
@@ -223,7 +223,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 .ToDictionary(i => i.Url, i => counts[i.Url].Count);
             // My pull requests still needs authored items. History and Saved need every session.
             items.RemoveAll(i => !ShowInInbox(i) && !i.Reasons.Any(r => r is "mine" or "author" or "authored"));
-            return new { items, sessions, eligibleSessions, availableRepositories, dismissed = _dismissed.Values,
+            return new { items, sessions, eligibleSessions, availableRepositories, dismissed = _dismissed.Values, changes = InboxChanges(sessions),
                 visits = _files.Visits, documents = _files.Documents.Values, states, iterations,
                 traffic = AzureTraffic.Snapshot(), refreshed = refresh, warnings = warnings.Distinct().ToArray() };
         }
@@ -369,9 +369,11 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private object View(string url, bool visit, string? warning = null)
     {
         var s = Session(url);
+        // Observe before recording the visit: a first baseline dates back to the previous one.
+        var changes = Summary(IsDocument(url) ? null : Observe(s), true);
         if (visit) _files.Change<Dictionary<string, Visit>>("visits", [], visits => visits[url] = new(s.Iteration.SourceCommit,
             s.Iteration.Id, DateTimeOffset.UtcNow.ToString("O"), visits.GetValueOrDefault(url)?.Saved ?? false));
-        return new { session = s, document = IsDocument(url), capabilities = IsDocument(url) ? null : ReviewService.Capabilities(s),
+        return new { session = s, document = IsDocument(url), capabilities = IsDocument(url) ? null : ReviewService.Capabilities(s), changes,
             threadVersions = s.Threads.Items.Where(t=>!t.IsDeleted).ToDictionary(t=>t.Id,t=>SessionService.DiscussionVersion(s,t)),
             attentionVersions = AttentionVersions(s),
             layout = visit || warning != null ? _files.Layout(url) : null,
@@ -472,6 +474,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 _sessions.Delete(s.Id);
             }
             _files.Forget(url);
+            ForgetChanges(s);
             _files.Change<Dictionary<string, Visit>>("visits", [], visits => visits.Remove(url));
             return new { discarded = true };
         }

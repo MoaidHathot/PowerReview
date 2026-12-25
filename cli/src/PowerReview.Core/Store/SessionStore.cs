@@ -368,6 +368,8 @@ public sealed class SessionSummary
     public int PrId { get; set; }
     public string PrTitle { get; set; } = "";
     public string? Author { get; set; }
+    public string? AuthorId { get; set; }
+    public bool? IsDraft { get; set; }
     public int? Iteration { get; set; }
     public string? Source { get; set; }
     public string? SyncedAt { get; set; }

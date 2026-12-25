@@ -74,7 +74,12 @@ public sealed partial class StudioDesk
             case "track": return await Reviews.TrackDraftAsync(Url(), Id(), ct);
             case "markdown": return Markup.Render(p.GetProperty("text").GetString() ?? "", Flag(p,"discussion"));
             case "image": return await ImageAsync(Url(), p.Required("file"), p.Required("version"), p.Required("source"), ct);
-            case "checks": return await Reviews.GetChecksAsync(Url(), true, ct);
+            case "checks": return await Reviews.GetChecksAsync(Url(), !p.TryGetProperty("details", out var details) || details.ValueKind != JsonValueKind.False, ct);
+            case "faces": return await FacesAsync(p.Required("organization"), Value<string[]>(p, "ids"), ct);
+            case "changes_seen": return MarkChangesSeen(Url(), p.GetProperty("through").GetInt32());
+            case "pr_state": return await ChangeStateAsync(Url(), p.Required("action"), ct);
+            case "inbox_view": return _files.InboxView = Value<InboxView>(p, "view");
+            case "workspaces": return DescribeWorkspaces();
             case "replies": return Reviews.GetNewReplies(Url(), p.Optional("scope") ?? "all");
             case "ack": return _drafts.AcknowledgeReplies(Session(Url()).Id, [(p.GetProperty("thread").GetInt32(), p.GetProperty("through").GetInt32())]);
             case "reviewed": return Flag(p, "value")
@@ -86,11 +91,16 @@ public sealed partial class StudioDesk
                 RequirePublicationTarget(Url());
                 var ids = Value<string[]>(p, "ids").ToHashSet();
                 if (ids.Count == 0 || IsDocument(Url())) throw new ArgumentException("Select approved operations.");
-                return await Reviews.SubmitAsync(Url(), ct, ids, Revision(p));
+                Observe(Session(Url()));
+                var submitted = await Reviews.SubmitAsync(Url(), ct, ids, Revision(p));
+                RecordOwn(Url());
+                return submitted;
             case "vote":
                 RequirePublicationTarget(Url());
                 if (Session(Url()).Revision != Revision(p)) throw new InvalidOperationException("Review changed. Refresh first.");
+                Observe(Session(Url()));
                 await Reviews.VoteAsync(Url(), Value<VoteValue>(p, "vote"), ct);
+                RecordOwn(Url());
                 return View(Url(), false);
             case "queue": return QueueViews();
             case "review_seen": return MarkSeen(Id());

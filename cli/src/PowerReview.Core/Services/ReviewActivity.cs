@@ -81,8 +81,13 @@ public sealed partial class ReviewService
         }
         var reviewers = pr != null && DiscoveryState.Hash(current.PullRequest.Reviewers.OrderBy(r => r.Id, StringComparer.Ordinal)) !=
             DiscoveryState.Hash(pr.Reviewers.OrderBy(r => r.Id, StringComparer.Ordinal));
-        if (pr != null && (reviewers || current.PullRequest.Status != pr.Status || current.PullRequest.IsDraft != pr.IsDraft))
+        // Azure re-evaluates merges after every push to the target. Only a real
+        // conflict, appearing or clearing, is worth a new session revision.
+        var merge = pr?.MergeStatus is MergeStatus.Conflicts or MergeStatus.Succeeded &&
+            (pr.MergeStatus == MergeStatus.Conflicts) != (current.PullRequest.MergeStatus == MergeStatus.Conflicts);
+        if (pr != null && (reviewers || merge || current.PullRequest.Status != pr.Status || current.PullRequest.IsDraft != pr.IsDraft))
         {
+            if (merge) current.PullRequest.MergeStatus = pr.MergeStatus;
             current.PullRequest.Reviewers = pr.Reviewers;
             current.PullRequest.Status = pr.Status;
             current.PullRequest.IsDraft = pr.IsDraft;

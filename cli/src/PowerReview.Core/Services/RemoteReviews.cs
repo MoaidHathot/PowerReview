@@ -4,6 +4,8 @@ using PowerReview.Core.Providers.AzureDevOps;
 
 namespace PowerReview.Core.Services;
 
+public sealed record PullRequestState(string Url, PullRequestStatus Status, bool IsDraft, string? ClosedAt, string ObservedAt);
+
 public sealed partial class ReviewService
 {
     private async Task<(ReviewSession Session, AzDoProvider Azure)> RemoteAsync(string url, CancellationToken ct, ReviewSession? loaded = null)
@@ -64,6 +66,56 @@ public sealed partial class ReviewService
         if (end <= 0 || from <= 0 || from >= end || end > session.Iteration.Id) throw new ArgumentException("Invalid iteration range.");
         var (_, azure) = await RemoteAsync(url, ct, session);
         return await azure.GetTrackedThreadsAsync(session.PullRequest.Id, end, from, ct);
+    }
+
+    /// <summary>Publish, return to draft, abandon or reactivate the signed-in author's PR.
+    /// Works from a list without opening a review. The live PR decides what is
+    /// possible, never a saved session, and repeating a finished change is a no-op.</summary>
+    public async Task<PullRequestState> ChangeStateAsync(string url, string action, CancellationToken ct = default)
+    {
+        if (action is not ("publish" or "draft" or "abandon" or "reactivate")) throw new ArgumentException("Use publish, draft, abandon or reactivate.");
+        var parsed = UrlParser.Parse(url) is { ProviderType: ProviderType.AzDo } target ? target : throw new ArgumentException("Choose an Azure pull request.");
+        var azure = _providerFactory(parsed, await AuthenticateAsync(parsed, ct)) as AzDoProvider ?? throw new ReviewServiceException("Requires Azure DevOps.");
+        var pr = await azure.SummaryAsync(parsed.PrId, ct);
+        var me = await azure.GetCurrentUserIdentityAsync(ct);
+        if (!string.Equals(pr.Author.Id, me.Id, StringComparison.OrdinalIgnoreCase))
+            throw new ReviewServiceException("You can only change the status of your own pull requests.");
+        if (pr.Status == PullRequestStatus.Completed) throw new ReviewServiceException("This pull request is already completed.");
+        if (pr.Status == PullRequestStatus.Abandoned && action is "publish" or "draft")
+            throw new ReviewServiceException("Reactivate this pull request first.");
+        var done = action switch
+        {
+            "publish" => !pr.IsDraft,
+            "draft" => pr.IsDraft,
+            "abandon" => pr.Status == PullRequestStatus.Abandoned,
+            _ => pr.Status == PullRequestStatus.Active,
+        };
+        if (!done)
+        {
+            await azure.ManageAsync(new() { Id = parsed.PrId }, action, null, null, "noFastForward", ct);
+            // Azure clears votes when a PR returns to draft. Read back what it did.
+            pr = await azure.SummaryAsync(parsed.PrId, ct);
+        }
+        var at = Timestamp();
+        var id = SessionIdFor(url);
+        if (_store.VersionOf(id) != null)
+        {
+            using var guard = _store.AcquireLock(id);
+            if (_store.Load(id) is { } session)
+            {
+                session.PullRequest.Status = pr.Status;
+                session.PullRequest.IsDraft = pr.IsDraft;
+                session.PullRequest.ClosedAt = pr.ClosedAt;
+                session.PullRequest.MergeStatus = pr.MergeStatus;
+                session.PullRequest.Reviewers = pr.Reviewers;
+                var mine = pr.Reviewers.FirstOrDefault(r => string.Equals(r.Id, me.Id, StringComparison.OrdinalIgnoreCase));
+                session.Vote = mine?.Vote is int vote && Enum.IsDefined((VoteValue)vote) ? (VoteValue)vote : null;
+                session.LocalIdentity ??= me;
+                if (!done) session.History.Add(new(at, action));
+                _store.Save(session);
+            }
+        }
+        return new(url, pr.Status, pr.IsDraft, pr.ClosedAt, at);
     }
 
     public async Task ManageAsync(string url, string action, string? value = null, string strategy = "noFastForward", CancellationToken ct = default)

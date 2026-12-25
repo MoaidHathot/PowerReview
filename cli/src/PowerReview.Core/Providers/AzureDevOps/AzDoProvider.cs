@@ -215,6 +215,8 @@ public sealed partial class AzDoProvider : IProvider
                 UniqueName = r.UniqueName,
                 Vote = r.Vote == 0 ? null : r.Vote,
                 IsRequired = r.IsRequired,
+                IsContainer = r.IsContainer,
+                HasDeclined = r.HasDeclined,
             }).ToList() ?? [],
             Labels = data.Labels?.Select(l => l.Name ?? "").Where(n => !string.IsNullOrEmpty(n)).ToList() ?? [],
             WorkItems = [], // Work items require separate API call; not included in PR response

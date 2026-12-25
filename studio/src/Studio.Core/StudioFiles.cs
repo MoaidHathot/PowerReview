@@ -7,8 +7,16 @@ public sealed record Defaults(string? Workspace = null, string[]? Projects = nul
     int RefreshMinutes = 5, string? ReviewerConfig = null, string? OpenCodeConfig = null, string[]? Connections = null,
     Dictionary<string, string>? Repositories = null, string? Theme = null, InboxRepositories? InboxRepositories = null,
     int? DiscussionSeconds = null, int? MetadataSeconds = null, CommentLayout? CommentLayout = null, bool? CurrentFileOnly = null,
-    bool? ContinuousChanges = null, bool? LocalExperiments = null);
+    bool? ContinuousChanges = null, bool? LocalExperiments = null, InboxView? InboxView = null);
 public enum CommentLayout { Mixed, Sidebar, Inline, Floating, Markers }
+
+/// <summary>How the review lists are arranged. Saved per workspace; studio.json can set the starting point.</summary>
+public sealed record InboxView(string Group = "repository", string Sort = "attention", bool Descending = true, string[]? Collapsed = null)
+{
+    public InboxView Validated() => Group is "none" or "repository" or "author" or "status" &&
+        Sort is "attention" or "title" or "author" or "signoff" or "changes" or "updated" or "created" && Collapsed is not { Length: > 200 } ? this :
+        throw new ArgumentException("Group by none, repository, author or status. Sort by attention, title, author, signoff, changes, updated or created.");
+}
 public sealed record Preferences(string[] Projects, int Concurrency, int RefreshMinutes, string[] Connections, string Theme,
     InboxRepositories? InboxRepositories = null, int? DiscussionSeconds = null, int? MetadataSeconds = null, bool? LocalExperiments = null);
 
@@ -68,6 +76,8 @@ public sealed record Trial(string Evidence, string Recipe, bool? Succeeded);
 
 public sealed class StudioFiles
 {
+    // "light" and "dark" stay valid so earlier preferences and studio.json files keep working.
+    public static readonly string[] Themes = ["dark", "light", "graphite", "wine"];
     private readonly Lock _gate = new();
     public string DirectoryPath { get; }
     public string ConfigPath { get; }
@@ -130,8 +140,8 @@ public sealed class StudioFiles
 
     public Preferences Set(Preferences settings, Defaults? defaults = null)
     {
-        if (settings.Concurrency is < 1 or > 12 || settings.RefreshMinutes is < 0 or > 1440 || settings.Theme is not ("dark" or "light"))
-            throw new ArgumentException("Choose 1–12 reviews and 0–1440 minutes.");
+        if (settings.Concurrency is < 1 or > 12 || settings.RefreshMinutes is < 0 or > 1440 || !Themes.Contains(settings.Theme))
+            throw new ArgumentException("Choose 1–12 reviews, 0–1440 minutes and an available appearance.");
         if (settings.Projects.Any(s => !s.Contains('/') || s.EndsWith('/') || s.StartsWith('/')))
             throw new ArgumentException("Enter projects as organization/project or https://server/collection/project.");
         lock (_gate)
@@ -143,7 +153,7 @@ public sealed class StudioFiles
             if (defaults != null) SaveConfig(defaults with { Projects = settings.Projects, Concurrency = settings.Concurrency,
                 RefreshMinutes = settings.RefreshMinutes, Connections = settings.Connections, Theme = settings.Theme,
                 InboxRepositories = settings.InboxRepositories, DiscussionSeconds = settings.DiscussionSeconds, MetadataSeconds = settings.MetadataSeconds,
-                LocalExperiments = settings.LocalExperiments });
+                LocalExperiments = settings.LocalExperiments, InboxView = InboxView with { Collapsed = null } });
             Write("preferences", settings);
             return Settings = settings;
         }
@@ -181,6 +191,16 @@ public sealed class StudioFiles
     }
 
     private string FilePath(string key) => Path.Combine(DirectoryPath, key + ".json");
+    internal void Remove(string key) { lock (_gate) File.Delete(FilePath(key)); }
+    public InboxView InboxView
+    {
+        get
+        {
+            try { return Read("inbox-view", Defaults.InboxView ?? new()).Validated(); }
+            catch (Exception e) when (e is JsonException or ArgumentException) { return new(); }
+        }
+        set => Write("inbox-view", value.Validated());
+    }
     internal T Read<T>(string key, T fallback)
     {
         lock (_gate) return File.Exists(FilePath(key)) ? ReviewJson.Read<T>(File.ReadAllText(FilePath(key))) : fallback;
