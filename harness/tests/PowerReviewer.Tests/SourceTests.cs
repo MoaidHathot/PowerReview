@@ -42,6 +42,8 @@ public sealed class SourceTests : IDisposable
         Assert.Contains("scratch evidence 42", measurement.Output);
         Assert.Contains(parent, measurement.Output);
         Assert.Empty(Directory.GetFileSystemEntries(parent));
+        // .NET's first run in the trial's own home would add an entry here for good.
+        Assert.DoesNotContain(_temp, Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "");
         await File.WriteAllTextAsync(Path.Combine(parent, "keep"), "unrelated");
         await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(subject, plan with { Edits = [new("../keep", "changed")] }, default));
         await Assert.ThrowsAsync<ArgumentException>(() => runner.RunAsync(subject, plan with { CompareBase = true }, default));

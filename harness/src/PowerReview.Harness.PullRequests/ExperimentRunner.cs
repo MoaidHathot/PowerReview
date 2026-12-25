@@ -159,6 +159,10 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
             start.Environment["UseSharedCompilation"] = "false";
             start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
             start.Environment["DOTNET_NOLOGO"] = "1";
+            // In a new home, .NET's first run also adds a tools folder to the user's registered
+            // PATH and can create a developer certificate. Both would outlive the trial.
+            start.Environment["DOTNET_ADD_GLOBAL_TOOLS_TO_PATH"] = "false";
+            start.Environment["DOTNET_GENERATE_ASPNET_CERTIFICATE"] = "false";
         }
         else throw new InvalidOperationException("Choose local, or configure docker/podman with an image.");
         ct.ThrowIfCancellationRequested();

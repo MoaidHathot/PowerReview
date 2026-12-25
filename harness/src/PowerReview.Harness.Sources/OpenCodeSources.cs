@@ -174,10 +174,7 @@ public sealed class OpenCodeSources : IContextProvider, IAsyncDisposable
                 if (Info.Name.StartsWith("zakira-", StringComparison.Ordinal) && !vars.ContainsKey("PLAYWRIGHT_NODEJS_PATH") &&
                     string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PLAYWRIGHT_NODEJS_PATH")))
                 {
-                    var node = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
-                        .Where(Path.IsPathFullyQualified).Select(dir => Path.Combine(dir, OperatingSystem.IsWindows() ? "node.exe" : "node"))
-                        .FirstOrDefault(File.Exists);
-                    if (node != null) vars["PLAYWRIGHT_NODEJS_PATH"] = node;
+                    if (SearchPath.Find([OperatingSystem.IsWindows() ? "node.exe" : "node"]) is { } node) vars["PLAYWRIGHT_NODEJS_PATH"] = node;
                 }
                 var path = vars.FirstOrDefault(p => p.Key.Equals("PATH", StringComparison.OrdinalIgnoreCase)).Value;
                 var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

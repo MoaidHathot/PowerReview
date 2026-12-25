@@ -21,22 +21,15 @@ public static class ReviewPolicy
     public static bool HasCsharpSdk => Sdk.Value;
     private static bool FindSdk()
     {
-        var executable = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
-        foreach (var entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+        if (SearchPath.Find([OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"]) is not { } path) return false;
+        try
         {
-            var path = entry.Trim().Trim('"');
-            if (!Path.IsPathFullyQualified(path)) continue;
-            var host = new FileInfo(Path.Combine(path, executable));
-            if (!host.Exists) continue;
-            try
-            {
-                var folder = Path.Combine(Path.GetDirectoryName((host.ResolveLinkTarget(true) ?? host).FullName)!,"sdk");
-                return Directory.Exists(folder) && Directory.EnumerateDirectories(folder).Any(dir =>
-                    int.TryParse(Path.GetFileName(dir).Split('.')[0],out var major) && major >= 10 && File.Exists(Path.Combine(dir,"dotnet.dll")));
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            var host = new FileInfo(path);
+            var folder = Path.Combine(Path.GetDirectoryName((host.ResolveLinkTarget(true) ?? host).FullName)!,"sdk");
+            return Directory.Exists(folder) && Directory.EnumerateDirectories(folder).Any(dir =>
+                int.TryParse(Path.GetFileName(dir).Split('.')[0],out var major) && major >= 10 && File.Exists(Path.Combine(dir,"dotnet.dll")));
         }
-        return false;
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     public static ReviewerProfile Compose(ReviewerProfile source, PowerReviewConfig platform, ServiceTimeouts timeouts,

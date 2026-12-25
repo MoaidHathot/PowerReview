@@ -14,19 +14,7 @@ internal static class LocalMcpCommand
     public static string Resolve(string name, string? path = null)
     {
         if (!OperatingSystem.IsWindows() || Path.GetFileName(name) != name) return name;
-        string[] names = Path.HasExtension(name) ? [name] : [name + ".exe", name + ".cmd", name + ".bat"];
-        path ??= Environment.GetEnvironmentVariable("PATH") ?? "";
-        foreach (var entry in path.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-        {
-            var dir = entry.Trim('"');
-            if (!Path.IsPathFullyQualified(dir)) continue;
-            foreach (var file in names)
-            {
-                var candidate = Path.Combine(dir, file);
-                if (File.Exists(candidate)) return candidate;
-            }
-        }
-        return name;
+        return SearchPath.Find(Path.HasExtension(name) ? [name] : [name + ".exe", name + ".cmd", name + ".bat"], path) ?? name;
     }
 }
 

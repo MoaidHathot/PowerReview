@@ -31,11 +31,11 @@ public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns 
         try
         {
             if (_client != null) return _client;
-            string command = OperatingSystem.IsWindows() ? "copilot.exe" : "copilot";
             string path = executable ?? Environment.GetEnvironmentVariable("COPILOT_CLI_PATH") ??
-                (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
-                .Where(Path.IsPathFullyQualified).Select(dir => Path.Combine(dir, command)).FirstOrDefault(File.Exists)
-                ?? throw new FileNotFoundException("Install Copilot CLI or configure copilot_path.");
+                SearchPath.Find([OperatingSystem.IsWindows() ? "copilot.exe" : "copilot"]) ?? throw new FileNotFoundException(
+                    "Copilot CLI isn't in any folder on your PATH. Install it " + (OperatingSystem.IsWindows()
+                        ? "with \"winget install GitHub.Copilot\"" : "from https://github.com/github/copilot-cli") +
+                    " and try again. If you already have it, set copilot_path in your review profile to its location.");
             _scratch ??= ReviewScratch.Create(tempDirectory);
             var runtime = RuntimeConnection.ForSpawnedStdio(path);
             runtime.BaseDirectory = _scratch.FullName;

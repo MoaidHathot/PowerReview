@@ -6,4 +6,7 @@
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <Description>SDK for building evidence-based reviewers. Subject modules, agents, execution checkpoints and delivery contracts.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="PowerReviewer.Tests" />
+  </ItemGroup>
 </Project>
