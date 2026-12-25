@@ -2,7 +2,7 @@
 
 A review engine for humans and AI agents. Review a local Git snapshot, an Azure DevOps Services PR or an Azure DevOps Server PR from the terminal, Neovim, or the Windows desktop.
 
-**[PowerReviewer Studio](studio/README.md)** combines the review inbox, iteration comparisons, Markdown annotations, discussions, private AI conversations and a background review queue. Use the Windows x64 MSI or portable ZIP from the Studio CI artifact, or build both with `pwsh -File studio/Publish.ps1 -SmokeTest`. Studio opens your existing PowerReview workspaces and PowerReviewer reports.
+**[PowerReviewer Studio](studio/README.md)** brings your pull requests, approvals, version comparisons, Markdown annotations, discussions, private AI conversations and background AI reviews into one window, and shows what changed since you last looked. Use the Windows x64 MSI or portable ZIP from the Studio CI artifact, or build both with `pwsh -File studio/Publish.ps1 -SmokeTest`. Studio opens your existing PowerReview workspaces and PowerReviewer reports.
 
 **Optional AI reviewer:** [PowerReviewer and the PowerReview.Harness SDK](harness/README.md) can investigate a change as a whole and in cross-file slices, gather evidence, run experiments, check findings independently, and create attributed local drafts. Start with `powerreviewer plan --staged` (no model required), then `powerreviewer review --staged --drafts`. In Neovim, try `:PowerReview reviewer review` or `:PowerReview playground`.
 

@@ -307,8 +307,14 @@
   display: block;
 }
 .subject b {
+  display: -webkit-box;
+  overflow: hidden;
   color: var(--ink);
   font-size: 14.5px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .subject:hover b {
   text-decoration: underline;

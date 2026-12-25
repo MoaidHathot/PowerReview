@@ -295,7 +295,7 @@ def lists(page, click, screen):
     page.get_by_role('button', name='Mark replies read').click()
     page.get_by_role('button', name='Mark replies read').wait_for(state='detached')
     page.keyboard.press('Alt+ArrowLeft')
-    row(page, 4242).locator('.news', has_text='Nothing new').wait_for()
+    row(page, 4242).locator('.news').get_by_label('Nothing new').wait_for()
     assert titles.all_inner_texts() == names
     page.locator('.tab-close').click()
     page.keyboard.press('Control+1')

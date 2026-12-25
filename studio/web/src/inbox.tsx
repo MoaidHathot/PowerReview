@@ -75,6 +75,13 @@ const startsDescending = (sort: InboxView['sort']) =>
   ['updated', 'created', 'changes', 'attention'].includes(sort)
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
 
+// Most rows have no news. A quiet column makes the ones that do stand out.
+const unchanged = (
+  <span role="img" aria-label="Nothing new" title="Nothing new since you looked">
+    –
+  </span>
+)
+
 export const targetOf = (r: Row): StateTarget => ({
   url: r.url,
   title: r.title,
@@ -418,7 +425,7 @@ export function ReviewList(props: Props) {
                   ? ''
                   : recent?.has_report
                     ? reportLabel(r, recent)
-                    : 'Nothing new'}
+                    : unchanged}
           </span>
         )}
         {failed && (
@@ -456,7 +463,7 @@ export function ReviewList(props: Props) {
         <button className="subject" onClick={() => props.open(r)} title={r.title}>
           {props.opening === r.url ? <LoaderCircle className="spin" /> : !mine && <Icon aria-label={label} />}
           <span className="grow">
-            <b className="crop">{r.title}</b>
+            <b>{r.title}</b>
             <small className="crop">
               {!!r.number && <span>#{r.number}</span>}
               {view.group !== 'repository' && r.repo && <span>{r.repo}</span>}

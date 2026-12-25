@@ -751,7 +751,7 @@ export function SettingsDialog({
     }
   }
   return (
-    <Modal title={`Studio settings · v${setup.version}`} close={close} wide>
+    <Modal title={`Preferences · v${setup.version}`} close={close} wide>
       <div className="tabs">
         <button className={page === 'settings' ? 'selected' : ''} onClick={() => changePage('settings')}>
           Workspace

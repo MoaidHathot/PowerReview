@@ -61,7 +61,7 @@ def exercise(page,click,screen):
     page.locator('dialog .proof-card').first.wait_for()
     page.get_by_title('Close dialog').click()
     page.get_by_title('Back to discussions').click()
-    page.locator('.review-head button',has_text='Run review').click()
+    page.locator('.review-head button',has_text='Run AI review').click()
     page.locator('.review-custom summary').click()
     page.get_by_label('Review profile').select_option('custom')
     active=page.locator('.review-recipe')

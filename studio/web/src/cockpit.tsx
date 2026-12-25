@@ -2080,6 +2080,7 @@ export default function Cockpit({
                 <span className="grow" />
                 <button
                   title="Ask PowerReviewer"
+                  aria-label="Ask PowerReviewer"
                   aria-pressed={!!chat}
                   className={'ask' + (chat ? ' selected' : '')}
                   onClick={() => talk({ topic: 'review', title })}

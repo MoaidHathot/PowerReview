@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Settings** show the running version. From a local checkout with the published 0.10.0 payload, close any previous Studio window and run:
+The title bar and **Preferences** show the running version. From a local checkout with the published 0.11.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.10.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.11.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -24,19 +24,66 @@ The title bar and **Settings** show the running version. From a local checkout w
 
 ## Your first review
 
-1. **Inbox** shows assignments, mentions, replies, created and updated dates, iterations and decisions. **New to you** means a newly discovered PR, not a completed AI review. Hover over a date for the timestamp. Click your vote to see all reviewers and the latest timestamped vote when supplied by Azure. Counts for unopened PRs load after discovery and are cached by commit. **My pull requests** includes your own work. In **Review history → Merged**, use the checkboxes or select-all to discard several local sessions with one confirmation. Items that changed or are in use are kept and listed. **Saved** is your bookmark list. The workspace selector at the top left switches data stores.
-2. Press **Ctrl+K** to paste an Azure PR URL or number (with optional `#`). Specify the organization for an ambiguous number. **Queue instead** schedules it without entering the review. For a private review, pick a file or choose staged files, the working tree, a commit or a branch/range. A working-tree review uses a temporary index; it doesn't stage edits. A range compares the merge base of the two refs with the selected head.
-3. In **Changes**, use **To** to see the files at one iteration. Pick an earlier **From** to compare two iterations. For example, **Base → v5** shows the PR at v5, **v5 → v6** shows the changes since v5. **Return to latest** restores the current diff. Review progress and publication belong to the current PR. Use the letter next to a file to mark it reviewed. Drag the pane edges to resize them; double-click to reset.
+1. **Inbox** opens with one sentence: who replied, what has new commits, what you haven't opened, which AI reviews are running. Each part of it filters the list. A pink dot marks a PR that wants something from you. See [Lists](#lists).
+2. Click a PR to open it in a tab, or press **Ctrl+K** to paste an Azure PR URL or number (with optional `#`). Specify the organization for an ambiguous number. **Queue instead** schedules an AI review without opening the PR. For a private review, pick a file or choose staged files, the working tree, a commit or a branch/range. A working-tree review uses a temporary index; it doesn't stage edits. A range compares the merge base of the two refs with the selected head.
+3. Choose the version to read on the scale under the title. See [Versions](#versions). Review progress and publication belong to the current PR.
 4. Use the editor toolbar for **Side by side**, **Inline**, **Code**, wrapping and folding. Select a range or click a line number to comment or ask about it. Markdown adds **Rendered** and **Raw + rendered**. Annotations share the same source positions. Tables, tasks, quotes, fenced code and local raster images are supported. HTML is treated as text in source documents; Azure discussions and descriptions support sanitized HTML, including collapsible detail sections. Hosted images open on demand as links; relative images are read from the pinned repository or from under the document folder. Local articles are limited to 4 MB.
-5. **Discuss** brings together published threads and the selected PowerReview workspace's drafts. Filter by **To me**, **Other replies**, **My resolved**, **Won’t fix**, or author. Choose **Current file** or **All files** in Discuss or Agent. Click the body of a card or press **Alt+Down**/**Alt+Up** to move between matching comments. **Details** includes the PR description, linked work items, reviewers, checks, workflow assessments, discarded drafts and timeline.
+5. **Discuss** brings together published threads and the selected PowerReview workspace's drafts. Filter by **To me**, **Other replies**, **My resolved**, **Won’t fix**, or author. Turn on **Current file** in Discuss or Agent to leave out the other files. Click the body of a card or press **Alt+Down**/**Alt+Up** to move between matching comments. **Activity** lists what happened, newest first. **Details** includes the PR description, linked work items, reviewers, branch policies, workflow assessments and discarded drafts.
 6. **Approve** on a draft marks it ready locally. **Edited** shows the original and subsequent wording. **Unapprove** returns an approved item to editing. A reply, like/unlike, or thread status change is also a draft. For an outdated draft select the current passage to re-anchor and review it again. **Submit review** lets you approve drafts and select the exact items to publish. **Vote** is independent, with approve, approve with suggestions, wait for author, reject and reset. Review the selected PR before confirming either operation.
-7. The back arrow exits the review and keeps saved drafts. The bookmark saves a session for later. The trash button in **Review history** removes a local session after confirmation, including Studio notes and conversations, and follows PowerReview's cleanup rules. Original files, published threads and separate PowerReviewer investigation records are retained. Local reviews have no publication or voting controls.
+7. Close the tab when you're done; saved drafts stay. The bookmark saves a session for later. The trash button in **Review history** removes a local session after confirmation, including Studio notes and conversations, and follows PowerReview's cleanup rules. Original files, published threads and separate PowerReviewer investigation records are retained. Local reviews have no publication or voting controls.
+
+## Getting around
+
+Every review opens in its own tab in the title bar and keeps its file, scroll position, filters and unfinished replies while you look at something else. Tabs come back after a restart and load when you open them.
+
+| To | Use |
+| --- | --- |
+| Go back to where you were | **Alt+Left**, or the back button on your mouse. **Alt+Right** goes forward. |
+| Switch tabs | **Ctrl+1** for the lists, **Ctrl+2** to **Ctrl+9** for reviews, **Ctrl+Tab** for the next one |
+| Close a review | **Ctrl+W**, a middle click, or the × on its tab |
+| Open a PR, file or Git comparison | **Ctrl+K** |
+| See every shortcut | **?** |
+
+The counter at the top right (**1 AI review running**) opens a list of AI reviews over whatever you're reading. **All AI reviews** opens the full page. A line under a tab shows the progress of its review.
+
+### Lists
+
+Rows are grouped by repository. **Group** changes that to author, status or no grouping. Click a column heading to sort by it, and again to reverse it. Click a group's name to fold it. Studio remembers these choices. A row keeps its place after you read it, so you find it where you left it. It moves up when something new arrives.
+
+- **Approvals** shows each reviewer's photo with their vote on it: a check for approved, a pause sign for waiting for author, a cross for rejected. Corner brackets mark the people whose approval is required. Click it for names and branch policies.
+- **Since you looked** shows replies, new versions, votes and status changes since your last visit, and the progress of a running AI review. See [What changed](#what-changed-since-you-looked).
+- Point at a row for its actions, or right-click it. Under the pointer the dot becomes a checkbox for working on several PRs at once. In **Review history → Merged** you can discard several local sessions with one confirmation; items that changed or are in use are kept and listed.
+- **J** and **K** move through the list, **O** or Enter opens a PR, **A** starts an AI review, **X** selects and **/** searches.
+
+People are shown with their Azure DevOps profile photo, or their initials if they have none. People are round; teams, automation and AI are square. Photos are cached for 30 days in the workspace's `studio` folder.
+
+### Your own pull requests
+
+Click the status of one of your PRs, in **My pull requests** or at the top of the open review, to change it in Azure DevOps. **Publish** a draft takes one click and offers **Undo**. **Abandon** asks first, and so does **Return to draft** if the PR already has votes, because Azure clears them. **Reactivate** reopens an abandoned PR. Other people's PRs only show their status.
+
+### Workspaces
+
+A workspace is a separate set of saved reviews, drafts, AI reports, tabs and preferences on this computer. Most people only need `default`. Use another one to keep an experiment apart from your daily reviews. The name at the bottom left shows the current workspace and switches between them. Azure DevOps doesn't know about workspaces.
+
+## What changed since you looked
+
+When you return to a PR, a line under its title says what happened in the meantime: replies to you, other comments, new versions, votes, resolved and reopened discussions, likes, reviewers added or removed, and changes between draft, active, merged and abandoned. Click a phrase to go there. **3 replies to you** walks through them one by one, and **v16 → v18** shows only what changed between those versions. New replies are marked in their cards and in the file list.
+
+**Activity** has the full list, with a line where you stopped last time. Your own actions are never listed as news. A change counts as seen when you leave the review after a few seconds, or when you click **Mark all seen**; glancing at a tab doesn't clear it. The first time Studio sees a PR it records the current state without reporting anything. Azure doesn't say who resolved or reopened a discussion, so those entries don't name anyone.
+
+## Versions
+
+The scale under the title is the life of the PR, one tick per version (iteration). Click a tick to see that version, or drag across several to compare two of them. The two lists on the left do the same: **Base → v5** shows the PR at v5, **v5 → v6** shows what changed since v5. **Return to latest** restores the current diff.
+
+Blue bars are discussions that started on a version. A yellow square under a tick means the AI reviewed it, and a hollow one means partly. The pink stretch covers the versions pushed since you last looked. When a newer version exists, it appears in pink with **Load v19** beside it. Your view stays where it is until you load it.
+
+Beside the scale you see where the AI review stands and who approved. Click either for details.
 
 ## Reading a whole change
 
 Choose **All changes** in the viewer toolbar to scroll through all matching files on one page. Studio loads nearby diffs as you scroll. Each file has a sticky header with its path, added and removed line counts, review checkbox, and **Open file** action. Click the header name to collapse or expand a file. Use the file tree to jump, the filters to narrow the list, or **One file** for the focused reader. Very large files have a bounded internal viewport. Your choice is saved per workspace.
 
-**Review coverage** beside the sync indicator opens a breakdown for the loaded iteration. A finished PowerReviewer run is matched to the exact comparison. Partial runs, scoped runs with excluded parts, earlier results and work in progress have separate labels. The breakdown also shows PowerReview assessments, agent file checkpoints, and your own file progress. Azure votes can carry over between pushes. A vote or a discussion is evidence of activity, not proof that someone reviewed the entire iteration. **AI ready** means there is a report you haven't opened yet.
+Click the AI status beside the versions for a breakdown of the loaded version. A finished PowerReviewer run is matched to the exact comparison. Partial runs, scoped runs with excluded parts, earlier results and work in progress have separate labels. The breakdown also shows PowerReview assessments, agent file checkpoints, and your own file progress. Azure votes can carry over between pushes. A vote or a discussion is evidence of activity, not proof that someone reviewed the entire iteration. **New AI results** means there is a report you haven't opened yet; clicking it opens the report.
 
 ## Finding your next action
 
@@ -62,19 +109,20 @@ Studio checks saved citations against the pinned source when an older assessment
 - **Earlier line** means the source position is from another iteration and Studio cannot confirm a matching position here. It says nothing about the validity of the comment or the presence of unread replies. **Fixed**, **Active**, and other thread statuses reflect the last Azure sync. Open the PowerReviewer disclosure on the card to see the latest matching assessment for the thread; **Thread changed** identifies an earlier exchange.
 - **Ask about thread** includes the opening concern, replies, current status and selected code version. Expand **Review context & choose focus** to inspect the transcript and focus one reply, or use **Ask about reply** directly. A long exchange may be abbreviated; the opening, focused message and newest reply take priority. Suggested questions fill the input for editing. Sending a question starts a private conversation.
 - **Mention someone** by typing `@` and choosing a PR participant. For other people, type two or more characters and click **Search organization** (Azure DevOps Services, with directory read access). Use the arrow keys and Enter or Tab. A selected name is stored as Azure's `@<identity-id>` and displayed by name. Unresolved identities show their identifier on hover.
-- **Read a thread**: the marker number matches the card. Blue indicates your own notes and comments; a person indicates another reviewer. Sparkles identify PowerReviewer, a robot identifies external AI and a gear identifies automation. Hover for the author and range. Old snapshots can have unknown authors. **Refresh PR** retrieves tracked positions and identity metadata from Azure.
+- **Read a thread**: the marker number matches the card. Round markers are people, square ones are machines. White is you, blue is another person, yellow is PowerReviewer, pale yellow another AI reviewer and grey automation. **Authors** at the bottom of the code shows the key. Old snapshots can have unknown authors. Refreshing the PR retrieves tracked positions and identity metadata from Azure.
 - **Jump to code**: click a card, its file and line link, or focus the card and press Enter. Studio opens the target file and reveals the range on the correct side of the comparison. Buttons, links, and text selection inside a card keep their normal behavior. When a stale annotation has a known earlier revision, **Open original iteration** shows it there. Return to latest to re-anchor a stale draft.
 - **Inspect code**: snippets in comments and evidence use the fence language or the associated file type for syntax highlighting. Use **Copy**, wrap, **Expand** or the line-count control. Expanded snippets open in a resizable read-only editor with **Find**. **Compare** on an anchored suggestion shows the current lines and proposed replacement side by side.
-- **Choose a comment layout** separately from the code diff mode. **Mixed** starts in the sidebar; click a numbered marker to place that discussion inline. **Sidebar** makes a marker select the panel card. **Inline** opens matching discussions at their source. **Floating** groups cards in a movable stack. **Markers only** hides the current file's anchored cards until you open a marker. A `+` groups discussions at the same location. **Inline all** places all matching current-file discussions at once, including in rendered Markdown.
-- **Move a comment** by dragging its grip or clicking **Float comment**. A connector points to its marker or offers **Go to** for off-screen anchors. Use the minus button to minimize a card. **Float all**, **Minimize all** and **Expand all** apply to the filtered list. **Return to panel** and **Return all** dock cards. **Reset layout** restores the selected mode for this file and panel.
+- **Choose where comments live** with the **Arrange comments** button above them. This is separate from the code diff mode. **Mixed** starts in the sidebar; click a numbered marker to place that discussion inline. **Sidebar** makes a marker select the panel card. **Inline** opens matching discussions at their source. **Floating** groups cards in a movable stack. **Markers only** hides the current file's anchored cards until you open a marker. A `+` groups discussions at the same location. The same panel has **Minimize all**, **Expand all**, **Inline all** and **Float all** for the filtered comments, and **Reset layout** for this file and panel.
+- **Lift a comment off the panel** by dragging its grip or clicking **Float comment**. A line runs from the note to its place in the text. On a page with raw and rendered text it points into whichever half the note covers, and stays there while you scroll. A note leaves with its line when you scroll past it. A small numbered marker at the edge shows which way it went; click it to go back. To keep a note in view, pin it with **Keep in view**: its line then points to where the text is. A note you're writing in never disappears. **Return to panel** puts it back.
+- **Resize anything** by dragging the divider between two panes: files, code, comments, and raw and rendered text. The arrow keys move a focused divider. Double-click to reset it.
 - **Resume reading**: pane sizes, visibility, layout and file scope are workspace choices. Studio also remembers selected files, reader modes, scroll positions, discussion placements, minimized cards and reply expansion by review and comparison. Discuss and individual Agent runs have separate arrangements. Layout files contain identifiers and display settings, not comment bodies, and do not change the review revision.
-- **Write at the source**: click the gutter **+** or the line number for a whole-line draft. Selecting text puts **Comment** and **Ask** by the selection. In the source editor, **Ctrl+Enter** opens a draft on the selection or current line. In the composer it saves the draft. **Esc** cancels. **Note** creates a private document annotation.
+- **Write at the source**: click the gutter **+** or the line number for a whole-line draft. Selecting text puts **Comment** and **Ask** by the selection. In the source editor, **Ctrl+Enter** opens a draft on the selection or current line. In the composer it saves the draft. **Esc** cancels. **Note** creates a private document annotation. A comment you started stays with its file while you read something else, and a pen marks the file. It is only in memory until you save it as a draft, so closing Studio discards it.
 - **Markdown**: in **Raw + rendered**, scroll either pane to drive the other. The mapping follows source locations through headings, tables and wrapped lines. **Rendered** and **Raw** can also be read independently.
 - **Your review**: check **Reviewed** in the viewer or use the checkbox beside a file. The file filter offers **Unreviewed** and **Changed since review**. When a reviewed file changes, open the comparison link in the banner to compare it to the version you checked. Return to the latest comparison before marking it again. Personal checkpoints and agent coverage are separate.
 
 ## Dismissing a PR
 
-Use the archive icon in **Inbox**, or select several PRs and choose **Dismiss from inbox**. This saves a workspace preference without changing your Azure assignment, drafts or bookmarks. **Dismissed → Restore to inbox** reverses it. A new personal @mention or a new direct reviewer assignment brings the PR back on discovery. An existing assignment, an old mention, a team assignment, new commits or ordinary replies won't. You can still open it with **Ctrl+K**. Repository visibility applies even to restored PRs.
+Archive a row in **Inbox** with its archive icon or **E**, or select several PRs and choose **Dismiss from inbox**. This saves a workspace preference without changing your Azure assignment, drafts or bookmarks. **Dismissed → Restore to inbox** reverses it. A new personal @mention or a new direct reviewer assignment brings the PR back on discovery. An existing assignment, an old mention, a team assignment, new commits or ordinary replies won't. You can still open it with **Ctrl+K**. Repository visibility applies even to restored PRs.
 
 ## Choosing inbox repositories
 
@@ -90,23 +138,25 @@ Click **Manage** next to **Repositories** in the sidebar, or open **Preferences 
 
 Azure's required/optional flag does not say who assigned you. Studio uses the reviewer-change events already retrieved with discussions. An incomplete event, missing identity or unverified assignment can leave the origin **unknown**. Turn on **Include unverified direct assignments in Personal requests** to include those as well. Known automated additions still need a mention under this policy.
 
-By default, new repositories appear automatically. To see only a few, choose **Hide all**, then select a policy for the ones you want or use **Show by name**. **Show all** restores the default. The setting applies to this workspace's Inbox, its counts and repository shortcuts. **Ctrl+K** opens or queues any PR by URL or number. **My pull requests**, **Saved**, **Review history** and the review queue remain available.
+By default, new repositories appear automatically. To see only a few, choose **Hide all**, then select a policy for the ones you want or use **Show by name**. **Show all** restores the default. The setting applies to this workspace's Inbox, its counts and repository shortcuts. **Ctrl+K** opens or queues any PR by URL or number. **My pull requests**, **Saved**, **Review history** and **AI reviews** remain available.
 
 ### Azure traffic
 
-The open, active Azure PR has its own schedule: discussions every 60 seconds, votes, status and iterations every 180 seconds. These checks pause while the window is hidden or unfocused, a dialog is open, or Azure requests a pause. The status bar shows the last observation and links to new or edited discussions, resolved or reopened threads and vote changes. Click a notice again to cycle through affected discussions. New iterations appear as **Load vN**. The source stays on the current comparison until you load the update. **Refresh PR** or **F5** explicitly refreshes the review. Neither polling nor refreshing submits feedback.
+The open, active Azure PR has its own schedule: discussions every 60 seconds, votes, status and iterations every 180 seconds. These checks pause while the window is hidden or unfocused, a dialog is open, or Azure requests a pause. The dot at the top of the review shows whether its data is **Live**, **Cached** or **Throttled** and how old it is; click it or press **F5** to refresh. News appears in the line under the title and in **Activity**. New iterations appear as **Load vN**. The source stays on the current comparison until you load the update. Neither polling nor refreshing submits feedback.
 
 **Preferences → Workspace** shows this instance's Azure REST request totals, PR searches, discussion reads, writes and throttle signals. Scheduled inbox refresh pauses when Studio is unfocused, in a review or running jobs. A refresh checks authored and directly assigned PRs, rotating through up to two teams and one subscription per project. Results outside the current batch remain cached. Periodic mention sweeps, older-session checks and iteration lookups use small batches. On service pressure, background reads pause for at least five minutes. The service's Retry-After instructions also apply to subsequent interactive requests. Set all three refresh intervals to 0 for manual updates only.
 
 ## Working with PowerReviewer
 
-Choose **Run review** or the sparkle button in a list. With **Automatic**, the adaptive planner chooses investigations and specialists based on the change. You can also select an investigation depth, customize the run, and choose what Studio saves. A completed collaborative baseline can be used to re-review subsequent changes. The **Review queue** processes different subjects concurrently and serializes work on the same subject within the workspace. Cancel, retry or open a review while other work proceeds. Keep Studio open for background work. Waiting jobs are persisted. Review interrupted work before retrying it.
+Choose **Run AI review** in a PR, or point at a row and click the PowerReviewer mark. With **Automatic**, the adaptive planner chooses investigations and specialists based on the change. You can also select an investigation depth, customize the run, and choose what Studio saves. A completed collaborative baseline can be used to re-review subsequent changes. **AI reviews** processes different subjects concurrently and serializes work on the same subject within the workspace. Cancel, retry or open a review while other work proceeds. Keep Studio open for background work. Waiting jobs are persisted. Review interrupted work before retrying it.
 
-### Finding finished reviews
+### Following a review
 
-With **Attention** sorting, PRs with new AI results rise to the top, most recently finished first. Select **AI ready** to filter the list. The title bar shows the count for the inbox and the Windows taskbar icon gets a check mark. **View results** opens the selected **Agent** report and marks it seen after it loads. **Mark seen** is also available manually. Progress shows when the review ran and which iteration it inspected. Older results and partial reviews are labelled separately.
+A running review is visible everywhere you might look: in the PR beside the approvals, in its row in the lists, as a line under its tab, and in the counter in the title bar. All of them update on their own.
 
-In **Review queue** and **Details**, choose **Open PR** to enter the review, **View results** for that particular report, or the external-link button for Azure DevOps. The **Agent** run picker also includes earlier reviews. Check the coverage and any limitations, especially for partial reviews.
+When it finishes, its PR rises to the top of the list with **Needs attention** sorting, and the Windows taskbar icon gets a check mark. Select **AI ready** to filter the list. **New AI results** and **View results** open the report in **Agent** and mark it seen after it loads. **Mark seen** is also available manually. Progress shows when the review ran and which iteration it inspected. Older results and partial reviews are labelled separately.
+
+In **AI reviews**, choose **Open PR** to enter the review, **View results** for that particular report, or the external-link button for Azure DevOps. The **Agent** run picker also includes earlier reviews. Check the coverage and any limitations, especially for partial reviews.
 
 ### Running a review with Studio closed
 
@@ -116,7 +166,7 @@ The distribution includes `PowerReviewer.exe`. Run it in PowerShell from the app
 .\PowerReviewer.exe review 'https://dev.azure.com/contoso/Commerce/_git/Orders/pullrequest/123' --workspace default --drafts --progress
 ```
 
-Keep the CLI process running until it finishes. Open Studio during the run or afterwards. **Review queue** shows the external run's status, progress and results. For a PR in the inbox, its finished report gets the same **AI ready** treatment as a Studio review. Local Git comparisons and local article reviews also appear in the queue. Plans and private conversations are omitted.
+Keep the CLI process running until it finishes. Open Studio during the run or afterwards. **AI reviews** shows the external run's status, progress and results. For a PR in the inbox, its finished report gets the same **AI ready** treatment as a Studio review. Local Git comparisons and local article reviews are listed too. Plans and private conversations are omitted.
 
 `--drafts` prepares local drafts and an assessment. Use `--report-only` for a private report. The CLI uses `powerreviewer.json` and its configured source permissions; pass `--config <path>` if you selected a custom file in Studio. The CLI owns execution and its own concurrency. Use `PowerReviewer.exe status`, `cancel` or `resume` followed by the run ID and `--workspace <name>` to manage external runs. Closing Studio during a Studio-launched review can interrupt it.
 
@@ -142,6 +192,7 @@ Keep the CLI process running until it finishes. Open Studio during the run or af
 An assessment records the verdict, coverage and counts for that comparison. Only explicit submission publishes feedback to Azure.
 
 - **My discussions**: during a collaborative PR review, PowerReviewer compares your published feedback and the subsequent conversation to the current snapshot. Check the verdicts under **Agent**. A resolved thread can still be flagged as unresolved in code. **Assessment and drafts** stages eligible replies, reopen/resolve/close actions and likes as separate suggestions. Review their evidence and approve or discard each one. Only explicitly selected, approved actions are applied by **Submit review**. If the discussion or revision changes, reassess it. Independent reviews skip discussions.
+- **Earlier findings**: a new review of the same PR also rechecks what an earlier one confirmed and whatever became feedback. It skips unconfirmed leads, comments you discarded and findings you rated incorrect, duplicate or unnecessary. These checks and the ones on your discussions stop shortly before the time limit, so a review that has verified its findings always saves its report. Skipped checks are listed in the report.
 - **Time limits** also lets you set agent and tool call allowances separately. New reviews default to 256 agent calls and 512 tool calls across all attempts. The optional **Large review** preset raises these to at least 512/1024. Resuming a run retains its original cumulative allowances. More calls can increase costs. Report limitations include the reason a stage stopped; partial coverage is flagged even if confirmed findings exist. Documented Azure delay and backoff time is credited to the overall clock up to 25% of the budget or 15 minutes, whichever is smaller.
 - **Adaptive** is the default strategy. It groups related behavior across files and selects useful specialties. A single-part change can skip the planner. The configuration still accepts `related` for deterministic grouping and `whole_only` for a bounded overview. Earlier queue entries retain their choices.
 - **Specialist** can request multiple additional focused passes. Automatic planning can choose correctness, performance, compatibility and tests without running every specialist. Each investigation (a “slice”) is a focused question about one or more parts of a change. A single file can have several investigations and a single investigation can span several files.
@@ -149,14 +200,14 @@ An assessment records the verdict, coverage and counts for that comparison. Only
 - **Time limits** starts with the selected profile's `budget` in `powerreviewer.json`. Standard defaults are `seconds: 7200` (two hours overall), `agent_seconds: 2400` (40 minutes per agent attempt), and `parallelism: 3`. The assignment clock starts when a slot opens. Independent work can overlap; queued work, retries and dependent stages still share the overall deadline. Override the times in minutes for one run or reset them to the profile limits. Set simultaneous PRs separately in Preferences. See [review timing and service timeouts](../harness/README.md#review-timing-and-concurrency).
 - **Assessment and drafts** records the outcome and creates local drafts for verified, shareable findings. By default new finding drafts require at least medium severity and 75% confidence. Duplicate recommendations are consolidated and lower-priority details stay in Agent. Discussion follow-ups have their own evidence checks. None of the output options posts comments or casts a vote.
 
-Click **Details** in the progress strip in a review or the queue to see the current stage, elapsed time, budget, investigation topics and locations, agent and tool counts, retries and connection issues. An explicit cancellation, a timeout and an interrupted run have separate labels. The progress count describes investigations, not verification or delivery. A run without a report does not establish that the code has no issues.
+Click a running review, in the PR or in **AI reviews**, to see the current stage, elapsed time, budget, investigation topics and locations, agent and tool counts, retries and connection issues. An explicit cancellation, a timeout and an interrupted run have separate labels. The progress count describes investigations, not verification or delivery. A run without a report does not establish that the code has no issues.
 
 ### Recovering an interrupted review
 
-Open **Review queue → Resume / retry…** or the progress strip in the PR. Studio checks the workspace, saved snapshot, original reviewer configuration and completed steps before offering recovery.
+Click **Resume / retry…** in the PR or in **AI reviews**. Studio checks the workspace, saved snapshot, original reviewer configuration and completed steps before offering recovery.
 
 - **Resume review** keeps the run ID, original model, effort and pinned inputs. Completed matching steps are restored. Unfinished work restarts at the assignment boundary, not in the middle of a model response. If the only remaining step is saving feedback, the harness reuses the frozen payload and execution identity. The progress panel shows the attempt number and actual restored count.
-- Each resume starts a fresh clock. Expand **New time allowance** to adjust both deadlines. Time spent waiting between attempts is excluded. Agent, tool and experiment limits remain cumulative across the run.
+- Each resume starts a fresh clock. Expand **New time allowance** to adjust both deadlines. Time spent waiting between attempts is excluded. Agent, tool and experiment limits remain cumulative across the run. You can raise `budget` limits, including `parallelism`, in `powerreviewer.json` after a timeout and still resume: the run keeps its original call allowances and uses the new times and parallelism. Changing the model, prompts or research sources requires a new review.
 - **Retry with settings** opens a new review prefilled with the previous choices. **Start fresh** opens a new review with your current defaults. Use these if the PR changed, no work was saved, or you want to switch models. A resume never silently switches to a fresh run.
 
 Open **Agent** to select a run, inspect findings and evidence, and rate individual findings. To revisit a pre-existing evaluation, select its workspace, then **Review history → PR → Agent**. **Evidence** shows the relevant source passages, links and locators, tool results, screenshots, recorded experiments and any supplied tables or bar charts. A recording timestamp or page heading is shown when an exact deep link isn't available.
@@ -170,7 +221,7 @@ Use **Ask PowerReviewer**, **Ask** on a comment, or **Ask** on selected text. Ea
 Studio looks for `studio.json` beside `powerreview.json` and `powerreviewer.json` in `%XDG_CONFIG_HOME%\PowerReview` or `%APPDATA%\PowerReview`. No Studio file is required. Copy `studio.example.json` there if you want to set defaults. `--config <file>` or `POWERREVIEW_STUDIO_CONFIG` selects another Studio file. `--workspace <name>` selects a workspace. For example:
 
 ```powershell
-.\PowerReviewer.Studio.exe --workspace posture-quality-1222
+.\PowerReviewer.Studio.exe --workspace experiments
 ```
 
 All `studio.json` fields can be set from **Preferences**. The **Startup & paths** tab manages the default workspace, reviewer configuration, research connection catalog and repository mappings. Select **Save all tabs as startup defaults in studio.json** to write the complete file as formatted JSON. Paths and startup workspace apply at the next launch. Ordinary preferences apply to this workspace without writing dotfiles.
@@ -178,7 +229,7 @@ All `studio.json` fields can be set from **Preferences**. The **Startup & paths*
 - `projects`: Azure `organization/project` strings or `https://server/collection/project`. Empty uses PowerReview profiles, subscriptions and existing sessions. Add a project in Preferences if your inbox is empty on a new machine.
 - `inbox_repositories`: Use `{"exclude": ["contoso/Commerce/Inventory"]}` to hide listed repositories, or `{"include": ["contoso/Commerce/Orders"]}` to show only those listed. Keys are case-insensitive `organization/project/repository` names (or `https://server/collection/project/repository`). Default: `{"exclude": []}`. A `policies` map overrides the list for individual repositories. For example, `{"include": [], "policies": {"contoso/Commerce/Orders": "personal", "contoso/Commerce/Inventory": "mentions"}, "include_unknown": false}` hides all other repositories.
 - `repositories`: PowerReview repository keys to checkout paths. Optional `reviewer_config` and `open_code_config` select explicit files. Paths in `studio.json` are relative to its directory.
-- `refresh_minutes`: 0 for manual inbox refresh or up to 1440. **F5** refreshes the visible inbox or review. `concurrency`: 1–12 simultaneous subjects per workspace. `theme`: `light` or `dark`. Preferences saved in the UI override these defaults per workspace.
+- `refresh_minutes`: 0 for manual inbox refresh or up to 1440. **F5** refreshes the visible inbox or review. `concurrency`: 1–12 simultaneous subjects per workspace. `theme`: `dark` (Pine), `graphite`, `wine` or `light` (Paper). **Preferences → Appearance** previews each one before you save. Preferences saved in the UI override these defaults per workspace.
 - `discussion_seconds` (30–86400) and `metadata_seconds` (60–86400): independent open-PR intervals. Set either to 0 to disable it. Existing manual-only workspaces (`refresh_minutes: 0`) inherit 0 for both unless explicitly configured. Set all three intervals to 0 for fully manual refresh.
 - `comment_layout`: `mixed`, `sidebar`, `inline`, `floating` or `markers`. `current_file_only`: `true` to start filtered to the current file. Choose defaults in **Startup & paths**. Saved workspace arrangements take precedence.
 - `continuous_changes`: `true` to start PR and Git comparisons in **All changes**. The default is `false` (**One file**).
@@ -200,12 +251,14 @@ dotnet build studio/PowerReviewer.Studio.slnx -c Release -warnaserror
 dotnet run --project studio/src/PowerReviewer.Studio -c Release --no-build
 python -m pip install playwright==1.58.0
 python tests/studio_contract.py --browser
+python tests/studio_workbench.py
 python tests/studio_annotations.py
 python tests/studio_navigation.py
 python tests/studio_activity.py
 python tests/studio_thread.py
 python tests/studio_attention.py
 python tests/studio_stream.py
+python tests/studio_changes.py
 python tests/studio_policy.py --browser
 pwsh -NoProfile -File tests/studio_publish.ps1
 pwsh -File studio/Publish.ps1 -SmokeTest
