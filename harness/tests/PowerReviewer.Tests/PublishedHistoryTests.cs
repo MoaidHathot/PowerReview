@@ -95,4 +95,31 @@ public sealed class PublishedHistoryTests : IReviewModule, IReviewStrategy, IDis
         var later = await publisher.HistoryAsync(header, next, s.Revision, default);
         Assert.False(Assert.Single(later.Findings).Feedback!.CanReopen);
     }
+
+    [Fact]
+    public async Task ADraftNobodySawDoesNotSettleWhatALaterReviewConfirms()
+    {
+        var config = new PowerReviewConfig { DataDir = _directory };
+        using var publisher = new PullRequestModule(config);
+        var key = new string('0', 32);
+        var url = "local://" + key;
+        var id = ReviewSession.ComputeId(ProviderType.Local, "local", "git", key, 0);
+        DraftOperation Draft(DraftAuthor author, bool outdated, DraftStatus status = DraftStatus.Draft) => new()
+        {
+            Author = author, Outdated = outdated, Status = status, FilePath = "x.cs", LineStart = 4, LineEnd = 4,
+            Body = $"{author} {(outdated ? "earlier" : "current")} {status}"
+        };
+        var s = new ReviewSession { Id = id, LocalReview = new("staged", null, null), Provider = new() { Type = ProviderType.Local, Repository = "orders" },
+            PullRequest = new() { Url = url }, Files = [new() { Path = "x.cs" }],
+            Iteration = new() { SourceCommit = new string('a', 40), TargetCommit = new string('b', 40), CommonCommit = new string('b', 40) },
+            DraftOperations = new()
+            {
+                ["old"] = Draft(DraftAuthor.Ai, true), ["approved"] = Draft(DraftAuthor.Ai, true, DraftStatus.Pending),
+                ["current"] = Draft(DraftAuthor.Ai, false), ["mine"] = Draft(DraftAuthor.User, true), ["sent"] = Draft(DraftAuthor.Ai, false, DraftStatus.Submitted)
+            } };
+        new SessionStore(config).Save(s);
+        var subject = new Subject(ReviewService.ComparisonId(s), "snapshot", "orders", "", [], [], new() { ["url"] = url, ["provider"] = nameof(ProviderType.Local) });
+        var seen = await publisher.DiscussionsAsync(subject, default);
+        Assert.Equal(["Ai current Draft", "User earlier Draft"], seen.Items.Select(f => f.Body).Order());
+    }
 }

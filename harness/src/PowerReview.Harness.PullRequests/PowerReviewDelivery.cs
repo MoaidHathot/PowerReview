@@ -40,7 +40,10 @@ public sealed partial class PullRequestModule
         }
         void IncludeDrafts(ReviewSession current)
         {
-            foreach (var (id, op) in current.DraftOperations.Where(p => p.Value.IsComment && p.Value.Status != DraftStatus.Submitted))
+            // An AI draft for an earlier version never reached the author, so it has settled
+            // nothing. A problem this review confirms again needs a draft on the current lines.
+            foreach (var (id, op) in current.DraftOperations.Where(p => p.Value.IsComment && p.Value.Status != DraftStatus.Submitted &&
+                !(p.Value.Outdated && p.Value.IsAiAuthored)))
                 items.Add(new($"draft:{current.Workspace}:{id}", new(op.FilePath, op.LineStart, op.LineEnd, op.Side),
                     op.Body ?? "", op.Outdated ? "outdated" : op.Status.ToString()));
         }
