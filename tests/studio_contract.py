@@ -283,6 +283,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 machine.get_by_text('Evidence',exact=True).click()
                 page.locator('.proof-card').first.wait_for()
                 page.get_by_text('Operations',exact=True).first.wait_for()
+                assert {i.get_attribute('data-line') for i in page.locator('.proof-card .cited i').all()}>={'6'},'The cited line is marked'
                 screen('evidence');page.get_by_title('Close dialog').click()
                 ask=machine.locator('.small.purple',has_text='Ask');assert ask.locator('.answers').inner_text()=='1';ask.click()
                 assert page.get_by_label('Responding agent').input_value()=='origin'

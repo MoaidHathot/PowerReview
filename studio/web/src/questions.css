@@ -60,9 +60,10 @@
   border-left: 1px solid var(--line);
 }
 .head-actions .asking {
-  height: 32px;
+  align-self: center;
+  height: 42px;
   margin-right: 8px;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 .asking .signoff-text {
   flex: 1;
@@ -142,7 +143,7 @@
   background: var(--ai);
   color: var(--on-colour);
 }
-.talk-strip[data-state='answered'] :is(b, .ai-text) {
+.talk-strip[data-state='answered'] :is(b, .go, .ai-text) {
   color: var(--on-colour);
 }
 .talk-strip[data-state='failed'] {
@@ -162,6 +163,9 @@
   margin-bottom: 7px;
 }
 /* The same beside the number in the text */
+.annotation-index:has(.asked) {
+  position: relative;
+}
 .asked {
   position: absolute;
   top: -4px;
@@ -260,6 +264,22 @@
 .talks time {
   color: inherit;
   font-size: inherit;
+}
+
+.ask-home h3 {
+  padding: 2px 2px 7px;
+  color: var(--mute);
+  font-size: 13px;
+  font-weight: 400;
+}
+.ask-home .talks {
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--rest);
 }
 
 /* The conversation itself */

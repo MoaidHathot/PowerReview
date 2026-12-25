@@ -9,8 +9,9 @@ namespace PowerReviewer.Studio;
 /// <param name="About">The pull request or document it belongs to.</param>
 /// <param name="Place">What the page needs to open it again: the passage, the version, the reply in focus.</param>
 /// <param name="Question">The last thing asked, shortened. Two conversations can be about the same line.</param>
+/// <param name="Open">Something is still unanswered. If nobody works on it, Studio ended without a chance to say so.</param>
 public sealed record Talk(string Url, string Topic, string Title, string About, DateTimeOffset At, int Answers = 0,
-    bool Unseen = false, string? Error = null, JsonElement? Place = null, string? Question = null);
+    bool Unseen = false, string? Error = null, JsonElement? Place = null, string? Question = null, bool Open = false);
 
 // Questions are answered in the background. Those in one conversation follow each other, because each can build
 // on the answer before it. Different conversations don't wait for one another.
@@ -29,16 +30,17 @@ public sealed partial class StudioDesk
         public DateTimeOffset? Started;
         /// <summary>The user ended it, so its end is no news.</summary>
         public volatile bool Ended;
-        public volatile string Step = "Getting the code ready";
+        public volatile string Step = "Getting ready";
         public bool In(string url, string topic) => Topic == topic && string.Equals(Url, url, StringComparison.OrdinalIgnoreCase);
     }
     private sealed record Pinned(ReviewRequest Request, ReviewerProfile Profile, string? Role, string Question, bool RequireCheck);
 
     private const int MostWaiting = 40;
+    private const string Closed = "Studio closed before this was answered.";
     private readonly Lock _asking = new();
     private readonly List<Turn> _turns = [];
     private readonly HashSet<string> _indexed = new(StringComparer.OrdinalIgnoreCase);
-    private bool _closing;
+    private bool _closing, _recovered;
     private bool Answering { get { lock (_asking) return _turns.Count > 0; } }
     private bool Discussing(string url) { lock (_asking) return _turns.Any(t => string.Equals(t.Url, url, StringComparison.OrdinalIgnoreCase)); }
 
@@ -73,7 +75,7 @@ public sealed partial class StudioDesk
             _turns.Add(turn);
             Note(url, topic, talk => (talk ?? new(url, topic, "", about, default)) with
             {
-                Title = args.Optional("title") ?? talk?.Title ?? "", About = about, At = DateTimeOffset.UtcNow, Unseen = false, Error = null, Question = Clip(text, 200),
+                Title = args.Optional("title") ?? talk?.Title ?? "", About = about, At = DateTimeOffset.UtcNow, Unseen = false, Error = null, Question = Clip(text, 200), Open = true,
                 Place = args.TryGetProperty("place", out var place) && place.ValueKind == JsonValueKind.Object ? place.Clone() : talk?.Place
             });
             PumpQuestions();
@@ -99,6 +101,7 @@ public sealed partial class StudioDesk
     private async Task AnswerAsync(Turn turn)
     {
         string? error = null;
+        var saved = false;
         var ct = turn.Stop.Token;
         try
         {
@@ -136,16 +139,20 @@ public sealed partial class StudioDesk
                     messages.Insert(asked + 1, reply);
                 }
             });
+            saved = true;
         }
         catch (OperationCanceledException) when (turn.Stop.IsCancellationRequested)
-        { error = _closing ? "Studio closed before this was answered." : "You stopped this answer."; }
+        { error = _closing ? Closed : "You stopped this answer."; }
         catch (Exception e) when (e is not OutOfMemoryException) { error = e is OperationCanceledException ? "The agent was interrupted. Check its connection and try again." : e.Message; }
-        Settle(turn, error);
+        // Whatever goes wrong while cleaning up, the answer is there.
+        Settle(turn, saved ? null : error);
         PumpQuestions();
     }
 
     private void Settle(Turn turn, string? error)
     {
+        bool more;
+        lock (_asking) more = _turns.Any(t => t != turn && t.In(turn.Url, turn.Topic));
         try
         {
             if (error != null)
@@ -155,7 +162,7 @@ public sealed partial class StudioDesk
                     if (asked >= 0) messages[asked] = messages[asked] with { Error = error };
                 });
             Note(turn.Url, turn.Topic, talk => talk == null ? null : talk with
-                { At = DateTimeOffset.UtcNow, Answers = talk.Answers + (error == null ? 1 : 0), Error = error, Unseen = !turn.Ended });
+                { At = DateTimeOffset.UtcNow, Answers = talk.Answers + (error == null ? 1 : 0), Error = error, Unseen = !turn.Ended, Open = more });
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { error ??= "The answer couldn't be saved. " + e.Message; }
         finally
@@ -323,21 +330,39 @@ public sealed partial class StudioDesk
     /// <summary>Stops one answer, or takes back a question that is still waiting. Without an ID, all of this conversation.</summary>
     private object StopAsking(string url, string topic, string? id)
     {
-        Turn[] waiting;
+        Turn[] chosen, waiting;
         lock (_asking)
         {
-            var chosen = _turns.Where(t => t.In(url, topic) && (id == null || t.Id == id)).ToArray();
-            foreach (var turn in chosen.Where(t => t.Started != null))
-            {
-                turn.Ended = true;
-                turn.Stop.Cancel();
-            }
+            chosen = _turns.Where(t => t.In(url, topic) && (id == null || t.Id == id)).ToArray();
             waiting = chosen.Where(t => t.Started == null).ToArray();
-            foreach (var turn in waiting) { _turns.Remove(turn); turn.Stop.Cancel(); }
+            foreach (var turn in waiting) _turns.Remove(turn);
+            foreach (var turn in chosen) turn.Ended = true;
         }
-        if (waiting.Length > 0) _files.Converse(url, topic, messages => messages.RemoveAll(m => waiting.Any(t => t.Id == m.Id)));
+        if (waiting.Length > 0) TakeBack(url, topic, waiting);
+        // An answer can end right here, on this thread, and make room for the next question.
+        foreach (var turn in chosen) turn.Stop.Cancel();
         foreach (var turn in waiting) turn.Done.TrySetResult("You took this question back.");
         return Conversation(url, topic);
+    }
+
+    private void TakeBack(string url, string topic, Turn[] questions)
+    {
+        Message[] left = [];
+        _files.Converse(url, topic, messages =>
+        {
+            messages.RemoveAll(m => questions.Any(t => t.Id == m.Id));
+            left = messages.ToArray();
+        });
+        bool more;
+        lock (_asking) more = _turns.Any(t => t.In(url, topic));
+        _files.Change<Dictionary<string, Talk>>("conversations", [], talks =>
+        {
+            var key = StudioFiles.ChatKey(url, topic);
+            // Without a word in it, there is no conversation.
+            if (left.Length == 0) talks.Remove(key);
+            else if (talks.TryGetValue(key, out var talk))
+                talks[key] = talk with { Open = more, Question = left.LastOrDefault(m => m.Speaker == "You") is { } last ? Clip(last.Text, 200) : null };
+        });
     }
 
     private void Note(string url, string topic, Func<Talk?, Talk?> change) => _files.Change<Dictionary<string, Talk>>("conversations", [], talks =>
@@ -355,20 +380,42 @@ public sealed partial class StudioDesk
     /// <summary>The conversations of these reviews, and any other that is being answered or has something new.</summary>
     private object Questions(string[] urls)
     {
+        MarkInterrupted();
         foreach (var url in urls) IndexConversations(url);
-        Turn[] turns;
+        (Turn Turn, DateTimeOffset? Started, string Step)[] turns;
         // An answer leaves this list right after it is saved. Look here first, so it can't be missing from both.
-        lock (_asking) turns = _turns.ToArray();
+        lock (_asking) turns = _turns.Select(t => (t, t.Started, t.Step)).ToArray();
         return _files.Read<Dictionary<string, Talk>>("conversations", []).Values
-            .Select(talk => (talk, mine: turns.Where(t => t.In(talk.Url, talk.Topic)).ToArray()))
+            .Select(talk => (talk, mine: turns.Where(t => t.Turn.In(talk.Url, talk.Topic)).ToArray()))
             .Where(row => row.talk.Unseen || row.mine.Length > 0 || urls.Contains(row.talk.Url, StringComparer.OrdinalIgnoreCase))
             .Select(row =>
             {
-                var now = row.mine.FirstOrDefault(t => t.Started != null) ?? row.mine.FirstOrDefault();
-                return new { row.talk.Url, row.talk.Topic, row.talk.Title, row.talk.About, row.talk.At, row.talk.Answers, row.talk.Unseen, row.talk.Error, row.talk.Place,
-                    state = now == null ? null : now.Started != null ? "working" : "waiting", question = now == null ? row.talk.Question : Clip(now.Text, 200),
-                    step = now?.Started == null ? null : now.Step, started = now?.Started, waiting = row.mine.Count(t => t.Started == null) };
+                var (talk, mine) = row;
+                var now = mine.OrderBy(t => t.Started == null).FirstOrDefault();
+                return new { talk.Url, talk.Topic, talk.Title, talk.About, talk.At, talk.Answers, talk.Unseen, talk.Error, talk.Place,
+                    state = now.Turn == null ? null : now.Started != null ? "working" : "waiting",
+                    question = now.Turn == null ? talk.Question : Clip(now.Turn.Text, 200),
+                    step = now.Started == null ? null : now.Step, now.Started, waiting = mine.Count(t => t.Started == null) };
             }).ToArray();
+    }
+
+    // After a crash or a forced restart, nobody was left to write down that a question stayed without an answer.
+    private void MarkInterrupted()
+    {
+        lock (_asking)
+        {
+            if (_recovered) return;
+            _recovered = true;
+        }
+        foreach (var talk in _files.Read<Dictionary<string, Talk>>("conversations", []).Values.Where(t => t.Open).ToArray())
+        {
+            lock (_asking) if (_turns.Any(t => t.In(talk.Url, talk.Topic))) continue;
+            _files.Converse(talk.Url, talk.Topic, messages =>
+            {
+                for (int i = messages.Count - 1; i >= 0 && messages[i] is { Speaker: "You", Error: null }; i--) messages[i] = messages[i] with { Error = Closed };
+            });
+            Note(talk.Url, talk.Topic, t => t == null ? null : t with { Open = false, Error = Closed, Unseen = true });
+        }
     }
 
     // Conversations from before this list existed are found by what they can be about.
@@ -396,10 +443,10 @@ public sealed partial class StudioDesk
         lock (_asking)
         {
             _closing = true;
-            foreach (var turn in _turns) turn.Stop.Cancel();
             open = _turns.ToArray();
         }
+        foreach (var turn in open) turn.Stop.Cancel();
         await Task.WhenAll(open.Select(t => t.Work).OfType<Task>());
-        foreach (var turn in open.Where(t => t.Work == null)) Settle(turn, "Studio closed before this was answered.");
+        foreach (var turn in open.Where(t => t.Work == null)) Settle(turn, Closed);
     }
 }

@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace PowerReview.Harness;
 
@@ -11,11 +12,15 @@ public sealed record Measurement(string Variant, string Version, int ExitCode, l
     /// <summary>Reads the same from the output, also for trials recorded before this was noted.</summary>
     public static string? ProblemOf(int exitCode, string output)
     {
-        bool Says(params string[] words) => words.Any(word => output.Contains(word, StringComparison.Ordinal));
         if (exitCode == 0) return null;
-        if (Says("error NU1", "ModuleNotFoundError:", "ERR_MODULE_NOT_FOUND", "CommandNotFoundException: The specified module")) return "packages";
+        // PowerShell breaks its messages into lines anywhere. Version 7 also draws a bar in front of each.
+        var text = Regex.Replace(output, @"[\s|]+", " ");
+        bool Says(params string[] words) => words.Any(word => text.Contains(word, StringComparison.Ordinal));
+        if (Says("error NU1", "ModuleNotFoundError:", "ERR_MODULE_NOT_FOUND", "no valid module file was found in any module directory")) return "packages";
         if (Says("The build failed. Fix the build errors and run again.")) return "build";
-        return Says("ParserError:", "SyntaxError:", "IndentationError:", ": ParserError: (:)") ? "syntax" : null;
+        // Python and Node report the same error for text a running program reads. Then it can be the very thing it tests.
+        bool running = Says("Traceback (most recent call last)") || Regex.IsMatch(text, @"\bat (?:[^()]*\()?(?!node:)[^\s()]+:\d+:\d+");
+        return Says("ParserError:") || Says("SyntaxError:", "IndentationError:", "TabError:") && !running ? "syntax" : null;
     }
 }
 public sealed record ExperimentResult(string Hypothesis, string Environment, Measurement[] Measurements, string? ArtifactId = null);

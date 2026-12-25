@@ -118,6 +118,10 @@ def background(c):
         return {t: (v['state'], v['waiting']) for t, v in c.talks().items()}
     c.until(lambda: states().get('review') == ('working', 0), states())
     assert states() == {'thread:12': ('working', 1), 'thread:13': ('working', 0), 'review': ('working', 0), 'source:selection': ('waiting', 1)}, (states(), c.talk('thread:12'))
+    # Taken back before anybody answered, a conversation never was.
+    c.ask('source:gone', 'Hold never: on second thought')
+    assert states()['source:gone'] == ('waiting', 1)
+    assert not c.desk.request('stop', url=c.url, topic='source:gone')['messages'] and 'source:gone' not in c.talks(c.url)
     # The first answer frees its place for the question behind it, which hears that answer.
     c.gate('one')
     c.until(lambda: len(c.talk('thread:12')['messages']) == 3, 'first answer')
@@ -159,12 +163,35 @@ def lifecycle(c):
     c.until(lambda: not c.talk('thread:14')['turns'], 'stop')
     assert c.talk('thread:14')['messages'][-1]['error'] == 'You stopped this answer.' and not c.talks(c.url)['thread:14']['unseen']
 
+    # Stopping a whole conversation doesn't start its next question instead.
+    for n in range(3):
+        c.ask('thread:14', f'Hold never: all of them {n}')
+    c.until(lambda: c.talk('thread:14')['turns'][0]['started'], 'start')
+    c.desk.request('stop', url=c.url, topic='thread:14')
+    c.until(lambda: not c.talk('thread:14')['turns'], 'stop all')
+    said = c.talk('thread:14')['messages']
+    assert said[-1]['text'].endswith('all of them 0') and said[-1]['error'] == 'You stopped this answer.' and c.talks(c.url)['thread:14']['question'].endswith('all of them 0')
+
     c.ask('review', 'Hold never: when Studio closes')
     c.ask('review', 'Hold never: still in line')
     c.until(lambda: c.talk('review')['turns'][0]['started'], 'start')
     c.restart()
     assert [m['error'] for m in c.talk('review')['messages'][-2:]] == ['Studio closed before this was answered.'] * 2
     assert c.talks()['review']['unseen'] and not c.talk('review')['responding']
+    # A crash can't write that down. The next start does.
+    c.desk.request('conversation_seen', url=c.url, topic='review')
+    c.ask('thread:14', 'Hold never: when the power fails')
+    c.ask('thread:14', 'Hold never: right behind it')
+    c.until(lambda: c.talk('thread:14')['turns'][0]['started'], 'start')
+    c.desk.proc.kill()
+    c.desk.proc.wait()
+    c.desk = Desk(c.env)
+    lost = c.talks()['thread:14']
+    assert lost['unseen'] and lost['error'] == 'Studio closed before this was answered.' and lost['state'] is None, lost
+    assert [m['error'] for m in c.talk('thread:14')['messages'][-3:]] == ['You stopped this answer.'] + ['Studio closed before this was answered.'] * 2
+    c.desk.request('conversation_seen', url=c.url, topic='thread:14')
+    c.restart()
+    assert 'thread:14' not in c.talks(), 'It says so once'
 
 
 def pinned(c):
@@ -363,6 +390,23 @@ def reading(c):
         assert page.evaluate("[...CSS.highlights.get('snippet-match')].map(r=>r.toString())") == ['stock1'] * 11
         screen('evidence-search')
         close()
+
+        # Whoever reads back isn't pulled away when an answer arrives. Asking leads to the end again.
+        said, box = page.locator('.conversation'), page.locator('.prompt textarea')
+        box.fill('Hold ui-four: while I read back')
+        box.press('Enter')
+        page.locator('.message.pending').wait_for()
+        said.evaluate('e=>{e.scrollTop=0}')
+        page.wait_for_timeout(200)
+        c.gate('ui-four')
+        page.locator('.message', has_text='Answer ui-four').wait_for(timeout=20000)
+        page.wait_for_timeout(300)
+        assert said.evaluate('e=>e.scrollTop') < 5
+        box.fill('Anything: and now')
+        box.press('Enter')
+        page.locator('.message', has_text='Noted.').last.wait_for(timeout=20000)
+        page.wait_for_timeout(300)
+        assert said.evaluate('e=>e.scrollHeight-e.clientHeight-e.scrollTop') < 5
         page.get_by_title('Close PR view').click()
     browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
 
@@ -497,6 +541,57 @@ def material(c):
     browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
 
 
+def passage(c):
+    """A question about selected text has no comment to come back to. The header and the Ask tab lead to it."""
+    note = c.root / 'Notes.md'
+    note.write_text('# Checkout policy\n\nThe stock is read once per order.\n\n- First reason\n- Second reason\n')
+    c.desk.request('document', path=str(note))
+
+    def scenario(page, click, screen):
+        def ask(place, question):
+            page.locator('.preview-pane li', has_text=place).evaluate('''el=>{const r=document.createRange();r.selectNodeContents(el);const s=window.getSelection();
+                s.removeAllRanges();s.addRange(r);el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))}''')
+            page.get_by_role('button', name='Ask', exact=True).first.click()
+            page.locator('.chat-focus blockquote', has_text=place).wait_for()
+            page.locator('.prompt textarea').fill(question)
+            page.locator('.prompt textarea').press('Enter')
+            page.locator('.message.me', has_text=question).wait_for()
+            page.get_by_title('Back to discussions').click()
+        click('Local files')
+        page.locator('.subject', has_text='Notes').first.click()
+        page.locator('.preview-pane h1').wait_for()
+        ask('First reason', 'Hold first-reason: still true?')
+        ask('Second reason', 'Hold second-reason: and this one?')
+        chip = page.locator('.head-actions .asking')
+        chip.get_by_text('Answering 2 questions', exact=True).wait_for()
+        clipped = chip.locator('.signoff-text').evaluate("e=>{const b=e.closest('button').getBoundingClientRect(),r=e.getBoundingClientRect();return r.top<b.top||r.bottom>b.bottom}")
+        assert not clipped, 'Both lines fit'
+        screen('document-asking')
+        page.get_by_label('Ask PowerReviewer').click()
+        home = page.locator('.ask-home')
+        home.locator('.talk').nth(1).wait_for()
+        assert 'Notes.md L5' in home.inner_text() and 'Notes.md L6' in home.inner_text() and not page.locator('.switcher').count()
+        screen('ask-home')
+        c.gate('second-reason')
+        home.locator('[data-state=answered]', has_text='and this one?').wait_for(timeout=20000)
+        home.locator('.talk', has_text='and this one?').click()
+        page.locator('.chat-focus blockquote', has_text='Second reason').wait_for()
+        page.locator('.message', has_text='Answer second-reason').wait_for()
+        # A question about everything belongs to the same place, and the others stay one click away.
+        page.get_by_title('Back to discussions').click()
+        page.get_by_label('Ask PowerReviewer').click()
+        page.locator('.prompt textarea').fill('Anything: about the whole document')
+        page.locator('.prompt textarea').press('Enter')
+        page.locator('.message', has_text='Noted.').wait_for(timeout=20000)
+        assert not home.count() and page.locator('.switcher').inner_text().strip() == '2 others'
+        c.gate('first-reason')
+        chip.get_by_text('New answer', exact=True).wait_for(timeout=20000)
+        chip.click()
+        page.locator('.message', has_text='Answer first-reason').wait_for()
+        page.get_by_title('Close PR view').click()
+    browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
+
+
 def main():
     CAPTURES.mkdir(parents=True, exist_ok=True)
     temp = Path(os.environ.get('LOCALAPPDATA', '')) / 'Temp/opencode'
@@ -531,8 +626,8 @@ def main():
         only = [name for name in sys.argv[1:] if not name.startswith('-')]
         case = Case(root, env, work, url, local)
         try:
-            for part in (background, lifecycle, checks, reading, material, pinned):
-                if only and part.__name__ not in only or part in (reading, material) and '--browser' not in sys.argv:
+            for part in (background, lifecycle, checks, reading, material, passage, pinned):
+                if only and part.__name__ not in only or part in (reading, material, passage) and '--browser' not in sys.argv:
                     continue
                 part(case)
                 print('  passed:', part.__name__, flush=True)

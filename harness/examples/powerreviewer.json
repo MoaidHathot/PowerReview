@@ -25,6 +25,7 @@
     "standard": {
       "strategy": { "planning": "adaptive", "depth": "automatic", "minimum_severity": "medium" },
       "csharp_experiments": true,
+      "check_languages": ["csharp", "powershell", "python", "javascript"],
       "budget": { "seconds": 7200, "agent_seconds": 2400, "parallelism": 3 }
     },
     "orders": {

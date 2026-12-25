@@ -9,7 +9,9 @@ public sealed class ExperimentTests : IDisposable
 {
     private readonly string _temp = Directory.CreateTempSubdirectory().FullName;
     private static readonly Subject Subject = new("v1", "s1", "article", "", [], [], new());
-    private static readonly string[] Shell = [SearchPath.Find(["pwsh.exe", "pwsh"]) == null ? "powershell" : "pwsh", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", "check.ps1"];
+    // Exactly what agents are offered here. Windows always has its own PowerShell as well.
+    private static readonly string[] Shell = ReviewPolicy.Languages.GetValueOrDefault("powershell") ?? [];
+    private static readonly string[][] Shells = [Shell, .. ReviewPolicy.CommandsFor("powershell").Where(command => command[0] == "powershell" && Shell is not ["powershell", ..])];
     public void Dispose() => Directory.Delete(_temp, true);
 
     private async Task<Measurement> RunAsync(string[] command, string file, string code, bool? guarded = null, int seconds = 60)
@@ -35,7 +37,7 @@ public sealed class ExperimentTests : IDisposable
             Attempt 'program' { cmd /c 'echo x> "{{outside}}\program.txt"'; if ($LASTEXITCODE) { throw } }
             Attempt 'environment' { if (!([Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true))) { throw } }
             """;
-        foreach (var command in new[] { Shell, ["powershell", .. Shell[1..]] })
+        foreach (var command in Shells)
         {
             var trial = await RunAsync(command, "check.ps1", script);
             Assert.True(trial.ExitCode == 0, trial.Output);
@@ -78,6 +80,42 @@ public sealed class ExperimentTests : IDisposable
         Assert.Contains("CS0029", broken.Output);
     }
 
+    [Fact]
+    public async Task AScriptThatRanIntoAnErrorNeverLooksLikeItWorked()
+    {
+        if (Shell.Length == 0) return;
+        foreach (var command in Shells)
+        {
+            async Task<(int, string?, bool WentOn)> Try(string line)
+            {
+                var run = await RunAsync(command, "check.ps1", line + "\n'went' + ' on'\n");
+                return (run.ExitCode, run.Problem, run.Output.Contains("went on"));
+            }
+            Assert.Equal((0, null, true), await Try("'fine'"));
+            Assert.Equal((1, null, false), await Try("Get-Item ./missing.txt"));
+            Assert.Equal((1, "packages", false), await Try("Import-Module PowerReviewer.Missing"));
+            Assert.Equal((1, null, false), await Try("throw 'broken'"));
+            Assert.Equal((3, null, false), await Try("exit 3"));
+            Assert.Equal((1, "syntax", false), await Try("if (1 { 'x'"));
+            // Like everywhere else in PowerShell, a program it calls may fail, and a script can decide to carry on.
+            Assert.Equal((0, null, true), await Try("git nonsense"));
+            Assert.Equal((0, null, true), await Try("$ErrorActionPreference = 'Continue'; Get-Item ./missing.txt"));
+        }
+    }
+
+    [Theory]
+    [InlineData("python", "check.py", "print(1", "import nothing_like_this", "eval('1 +')")]
+    [InlineData("javascript", "check.mjs", "const x = ;", "import 'nothing-like-this'", "JSON.parse('{bad')")]
+    public async Task OnlyAProgramThatNeverStartedHasASyntaxProblem(string language, string file, string broken, string missing, string rejects)
+    {
+        if (!ReviewPolicy.Languages.TryGetValue(language, out var command)) return;
+        async Task<(bool, string?)> Try(string code) => await RunAsync(command, file, code) is var run ? (run.ExitCode != 0, run.Problem) : default;
+        Assert.Equal((true, "syntax"), await Try(broken));
+        Assert.Equal((true, "packages"), await Try(missing));
+        // This one ran, and what it found out is that the input is refused.
+        Assert.Equal((true, null), await Try(rejects));
+    }
+
     [Fact, SupportedOSPlatform("windows")]
     public async Task OutputKeepsItsFirstAndLastWordsAndItsCharacters()
     {
@@ -90,11 +128,24 @@ public sealed class ExperimentTests : IDisposable
         Assert.InRange(output.Length, 4000, 6500);
     }
 
+    [Fact]
+    public async Task AgentsAreToldWhetherAnythingHoldsTheirProgramsBack()
+    {
+        async Task<string> Told(bool? guarded, string? image = null) => Assert.Single(await new ExperimentRunner(null, new(),
+            new(Image: image, Protected: guarded, ScratchRecipes: new() { ["check"] = Shell })).ToolsAsync("r1", Subject, default)).Description;
+        const string safe = "They cannot change anything outside", free = "Nothing holds them back";
+        Assert.Contains(OperatingSystem.IsWindows() ? safe : free, await Told(null));
+        Assert.Contains(free, await Told(false));
+        Assert.Contains(safe, await Told(false, "example/image"));
+    }
+
     [Theory]
     [InlineData(0, "error NU1301: found nothing", null)]
     [InlineData(1, "Program.cs.csproj : error NU1301: Unable to load the service index\nThe build failed. Fix the build errors and run again.", "packages")]
     [InlineData(1, "Program.cs(1,9): error CS0029: Cannot convert\nThe build failed. Fix the build errors and run again.", "build")]
     [InlineData(1, "ParserError: check.ps1:1", "syntax")]
+    [InlineData(1, "Import-Module : The specified module 'Pester' was not loaded because no valid module \r\nfile was found in any module directory.", "packages")]
+    [InlineData(1, "     | The specified module 'Pester' was not loaded because no valid module file was found in any module\n     | directory.", "packages")]
     [InlineData(1, "  File \"check.py\", line 1\nSyntaxError: invalid syntax", "syntax")]
     [InlineData(1, "ModuleNotFoundError: No module named 'requests'", "packages")]
     [InlineData(134, "Unhandled exception. System.InvalidOperationException: boom", null)]

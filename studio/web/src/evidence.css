@@ -45,6 +45,10 @@ dialog:has(.proof) {
   color: var(--ink);
   text-align: left;
 }
+.proof-title > svg {
+  width: 16px;
+  height: 16px;
+}
 .proof-title b {
   flex: 0 1 auto;
   font-size: 14.5px;

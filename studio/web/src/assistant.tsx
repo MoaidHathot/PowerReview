@@ -148,18 +148,23 @@ export function Assistant({
       questions.read()
     }
   }, [url, topic])
+  /** The reader is at the end and wants to stay there. */
+  const atEnd = useRef(true)
   useLayoutEffect(() => {
     const node = scroller.current
     if (!node) return
-    let pinned = true
+    let last = node.scrollTop
     const follow = () => {
-      if (pinned) node.scrollTop = node.scrollHeight
+      if (atEnd.current) node.scrollTop = node.scrollHeight
     }
     const scroll = () => {
-      pinned = node.scrollHeight - node.clientHeight - node.scrollTop < 5
+      // Text that is still being rendered moves the end away. Only scrolling back means leaving it.
+      if (node.scrollHeight - node.clientHeight - node.scrollTop < 5) atEnd.current = true
+      else if (node.scrollTop < last) atEnd.current = false
+      last = node.scrollTop
     }
     // Markdown and evidence receipts finish rendering after a turn arrives.
-    // Keep the latest answer visible until the reader scrolls back.
+    // Keep the latest answer visible, unless the reader is looking at an earlier one.
     follow()
     const observer = new ResizeObserver(follow)
     observer.observe(node)
@@ -174,6 +179,7 @@ export function Assistant({
     const question = (again?.text ?? input).trim()
     if (!question || sending || missing || codeChanged) return
     send(true)
+    if (!again) atEnd.current = true
     try {
       set(
         await api<Conversation>('ask', {
@@ -291,6 +297,8 @@ export function Assistant({
   }
   const rest = others.filter((t) => t.topic !== topic),
     news = rest.filter((t) => t.state || t.unseen).length
+  // Without a conversation about the whole review, this is where all the others are found.
+  const home = topic === 'review' && !!conversation && !messages.length && !!rest.length
   return (
     <div className="assistant">
       <div className="section-heading">
@@ -299,7 +307,7 @@ export function Assistant({
         </button>
         <b>Private conversation</b>
         <span className="grow" />
-        {!!rest.length && (
+        {!!rest.length && !home && (
           <button
             ref={switcher}
             className="text-btn switcher"
@@ -424,6 +432,11 @@ export function Assistant({
                 </button>
               ))}
           </div>
+        ) : home ? (
+          <section className="ask-home">
+            <h3>Your conversations here</h3>
+            <TalkList talks={rest} name={name} refresh={questions.refresh} open={converse} />
+          </section>
         ) : (
           !messages.length && (
             <Empty icon={Sparkles} title="A second pair of eyes.">

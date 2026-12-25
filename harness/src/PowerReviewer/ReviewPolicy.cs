@@ -29,7 +29,9 @@ public static class ReviewPolicy
         ["python"] = [[OperatingSystem.IsWindows() ? "python" : "python3", "check.py"]],
         ["javascript"] = [["node", "check.mjs"]]
     };
-    private static string[] Script(string shell, params string[] options) => [shell, "-NoProfile", "-NonInteractive", .. options, "-File", "check.ps1"];
+    // A script goes on after an error and ends as if all was well. A check has to stop there, unless it says otherwise itself.
+    private static string[] Script(string shell, params string[] options) => [shell, "-NoProfile", "-NonInteractive", .. options,
+        "-Command", "$ErrorActionPreference = 'Stop'; . ./check.ps1; if (!$?) { exit $LASTEXITCODE }"];
     private static readonly Lazy<Dictionary<string,string[]>> Installed = new(() => Commands
         .Select(p => (p.Key, Command: p.Value.FirstOrDefault(command => Has(command[0])))).Where(p => p.Command != null).ToDictionary(p => p.Key, p => p.Command!));
     /// <summary>The languages found here, each with the command that runs it.</summary>

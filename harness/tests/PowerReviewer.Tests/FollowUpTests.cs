@@ -102,9 +102,11 @@ public sealed class FollowUpTests : IAgentRuntime, IReviewHistorySource, IReview
         _stuck = true;
         for (int i = 0; i < 20; i++) Add($"issue {i}", i + 1);
         if (discussions) _threads = [new(7, new("Orders.cs", 3, 3, "right"), 1, "Active", true, "v", [new(1, "Me", true, "Check the unit.", "", false)], false)];
+        // A tenth of this is all the report gets, so leave room for a busy computer.
+        var limit = TimeSpan.FromSeconds(9);
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var (report, run) = await Review(new(Seconds: 5));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"Finished after {clock.Elapsed}");
+        var (report, run) = await Review(new(Seconds: (int)limit.TotalSeconds));
+        Assert.True(clock.Elapsed < limit, $"Finished after {clock.Elapsed}");
         Assert.Equal(FindingState.Confirmed, Assert.Single(report.Findings).State);
         Assert.Equal("draft:f1", Assert.Single(report.Receipt!.DraftIds));
         Assert.Contains(report.Limitations, l => l.StartsWith("followup: 20 of 20 earlier findings not rechecked. Time limit"));

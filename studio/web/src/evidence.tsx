@@ -313,7 +313,7 @@ export function outcomeOf(trial: Pick<Trial, 'succeeded' | 'problem'>) {
       ? [
           'Couldn’t run',
           'wait',
-          'A package it needs couldn’t be downloaded, so it never started. This says nothing about the claim.',
+          'A package it needs isn’t available here, so it never started. This says nothing about the claim.',
         ]
       : trial.problem === 'build'
         ? ['Didn’t compile', 'wait', 'The program has an error, so the claim wasn’t tested.']
@@ -336,17 +336,15 @@ export function outcomeOf(trial: Pick<Trial, 'succeeded' | 'problem'>) {
                 : ['See its output', '', '']
   return { word, tone, why }
 }
-// Until 0.12.1 the reason wasn't recorded. The output still tells.
+// Until 0.12.1 the reason wasn't recorded, and all checks were C#. What .NET printed still tells.
 function problemOf(m: any): string {
   if (m.problem || m.exit_code === 0) return m.problem || ''
-  const said = (...words: string[]) => words.some((w) => String(m.output).includes(w))
-  return said('error NU1', 'ModuleNotFoundError:', 'ERR_MODULE_NOT_FOUND')
+  const text = String(m.output)
+  return text.includes('error NU1')
     ? 'packages'
-    : said('The build failed. Fix the build errors and run again.')
+    : text.includes('The build failed. Fix the build errors and run again.')
       ? 'build'
-      : said('ParserError:', 'SyntaxError:', 'IndentationError:')
-        ? 'syntax'
-        : ''
+      : ''
 }
 
 /** What a program printed. Build tools repeat themselves, so the same complaint shows once. */
@@ -814,34 +812,36 @@ export function ProofDialog({ url, item, close }: { url: string; item: Proof; cl
               </p>
             </>
           )}
-          {value.parts?.map((p: any) => (
-            <article key={p.id} className="proof-card open">
-              <header>
-                <span className="proof-title">
-                  <FileCode />
-                  <b>
-                    {nameOf(p.location.resource)} {p.location.start}–{p.location.end}
-                  </b>
-                  <small className="crop">{folder(p.location.resource)}</small>
-                </span>
-              </header>
-              <div className="proof-body">
-                {[
-                  item.locator,
-                  ...(value.issue?.concern?.citations ?? [])
-                    .filter((c: any) => c.evidence === p.id)
-                    .map((c: any) => [c.label, c.locator].filter(Boolean).join(' · ')),
-                ]
-                  .filter(Boolean)
-                  .map((cited: string, j: number) => (
-                    <p className="locator" key={j}>
-                      Cited: {cited}
-                    </p>
-                  ))}
-                <Source text={p.text} file={p.location.resource} cited={citedLines(item.locator)} />
-              </div>
-            </article>
-          ))}
+          {value.parts?.map((p: any) => {
+            const cited: any[] = (value.issue?.concern?.citations ?? []).filter((c: any) => c.evidence === p.id)
+            return (
+              <article key={p.id} className="proof-card open">
+                <header>
+                  <span className="proof-title">
+                    <FileCode />
+                    <b>
+                      {nameOf(p.location.resource)} {p.location.start}–{p.location.end}
+                    </b>
+                    <small className="crop">{folder(p.location.resource)}</small>
+                  </span>
+                </header>
+                <div className="proof-body">
+                  {[item.locator, ...cited.map((c) => [c.label, c.locator].filter(Boolean).join(' · '))]
+                    .filter(Boolean)
+                    .map((where, j) => (
+                      <p className="locator" key={j}>
+                        Cited: {where}
+                      </p>
+                    ))}
+                  <Source
+                    text={p.text}
+                    file={p.location.resource}
+                    cited={[item.locator, ...cited.map((c) => c.locator)].map(citedLines).find(Boolean)}
+                  />
+                </div>
+              </article>
+            )
+          })}
           {value.issue?.concern?.exhibits?.map((v: any, i: number) => <Exhibit key={i} data={v} />)}
           {value.evidence?.map((e: any, i: number) => (
             <EvidenceEntry

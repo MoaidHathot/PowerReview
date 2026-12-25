@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Preferences** show the running version. From a local checkout with the published 0.12.1 payload, close any previous Studio window and run:
+The title bar and **Preferences** show the running version. From a local checkout with the published 0.13.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.12.1\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.13.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -131,7 +131,7 @@ Studio checks saved citations against the pinned source when an older assessment
 - **Find** with **Ctrl+F** or the magnifier. Select Source, Original or Rendered, use Enter/Shift+Enter to move through matches, and Esc to close. Rendered search works across inline formatting.
 - **My comments** includes your published comments and replies and personal drafts in any state. **My threads** is for threads you started. Use the external-link icon next to a published comment or reply to open its Azure discussion.
 - **Written on v4** means the source position is from another iteration and Studio cannot confirm a matching position here. It says nothing about the validity of the comment or the presence of unread replies. **Read it on v4** shows the original lines. **Fixed**, **Active**, and other thread statuses reflect the last Azure sync. Open the PowerReviewer disclosure on the card to see the latest matching assessment for the thread; **Thread changed** identifies an earlier exchange.
-- **Ask about thread** includes the opening concern, replies, current status and selected code version. Expand **Review context & choose focus** to inspect the transcript and focus one reply, or use **Ask about reply** directly. A long exchange may be abbreviated; the opening, focused message and newest reply take priority. Suggested questions fill the input for editing. Sending a question starts a private conversation.
+- **Ask about thread** includes the opening concern, replies, current status and selected code version. Expand **Review context & choose focus** to inspect the transcript and focus one reply, or use **Ask about reply** directly. A long exchange may be abbreviated; the opening, focused message and newest reply take priority. Suggested questions fill the input for editing. Sending a question starts a private conversation, [answered in the background](#asking-questions).
 - **Mention someone** by typing `@` and choosing a PR participant. For other people, type two or more characters and click **Search organization** (Azure DevOps Services, with directory read access). Use the arrow keys and Enter or Tab. A selected name is stored as Azure's `@<identity-id>` and displayed by name. Unresolved identities show their identifier on hover.
 - **Find the words a comment is about**: point at a card and a line runs from it to the text. If the text is out of view, the line ends in a marker that says whether it's above, below or in another file, and the file lights up in the list. Pointing at the text highlights its card in return.
 - **Read a thread in the text**: click its number to open the discussion right below its line, and click again to put it back in the panel. **Show in the text** on a card does the same. Raw and rendered text both show it, and what you type in one appears in the other. This works in every comment layout and leaves the panel as it is.
@@ -236,11 +236,40 @@ Click **Resume / retry…** in the PR or in **AI reviews**. Studio checks the wo
 - Each resume starts a fresh clock. Expand **New time allowance** to adjust both deadlines. Time spent waiting between attempts is excluded. Agent, tool and experiment limits remain cumulative across the run. You can raise `budget` limits, including `parallelism`, in `powerreviewer.json` after a timeout and still resume: the run keeps its original call allowances and uses the new times and parallelism. Changing the model, prompts or research sources requires a new review.
 - **Retry with settings** opens a new review prefilled with the previous choices. **Start fresh** opens a new review with your current defaults. Use these if the PR changed, no work was saved, or you want to switch models. A resume never silently switches to a fresh run.
 
-Open **Agent** to select a run, inspect findings and evidence, and rate individual findings. To revisit a pre-existing evaluation, select its workspace, then **Review history → PR → Agent**. **Evidence** shows the relevant source passages, links and locators, tool results, screenshots, recorded experiments and any supplied tables or bar charts. A recording timestamp or page heading is shown when an exact deep link isn't available.
+Open **Agent** to select a run, inspect findings and evidence, and rate individual findings. To revisit a pre-existing evaluation, select its workspace, then **Review history → PR → Agent**. 
 
-Use **Ask PowerReviewer**, **Ask** on a comment, or **Ask** on selected text. Each has a private conversation. Try “Check this against the caller, then ask the tests specialist for an independent opinion” or “Rewrite this as a short question without dropping the failure case.” For a PowerReviewer finding or linked draft, **Original** uses its captured subject and originating role in a new assignment. External authors without a matching PowerReviewer run can be discussed with a configured agent. Preview a proposed rewrite and apply it explicitly. The conversation itself is never a public Azure reply. A question that got no answer, because something failed or you stopped it, keeps a **Try again** button.
+**Evidence** shows each thing an agent looked at as what it is: code with line numbers, opened at the cited lines; changed lines as a diff; search results by file; documentation as text; tables, pictures and frames from recordings; other data as readable, foldable JSON; and [checks](#checks) with their program and output. **{ }** switches to the record behind it. A recording timestamp or page heading is shown when an exact deep link isn't available.
 
-**C# checks** are available automatically with the .NET 10+ SDK. Reviewers can test a claim when a measurement could change the outcome. Ask offers **C# · Auto**, **Test with C#** for the next question, or **C# · Off**. A recorded trial links to its evidence, even if the answer omits a citation. A requested trial without a recorded experiment is labeled explicitly. PowerReview's configured `test_command` can also be used with a local Git snapshot. **Local experiments run as your Windows user in a temporary directory, not a sandbox.** Disable them in **Preferences → Workspace**. Configured containers retain their own recipes and role restrictions.
+### Asking questions
+
+Use **Ask PowerReviewer**, **Ask** on a comment, or **Ask** on selected text. Each has a private conversation that is never posted to Azure. Try “Check this against the caller, then ask the tests specialist for an independent opinion” or “Rewrite this as a short question without dropping the failure case.” For a PowerReviewer finding or linked draft, **Original** uses its captured subject and originating role in a new assignment. External authors without a matching PowerReviewer run can be discussed with a configured agent. Preview a proposed rewrite and apply it explicitly.
+
+Answers are written in the background, so ask and keep reading.
+
+- **Ask several things at once.** Questions in one conversation wait in line, and each one knows the answers before it. Different conversations are answered at the same time, three by default. Change that with **Questions answered at once** in **Preferences → Workspace**.
+- **See where they stand.** The chip beside the AI status at the top sums up this review: what is being answered, what came back and what got no answer. The comment has the same in a strip across its top and as a dot on its number in the text. The review's tab and the counter in the title bar show it while you are somewhere else. Click any of them to open the conversation. Answers and failures stay marked until you have seen them, even after a restart.
+- **Change your mind.** **Stop** ends an answer, **Take it back** removes a question that is still waiting. A question without an answer keeps the reason and a **Try again** button.
+- **Rely on what you saw.** A question is about the code and the discussion as they were when you asked it, even if the pull request changes while it waits.
+
+The **Ask** tab lists your conversations in a review until you start one about the review as a whole. From then on, find the others behind **others** at the top of any conversation. Keep Studio open until the answers are there. Closing it interrupts them, and the conversation says so.
+
+### Checks
+
+Agents can test a claim by writing a small program and running it when the result could change their conclusion. They choose the language closest to what is in question, from those installed here: C# (.NET SDK 10 or later), PowerShell, Python and JavaScript (Node.js). When you run a review, this is **Let agents test a claim by running a small program**. In a conversation, choose **Checks · Auto**, **Run a check** to require one for the next answer, or **Checks · Off**.
+
+Every check has its own line under the answer, whether the agent mentions it or not. It opens the program, what it was meant to show and what it printed.
+
+| Outcome | What it means |
+| --- | --- |
+| Ran successfully | The program finished. What it printed is the result. |
+| Ended with an error | It ran and then failed. That can be the result, or a mistake in the check. |
+| Couldn't run | A package it needs isn't available here. This says nothing about the claim. |
+| Didn't compile / Didn't start | The program has a mistake, so the claim wasn't tested. |
+| Ran out of time | It was still running at the time limit. You see what it had printed. |
+
+- **Packages** come from this computer first, then from the sources in your own NuGet settings. A source that is blocked or wants a sign-in is skipped, so an unreachable nuget.org doesn't get in the way of the others.
+- **Protection**: Windows refuses these programs any change outside their own temporary folder, including your files, registry and PATH, and ends whatever they leave running. They can still read what you can read and use the network. PowerReview's configured `test_command` and your own repository recipes run without this protection, because you wrote them. Configured containers keep their own recipes and role restrictions.
+- **Settings**: turn all of it off under **Preferences → Workspace**, or choose the languages with [`check_languages`](../harness/README.md#experiments-and-playground).
 
 Versions up to 0.12.0 left an entry in your Windows PATH for every experiment. Enough of them make Explorer stop passing your own folders to the programs it starts, and then Copilot and other tools seem to be missing. If Studio finds such entries at start, it offers to remove them. Nothing else in the PATH changes, and a copy of it is saved in `%LOCALAPPDATA%\PowerReviewer` first. Restart programs that couldn't find their tools afterwards.
 
@@ -261,7 +290,8 @@ All `studio.json` fields can be set from **Preferences**. The **Startup & paths*
 - `discussion_seconds` (30–86400) and `metadata_seconds` (60–86400): independent open-PR intervals. Set either to 0 to disable it. Existing manual-only workspaces (`refresh_minutes: 0`) inherit 0 for both unless explicitly configured. Set all three intervals to 0 for fully manual refresh.
 - `comment_layout`: `sidebar`, `inline`, `floating` or `markers`. The older `mixed` means `sidebar`. `comment_sort`: `relevance`, `severity`, `place` or `newest`. `current_file_only`: `true` to start filtered to the current file. Choose defaults in **Startup & paths**. Saved workspace arrangements take precedence.
 - `continuous_changes`: `true` to start PR and Git comparisons in **All changes**. The default is `false` (**One file**).
-- `local_experiments`: `true` by default. Set to `false` to turn off local recipes for Studio reviews and Ask. The CLI reads `powerreviewer.json` independently.
+- `question_concurrency`: 1–8 questions answered at the same time, 3 by default. Questions in one conversation always follow each other.
+- `local_experiments`: `true` by default. Set to `false` to turn off [checks](#checks) and other local recipes for Studio reviews and Ask. The CLI reads `powerreviewer.json` independently.
 - `connections`: enabled research sources. Studio reads `mcp.servers` definitions from `PowerReview/connections.json` next to the other dotfiles, falling back to global `opencode/opencode.json` (or `.jsonc`). Explicit `open_code_config` or `POWERREVIEWER_OPENCODE_CONFIG` paths take precedence. OpenCode need not be installed or running. Studio supports `{env:NAME}` and does not load a PR checkout's connector configuration. A reviewer's `open_code_servers` can further limit the selection. `[]` disables imported tools.
 
 Studio has its own enablement and sign-in. In **Connections** choose sources, use **Sign in** to authorize the Microsoft services (calendar, enghub, m365-copilot, mail, me, teams, workiq-remote), and **Test** for zakira-recall and zakira-replay. This works independently of OpenCode's `disabled` flag and credential store. The Entra definitions need a public client, loopback redirect, scope, authority metadata URL and the tenant environment variables in your global configuration. Mofta7.Core coordinates account-bound silent renewals between jobs on the same target. PowerReviewer CLI and Studio retain their existing OS-protected MSAL persistence. Only explicit sign-in opens a browser. Review setup checks enabled research catalogs and flags missing definitions, failed probes and required sign-ins. Warnings stay attached to the queue entry. The configured Zakira commands may require `dnx`, their own media/browser dependencies, and a Node executable on PATH if their Playwright driver has no embedded Node.
@@ -289,8 +319,9 @@ python tests/studio_stream.py
 python tests/studio_changes.py
 python tests/studio_policy.py --browser
 python tests/studio_triage.py
+python tests/studio_questions.py --browser
 pwsh -NoProfile -File tests/studio_publish.ps1
 pwsh -File studio/Publish.ps1 -SmokeTest
 ```
 
-The contract uses installed Edge, a temporary Git repository, synthetic Azure discussions, a test agent, test MCP and a real C# scratch experiment. It intercepts publication and votes. Omit `--browser` to run just the bridge checks. If a Python Playwright distribution is missing its driver executable, set `$env:PLAYWRIGHT_NODEJS_PATH=(Get-Command node).Source` before testing. `Publish.ps1` stages the self-contained app, ZIP and MSI together before replacing the release in `studio/artifacts`. Use `-PortableOnly` for just the app and ZIP. `-SmokeTest` extracts the packages, verifies versions and files, and launches each native app against disposable data. The MSI test uses administrative extraction, not an installed registration.
+The contract uses installed Edge, a temporary Git repository, synthetic Azure discussions, a test agent, test MCP and real checks in C#, PowerShell, Python and JavaScript. It intercepts publication and votes. Omit `--browser` to run just the bridge checks. If a Python Playwright distribution is missing its driver executable, set `$env:PLAYWRIGHT_NODEJS_PATH=(Get-Command node).Source` before testing. `Publish.ps1` stages the self-contained app, ZIP and MSI together before replacing the release in `studio/artifacts`. Use `-PortableOnly` for just the app and ZIP. `-SmokeTest` extracts the packages, verifies versions and files, and launches each native app against disposable data. The MSI test uses administrative extraction, not an installed registration.

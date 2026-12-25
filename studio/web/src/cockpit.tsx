@@ -67,6 +67,7 @@ import {
   AskedAbout,
   AuthorFace,
   lines,
+  Marker,
   located,
   tone,
   type InlineThread,
@@ -101,7 +102,7 @@ import { FloatingStack, Notes } from './notes'
 import { Face } from './people'
 import { RunLimits, when } from './progress'
 import { Submission } from './publication'
-import { Asking, tally, type Questions, type Talk } from './questions'
+import { Asking, TalkSign, tally, type Questions, type Talk } from './questions'
 import { Versions, type VersionMark } from './ruler'
 import type { Runs } from './runs'
 import { reviewersOf, SignOff, VoteLabel } from './signoff'
@@ -1461,7 +1462,7 @@ export default function Cockpit({
                   title={annotationTitle(c)}
                   onClick={() => marker(c.id, surface, inline?.group, expanded.id)}
                 >
-                  {c.ordinal}
+                  <Marker items={[c]} />
                 </button>
               ))}
             </div>
@@ -2025,6 +2026,7 @@ export default function Cockpit({
                         <AuthorFace key={v.key} kind={v.kind} name={v.name} id={v.id} org={org} size={20} />
                       ))}
                       <span className="crop grow">{plain(c.title || c.body)}</span>
+                      <TalkSign talks={talksAbout.get(c.id)} />
                       <small>{away ? 'Floating' : lines(c)}</small>
                       <PanelRightOpen />
                     </button>

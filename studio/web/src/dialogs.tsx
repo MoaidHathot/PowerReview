@@ -916,23 +916,13 @@ export function SettingsDialog({
           <>
             <div className="fields">
               <label>
-                Concurrent PRs
+                AI reviews at once
                 <input
                   type="number"
                   min="1"
                   max="12"
                   value={config.concurrency}
                   onChange={(e) => edit({ concurrency: +e.target.value })}
-                />
-              </label>
-              <label>
-                Inbox refresh · minutes (0 = manual)
-                <input
-                  type="number"
-                  min="0"
-                  max="1440"
-                  value={config.refresh_minutes}
-                  onChange={(e) => edit({ refresh_minutes: +e.target.value })}
                 />
               </label>
               <label>
@@ -946,9 +936,19 @@ export function SettingsDialog({
                 />
               </label>
             </div>
-            <div className="fields">
+            <div className="fields three">
               <label>
-                Open PR discussions · seconds
+                Inbox · minutes
+                <input
+                  type="number"
+                  min="0"
+                  max="1440"
+                  value={config.refresh_minutes}
+                  onChange={(e) => edit({ refresh_minutes: +e.target.value })}
+                />
+              </label>
+              <label>
+                Discussions · seconds
                 <input
                   type="number"
                   min="0"
@@ -958,7 +958,7 @@ export function SettingsDialog({
                 />
               </label>
               <label>
-                Votes & iterations · seconds
+                Votes and versions · seconds
                 <input
                   type="number"
                   min="0"
@@ -969,8 +969,8 @@ export function SettingsDialog({
               </label>
             </div>
             <small>
-              Only the active PR is watched. Minimum 30s for discussions and 60s for votes and iterations. Use 0
-              to disable either check.
+              How often Studio looks for news. 0 turns a check off. Only the pull request in front of you is
+              watched, at least 30 seconds apart for discussions and 60 for votes and versions.
             </small>
             <label>
               <span>Azure DevOps projects · one organization/project per line</span>

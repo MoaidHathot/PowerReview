@@ -54,6 +54,8 @@ def exercise(page,click,screen):
     click('Ask PowerReviewer')
     page.get_by_text('Any=1 Count=100',exact=True).wait_for()
     page.locator('.trial-receipt',has_text='Ran successfully').wait_for()
+    page.wait_for_timeout(600)
+    assert page.locator('.conversation').evaluate('e=>e.scrollHeight-e.clientHeight-e.scrollTop')<5,'The newest answer is in view'
     screen('measured-answer')
     page.locator('.trial-receipt').first.click()
     page.locator('dialog .proof-card').first.wait_for()

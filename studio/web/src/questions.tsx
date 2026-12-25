@@ -154,6 +154,13 @@ export function TalkMark({ talk, size = 17 }: { talk: Talk; size?: number }) {
   )
 }
 
+/** The same as a single sign, for a comment that has only one line. */
+export function TalkSign({ talks = [] }: { talks?: Talk[] }) {
+  const { working, news } = tally(talks),
+    lead = working[0] ?? news[0]
+  return lead ? <TalkMark talk={lead} size={15} /> : null
+}
+
 /** What a comment's own conversations are doing, across the top of its card. */
 export function TalkStrip({ talks, open }: { talks: Talk[]; open: (talk: Talk) => void }) {
   const { working, open: waiting, failed, answered, news } = tally(talks)
@@ -255,7 +262,15 @@ export function TalkList({
             {t.state && (
               <button
                 className="icon"
-                title={t.state === 'working' ? 'Stop' : 'Take it back'}
+                title={
+                  t.state === 'working'
+                    ? t.waiting
+                      ? 'Stop, and take back the rest'
+                      : 'Stop'
+                    : t.waiting > 1
+                      ? 'Take them back'
+                      : 'Take it back'
+                }
                 onClick={() =>
                   api('stop', { url: t.url, topic: t.topic })
                     .then(refresh)

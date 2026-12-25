@@ -42,13 +42,18 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
             "Test a specific hypothesis only if it can change your conclusion. Input: " + ReviewJson.Schema<ExperimentDefinition>() +
             ". For edits give path, content and optional replace (exact unique text to replace; omit for NEW files). " +
             "Scratch recipes run once in an EMPTY directory; supply all new files such as Program.cs via edits. No base. " +
-            "Pick the language closest to what you test; the command names the file to supply. They cannot change anything outside that directory. " +
+            "Pick the language closest to what you test; the command names the file to supply. " + (settings.Backend is "docker" or "podman" || Guarded
+                ? "They cannot change anything outside that directory. " : "Nothing holds them back, so never change anything outside that directory. ") +
             "A result with a problem (packages, build, syntax, time) never tested the hypothesis: fix the program or say so. " +
             ReviewJson.Write(settings.ScratchRecipes) + ". Repository recipes run pinned source, optionally base and an edited variant: " +
             ReviewJson.Write(recipes),
             (input, token) => Execute("experiment", input, token), Experiment: true,
             Roles: settings.Roles ?? ["investigator", "verifier", "whole", "ask", "followup"], ExecuteForAssignment: Execute)]);
     }
+
+    // An agent wrote every line of a scratch program, so Windows keeps it from changing anything outside its folder.
+    // Only an explicit "protected": false lifts that.
+    private bool Guarded => settings.Protected != false && OperatingSystem.IsWindows();
 
     // A review keeps 20,000 characters of an observation. Shorten what was printed rather than cut the record in two.
     private static string Record(ExperimentResult result)
@@ -140,13 +145,14 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
         return new(experiment.Hypothesis, environment, observations.ToArray());
     }
 
-    // A program that was just stopped can hold on to its files for a moment.
+    // A program that was just stopped can hold on to its files for a moment. If it takes longer, a folder left
+    // in the temporary directory is better than losing what was measured.
     private static async Task DeleteAsync(string dir)
     {
-        for (int attempt = 0; ; attempt++)
+        for (int attempt = 0; attempt < 30 && Directory.Exists(dir); attempt++)
         {
-            try { Directory.Delete(dir, recursive: true); return; }
-            catch (Exception e) when (attempt < 20 && e is IOException or UnauthorizedAccessException) { await Task.Delay(100); }
+            try { Directory.Delete(dir, recursive: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { await Task.Delay(100); }
         }
     }
 
@@ -159,9 +165,8 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
             RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true
         };
         string? container = null;
-        // An agent wrote every line of a scratch program, so Windows keeps it from changing
-        // anything outside its folder. Only an explicit "protected": false lifts that.
-        bool guarded = scratch && settings.Protected != false && OperatingSystem.IsWindows();
+        bool guarded = scratch && Guarded;
+        var grace = TimeSpan.FromSeconds((timeouts ?? ServiceTimeouts.Default).CleanupSeconds);
         if (settings.Backend is "docker" or "podman" && settings.Image is { Length: > 0 } image && !image.StartsWith('-'))
         {
             start.FileName = settings.Backend;
@@ -195,10 +200,9 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
             (reading, exit) = (Task.WhenAll(output.ReadAsync(process.StandardOutput.BaseStream), error.ReadAsync(process.StandardError.BaseStream)), process.WaitForExitAsync(CancellationToken.None));
         }
         string Said() => output + "\n" + error;
-        // Something it started may keep the pipe open after it has ended. What it said itself has arrived by then.
-        async Task DrainAsync()
+        async Task FinishAsync(Task task)
         {
-            try { await reading.WaitAsync(TimeSpan.FromSeconds((timeouts ?? ServiceTimeouts.Default).CleanupSeconds)); }
+            try { await task.WaitAsync(grace); }
             catch (Exception e) when (e is TimeoutException or IOException) { }
         }
         try
@@ -207,24 +211,24 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
             int code;
             if (OperatingSystem.IsWindows() && program is ProtectedProcess ended) { code = ended.ExitCode; ended.Kill(); }
             else code = ((Process)program).ExitCode;
-            await DrainAsync();
+            // Something it started may keep the pipe open after it has ended. What it said itself has arrived by then.
+            await FinishAsync(reading);
             return new(variant, revision, code, elapsed.ElapsedMilliseconds, Said(), scratch ? Measurement.ProblemOf(code, Said()) : null);
         }
         catch
         {
             if (OperatingSystem.IsWindows() && program is ProtectedProcess running) running.Kill();
             else Playground.Kill((Process)program);
-            await exit;
+            await FinishAsync(exit);
             if (container != null)
             {
                 using var cleanup = Process.Start(new ProcessStartInfo(settings.Backend)
                     { ArgumentList = { "rm", "-f", container }, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false });
-                var grace = TimeSpan.FromSeconds((timeouts ?? ServiceTimeouts.Default).CleanupSeconds);
                 if (cleanup != null && !cleanup.WaitForExit(grace)) Playground.Kill(cleanup);
             }
             if (caller.IsCancellationRequested || !ct.IsCancellationRequested) throw;
             // Still running when its time was up is an observation too, along with everything it printed.
-            await DrainAsync();
+            await FinishAsync(reading);
             return new(variant, revision, -1, elapsed.ElapsedMilliseconds, Said(), "time");
         }
     }

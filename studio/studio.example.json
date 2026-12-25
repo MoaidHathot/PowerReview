@@ -11,6 +11,7 @@
   "continuous_changes": false,
   "local_experiments": true,
   "concurrency": 2,
+  "question_concurrency": 3,
   "theme": "light",
   "repositories": {},
   "connections": [
