@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-from studio_contract import browser, CAPTURES, Desk, DOT, seed_azure
+from studio_contract import browser, CAPTURES, Desk, DOT, everything, seed_azure
 
 BASE = 'https://dev.azure.com/example/team/_git/Commerce/pullrequest/'
 FACE = '3f2504e0-4f89-11d3-9a0c-0305e82c3301'
@@ -83,7 +83,7 @@ def tabs(bench):
         page.locator('.subject', has_text='#4242').click()
         code = page.locator('.modified .view-line', has_text='stock1 ')
         code.first.wait_for()
-        page.get_by_role('button', name='All discussions', exact=False).click()
+        everything(page)
         card = page.locator('.comments [data-comment="thread:12"]')
         card.get_by_role('button', name='Reply', exact=True).click()
         card.locator('textarea').fill('Half a thought')
@@ -130,7 +130,7 @@ def tabs(bench):
         page.keyboard.press('Control+1')
         page.locator('.sidebar button', has_text='Inbox').first.click()
         page.locator('.subject', has_text='#4242').click()
-        page.get_by_role('button', name='All discussions', exact=False).click()
+        everything(page)
         assert card.locator('textarea').input_value() == 'Half a thought'
         click('Cancel')
     return scenario
@@ -411,7 +411,8 @@ def faces(bench):
         assert row(page, 4242).locator('.signature .face', has_text='A').count() == 1, 'No photo: initials'
         page.locator('.subject', has_text='#4242').click()
         page.locator('.head-facts .author img').wait_for()
-        page.get_by_role('button', name='All discussions', exact=False).click()
+        tab(page, 'Check inventory').locator('.face img').wait_for()
+        everything(page)
         page.locator('.comments [data-comment="thread:12"] .reply .face img').wait_for()
         assert bench.asked.count(FACE) == 1
         page.get_by_title('Close PR view').click()
@@ -420,7 +421,7 @@ def faces(bench):
 
 def notes(page, click, screen):
     page.locator('.subject', has_text='#4242').click()
-    page.get_by_role('button', name='All discussions', exact=False).click()
+    everything(page)
     page.locator('.file-name', has_text='Guide.md').click()
     paper = page.locator('.preview-pane')
     paper.locator('h1').wait_for()

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from studio_contract import browser, CAPTURES, Desk, seed_azure
+from studio_contract import browser, CAPTURES, Desk, everything, seed_azure
 
 
 class Assessed:
@@ -33,7 +33,7 @@ class Assessed:
 
 def enter(page):
     page.locator('.subject',has_text='#4242').click()
-    page.locator('.attention-scope button[aria-pressed=true]',has_text='Needs my attention').wait_for()
+    page.locator('.inbox-switch button[aria-pressed=true]',has_text='Needs me').wait_for()
     page.locator('.assessment-issues-link').wait_for()
     return page.get_by_label('Filter comments',exact=True)
 
@@ -69,7 +69,7 @@ def initial(page,click,screen):
     assert not card(page,16).count()
     card(page,19).get_by_label('Remind me later').select_option('hour')
     choose.select_option('later');card(page,19).get_by_role('button',name='Restore').wait_for()
-    page.locator('.attention-scope button',has_text='All discussions').click()
+    everything(page)
     assert page.locator('.comments .comment').count()==9
     card(page,13).get_by_role('button',name='Mark reviewed',exact=True).click()
     card(page,17).get_by_role('button',name='Mark reviewed',exact=True).click()

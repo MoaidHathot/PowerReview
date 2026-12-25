@@ -5,19 +5,19 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from studio_contract import arrange, browser, CAPTURES, Desk, seed_azure
+from studio_contract import arrange, browser, CAPTURES, Desk, everything, listen, seed_azure
 
 
 def layout(page, click, screen):
     page.locator('.subject').filter(has_text='#4242').click()
-    page.get_by_role('button',name='All discussions',exact=False).click()
+    everything(page)
     a = page.locator('.comments [data-comment="thread:12"]')
     b = page.locator('.comments [data-comment="thread:17"]')
     page.locator('.modified .pin').first.wait_for()
     page.locator('.file-name', has_text='A.cs').click()
     page.locator('.modified .view-line').first.wait_for()
     assert page.locator('.comments .comment').count() == 5
-    page.get_by_label('Filter by author').select_option('AI')
+    listen(page,'PowerReviewer','GitOps (Git LowPriv)')
     assert page.locator('.comments .comment').count() == 2
     assert page.locator('.modified .pin.you').count() == 0
     b.locator('code[data-syntax="csharp"]').nth(1).wait_for()
@@ -38,7 +38,7 @@ def layout(page, click, screen):
     page.locator('dialog .original .view-line',has_text='value102').first.wait_for()
     page.locator('dialog .modified .view-line',has_text='Validate').first.wait_for()
     screen('compare-suggestion');page.get_by_title('Close dialog').click()
-    page.get_by_label('Filter by author').select_option('Everyone')
+    listen(page)
     page.get_by_role('button',name='Current file',exact=False).first.click()
     assert page.locator('.comments .comment').count()==1
     click('Code')
@@ -66,7 +66,9 @@ def layout(page, click, screen):
 
 def reopen(page, click, screen):
     page.locator('.subject').filter(has_text='#4242').click()
-    page.get_by_role('button',name='All discussions',exact=False).click()
+    # Sections that were opened stay open the next time.
+    page.get_by_role('button',name='All discussions',exact=True).click()
+    page.get_by_label('Sort comments').select_option('place')
     page.locator('.floating-note .minimized').wait_for()
     page.locator('.floating-note').get_by_title('Expand comment').click()
     page.locator('.floating-note').get_by_text('Show 1 reply').wait_for()
@@ -88,14 +90,14 @@ def reopen(page, click, screen):
     page.locator('.pin.external_ai').first.click()
     page.locator('.inline-thread [data-comment="thread:17"]').wait_for()
     arrange(page,layout='mixed')
-    page.get_by_label('Filter by author').select_option('AI')
+    listen(page,'PowerReviewer','GitOps (Git LowPriv)')
     page.keyboard.press('Alt+ArrowDown')
     page.locator('.file.chosen',has_text='A.cs').wait_for()
     page.locator('.modified .ai.focus-strip').first.wait_for()
     page.keyboard.press('Alt+ArrowUp')
     page.locator('.file.chosen',has_text='B.cs').wait_for()
     page.locator('.canvas.code .focus-strip').first.wait_for()
-    page.get_by_label('Filter by author').select_option('Everyone')
+    listen(page)
     page.keyboard.press('Alt+ArrowDown')
     page.locator('.file.chosen',has_text='C.cs').wait_for()
     page.locator('.original .view-line',has_text='old92').first.wait_for()
@@ -109,6 +111,9 @@ def reopen(page, click, screen):
     arrange(page,layout='inline')
     page.locator('.code-thread [data-comment="thread:14"]').wait_for()
     arrange(page,layout='sidebar')
+    # A number shows its comment in the text in every layout, and hides it again.
+    page.locator('.original .pin').first.click()
+    page.locator('.inline-thread [data-comment="thread:14"]').wait_for()
     page.locator('.original .pin').first.click()
     page.locator('.comments .comment[data-comment="thread:14"]').wait_for()
     assert not page.locator('.inline-thread').count()

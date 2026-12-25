@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlignLeft,
   ArrowDown,
+  ArrowDownWideNarrow,
   ArrowUp,
   Bookmark,
   BookOpenText,
@@ -13,14 +14,15 @@ import {
   ExternalLink,
   FileText,
   Files,
-  Grip,
   History,
   Info,
   LayoutPanelLeft,
   Link,
+  ListFilter,
   MessageSquare,
   PanelLeft,
   PanelRight,
+  PanelRightOpen,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -39,6 +41,7 @@ import {
   nameOf,
   notify,
   pretty,
+  readable,
   report,
   short,
   sourceLink,
@@ -55,7 +58,7 @@ import {
   type View,
 } from './api'
 import { About } from './about'
-import { annotationTitle, authorKind, lines, tone, type InlineThread, type Surface } from './annotations'
+import { annotationTitle, AuthorFace, lines, tone, type InlineThread, type Surface } from './annotations'
 import { Assistant, ProofDialog, type Proof } from './assistant'
 import {
   attentionFilter,
@@ -67,13 +70,14 @@ import {
   type Judgment,
 } from './attention'
 import { ChangeStream } from './change-stream'
-import { ActivityFeed, Since, unseen } from './changes'
+import { ActivityFeed, plain, Since, unseen } from './changes'
 import { AiStatus } from './coverage'
 import { Confirm, type QueueTarget } from './dialogs'
 import { Card, commentsFor, Composer, type CardActions, type Write } from './discussions'
 import { Editor, type StreamSize } from './editor'
 import { Explorer } from './explorer'
 import { layouts, useReviewLayout } from './layout'
+import { Leads } from './leads'
 import { LiveState, useLiveReview } from './live-review'
 import { Mentions, useDirectory } from './mentions'
 import { Panel } from './menu'
@@ -85,10 +89,23 @@ import { Submission } from './publication'
 import { Versions, type VersionMark } from './ruler'
 import type { Runs } from './runs'
 import { reviewersOf, SignOff, VoteLabel } from './signoff'
+import { writerOf } from './speakers'
 import { Separator } from './split'
 import { PrStatus, stateOf, usePrActions, type StateResult } from './status'
 import { ThreadDecisions } from './thread-decisions'
+import {
+  arrangeComments,
+  asideSummary,
+  findingText,
+  laterChecks,
+  quietSections,
+  sorts,
+  unwritten,
+  type Section,
+  type Sort,
+} from './triage'
 import { Empty, Loading, Modal } from './ui'
+import { everyone, heard, picky, Voices, type Facets } from './voices'
 
 type Props = {
   url: string
@@ -129,6 +146,10 @@ const clean = (s: string) => s?.replace(/^refs\/heads\//, '')
 const isMarkdown = (path: string) => /\.(md|markdown|mdown|mdx)$/i.test(path)
 const fileDir = (path: string) => path.substring(0, path.lastIndexOf('/')) || '/'
 const normalized = (path?: string) => path?.replaceAll('\\', '/').replace(/^(?:\.\/|\/)+/, '')
+const lastWords = (c: Comment) => {
+  const said = [...(c.speakers?.values() ?? c.voices ?? [])]
+  return said.length ? [said[0], said[said.length - 1]] : []
+}
 const compareLines = (a: Comment, b: Comment) =>
   (a.start || 0) - (b.start || 0) || a.side.localeCompare(b.side) || a.id.localeCompare(b.id)
 
@@ -177,16 +198,19 @@ export default function Cockpit({
   const reader = continuous ? (panes.streamReader ?? {}) : presentation.reader
   const updateReader: typeof presentation.updateReader = (change, path) =>
     continuous ? options({ streamReader: { ...reader, ...change } }) : presentation.updateReader(change, path)
-  const { width, treeWidth, left = true, right = true, fileOnly = false } = panes
+  // One changed file needs no list, and opening it there says nothing about others.
+  const lone = initial.session.files.length === 1,
+    left = lone ? !!panes.single : (panes.left ?? true)
+  const { width, treeWidth, right = true, fileOnly = false, sort = 'relevance' } = panes
   const {
     mode = continuous ? 'split' : isMarkdown(file) ? 'both' : initial.document ? 'code' : 'split',
     wrap = !continuous && (isMarkdown(file) || initial.document),
     hidden = continuous,
   } = reader
   const inspect = (right: boolean) => options({ right }),
-    tree = (left: boolean) => options({ left }),
+    tree = (open: boolean) => options(lone ? { single: open } : { left: open }),
     only = (fileOnly: boolean) => options({ fileOnly })
-  const [authors, showAuthors] = useState('Everyone')
+  const [facets, hear] = useState<Facets>(everyone)
   const [panel, tab] = useState(initial.reportId ? 'Agent' : 'Discuss'),
     [discussionFilter, filterBy] = useState(initial.capabilities?.remote ? attentionFilter : 'All'),
     [selection, select] = useState<Anchor>(),
@@ -200,7 +224,9 @@ export default function Cockpit({
   const directory = useDirectory(view)
   const [jump, requestJump] = useState<string>()
   const [original, openOriginal] = useState<{ id: string; iteration: number; file: string }>()
-  const sourceHover = useRef(false)
+  const sourceHover = useRef(false),
+    /** The card under the pointer. */
+    pointed = useRef('')
   const hoverTimer = useRef<number | undefined>(undefined)
   const notebook = notebookFor(url)
   const composing = useRef(blank(''))
@@ -485,6 +511,7 @@ export default function Cockpit({
     requestJump(undefined)
     options({ continuous: value })
   }
+  const later = useMemo(() => laterChecks(runs, view.comparison), [runs, view.comparison])
   const comments = useMemo<Comment[]>(() => {
     const all = commentsFor(view, compare ? positions : undefined, to)
     const links = new Map<string, Pick<Comment, 'finding' | 'roles' | 'profile' | 'run'>>()
@@ -512,8 +539,8 @@ export default function Cockpit({
       else if (op?.origin?.client_id === 'powerreviewer' && runs.some((r) => r.id === op.origin.execution_id))
         item.run = op.origin.execution_id
     }
-    return all
-  }, [view, runs, positions, compare, to])
+    return local || compare ? all : [...all, ...unwritten(later, runs)]
+  }, [view, runs, later, positions, local, compare, to])
   const findings = useMemo<Comment[]>(
     () =>
       board?.report?.run_id === runId
@@ -523,13 +550,14 @@ export default function Cockpit({
             run: runId,
             finding: f.id,
             title: f.concern.title,
-            author: board.status.run.reviewer,
+            author: writerOf({ author: 'ai', author_name: board.status.run.reviewer }).name,
+            voices: [writerOf({ author: 'ai', author_name: board.status.run.reviewer })],
             raw: f,
             private: f.private,
             roles: selectedRun?.origins[f.id]?.roles,
             profile: selectedRun?.profile,
             draftId: selectedRun?.origins[f.id]?.draft,
-            body: `${f.concern.condition} ${f.concern.claim} ${f.concern.impact}\n\n${f.concern.recommendation}`,
+            body: findingText(f),
             ai: true,
             status: f.state,
             when: board.status.run.started,
@@ -558,9 +586,9 @@ export default function Cockpit({
   const attention = useMemo(
     () =>
       !local && !compare
-        ? classify(view, comments, judgments, presentation.attention, attentionTime)
+        ? classify(view, comments, judgments, presentation.attention, attentionTime, later)
         : new Map(),
-    [local, compare, view, comments, judgments, presentation.attention, attentionTime],
+    [local, compare, view, comments, judgments, presentation.attention, attentionTime, later],
   )
   const news = useMemo(() => unseen(view.changes), [view.changes])
   const fresh = useMemo(() => {
@@ -613,56 +641,62 @@ export default function Cockpit({
   }, [toDisplay, historic, from, positions, compare])
   const inFile = useMemo(() => anchored.get(file) ?? [], [anchored, file])
   const byId = useMemo(() => new Map(inFile.map((c) => [c.id, c])), [inFile])
-  const matchesAuthor = (c: Comment) => {
-    const kind = authorKind(c)
-    if (authors === 'People') return kind === 'you' || kind === 'person'
-    if (authors === 'AI') return kind === 'reviewer' || kind === 'external_ai'
-    if (authors === 'PowerReviewer') return kind === 'reviewer'
-    if (authors === 'External AI') return kind === 'external_ai'
-    if (authors === 'You') return kind === 'you'
-    if (authors === 'Automation') return kind === 'automation' || kind === 'system'
-    return authors === 'Everyone' || kind === 'unknown'
-  }
-  const scope = triage ? toDisplay.filter((c) => (!fileOnly || c.file === file) && matchesAuthor(c)) : []
+  const setAside = (c: Comment) => attention.get(c.id)?.bucket === 'aside'
+  const here = (c: Comment) => !fileOnly || c.file === file
+  const scope = triage ? toDisplay.filter((c) => here(c) && heard(c, facets)) : []
   const attentionCount = scope.filter((c) => needed(attention.get(c.id))).length
   const countOf = (bucket: Bucket) => scope.filter((c) => attention.get(c.id)?.bucket === bucket).length
-  const filtered = useMemo(
+  const passing = useMemo(
     () =>
-      toDisplay
-        .filter(
-          (c) =>
-            matchesAuthor(c) &&
-            (filter === 'All' ||
-              (filter === attentionFilter && needed(attention.get(c.id))) ||
-              (triage && attention.get(c.id)?.bucket === filter) ||
-              (filter === 'Drafts' && c.kind === 'draft') ||
-              (filter === 'To me' && c.toMe) ||
-              (filter === 'Other replies' && c.unread && !c.toMe) ||
-              (filter === 'Resolved' && closed.includes(c.status)) ||
-              (filter === 'My threads' && c.kind === 'thread' && c.mine) ||
-              (filter === 'My comments' &&
-                (c.kind === 'draft'
-                  ? !c.ai && ['comment', 'reply'].includes(c.raw.operation_type)
-                  : c.kind === 'thread' &&
-                    c.raw.comments.some(
-                      (m: any) => !m.is_deleted && me && m.author.id?.toLowerCase() === me.toLowerCase(),
-                    ))) ||
-              (filter === 'My resolved' && c.mine && closed.includes(c.status)) ||
-              (filter === 'Won’t fix' && c.status === 'wont_fix') ||
-              (filter === 'Unresolved' && ['active', 'pending'].includes(c.status) && c.kind === 'thread') ||
-              (filter === 'Approved' && c.status === 'pending' && c.kind === 'draft')),
-          // Navigation must keep the same order after a jump changes the selected file.
-          // Otherwise Next can loop over the first two files and strand later comments.
-        )
-        .sort(
-          (a, b) =>
-            paths.index(a.file) - paths.index(b.file) || (a.file && a.file === b.file ? compareLines(a, b) : 0),
-        ),
-    [toDisplay, paths, authors, filter, me, attention, triage],
+      toDisplay.filter(
+        (c) =>
+          filter === 'All' ||
+          (filter === attentionFilter && (needed(attention.get(c.id)) || setAside(c))) ||
+          (triage && attention.get(c.id)?.bucket === filter) ||
+          (filter === 'Drafts' && c.kind === 'draft') ||
+          (filter === 'To me' && c.toMe) ||
+          (filter === 'Other replies' && c.unread && !c.toMe) ||
+          (filter === 'Resolved' && closed.includes(c.status)) ||
+          (filter === 'My threads' && c.kind === 'thread' && c.mine) ||
+          (filter === 'My comments' &&
+            (c.kind === 'draft'
+              ? !c.ai && ['comment', 'reply'].includes(c.raw.operation_type)
+              : c.kind === 'thread' &&
+                c.raw.comments.some(
+                  (m: any) => !m.is_deleted && me && m.author.id?.toLowerCase() === me.toLowerCase(),
+                ))) ||
+          (filter === 'My resolved' && c.mine && closed.includes(c.status)) ||
+          (filter === 'Won’t fix' && c.status === 'wont_fix') ||
+          (filter === 'Unresolved' && ['active', 'pending'].includes(c.status) && c.kind === 'thread') ||
+          (filter === 'Approved' && c.status === 'pending' && c.kind === 'draft'),
+      ),
+    [toDisplay, filter, me, attention, triage],
   )
+  const filtered = useMemo(() => passing.filter((c) => heard(c, facets)), [passing, facets])
   const currentFile = filtered.filter((c) => c.file === file)
-  const visible = fileOnly ? currentFile : filtered
+  // The order depends on the comments, never on the file being read. Otherwise
+  // Next could loop over the first two files and strand later comments.
+  const sections = useMemo(
+    () =>
+      arrangeComments(fileOnly ? filtered.filter((c) => c.file === file) : filtered, sort, {
+        attention,
+        mode: panel === 'Agent' ? 'report' : triage ? 'triage' : 'plain',
+        position: (a, b) =>
+          paths.index(a.file) - paths.index(b.file) || (a.file && a.file === b.file ? compareLines(a, b) : 0),
+        now: attentionTime,
+      }),
+    [filtered, fileOnly, file, sort, attention, panel, triage, paths, attentionTime],
+  )
+  const visible = sections.flatMap((s) => s.items)
   const visibleIds = new Set(visible.map((c) => c.id))
+  const isOpen = (s: Section) =>
+    s.items.some((c) => c.id === chosen) ||
+    (panes.sections?.[s.key] ?? (sections.length === 1 || !quietSections.includes(s.key)))
+  const fold = (s: Section, open: boolean) => {
+    if (!open && s.items.some((c) => c.id === chosen)) focus('')
+    options({ sections: { ...panes.sections, [s.key]: open } })
+  }
+  const reachable = sections.filter((s) => !s.title || isOpen(s)).flatMap((s) => s.items)
   const markers = useMemo(() => {
     const ids = new Set(filtered.map((c) => c.id))
     return new Map([...anchored].map(([path, items]) => [path, items.filter((c) => ids.has(c.id))]))
@@ -670,13 +704,14 @@ export default function Cockpit({
   const eligible = useMemo(() => markers.get(file) ?? [], [markers, file])
   const counts = useMemo(() => {
     const all = new Map<string, number>()
-    for (const c of filtered) if (c.file) all.set(c.file, (all.get(c.file) ?? 0) + 1)
+    for (const c of filtered)
+      if (c.file && attention.get(c.id)?.bucket !== 'aside') all.set(c.file, (all.get(c.file) ?? 0) + 1)
     return all
-  }, [filtered])
+  }, [filtered, attention])
   const freshFiles = new Set(
     toDisplay.flatMap((c) => (c.kind === 'thread' && c.file && fresh.has(c.raw.id) ? [c.file] : [])),
   )
-  const agentNotes = panel === 'Agent' && ['Everyone', 'AI', 'PowerReviewer'].includes(authors)
+  const agentNotes = panel === 'Agent' && !picky(facets)
   const fileThreads =
     fileOnly && agentNotes
       ? new Set(
@@ -728,23 +763,27 @@ export default function Cockpit({
       }
     })
   }
-  function dock(id: string) {
+  function dock(...ids: string[]) {
     update((old) => {
-      const locations = { ...old.floats }
-      delete locations[id]
+      const locations = { ...old.floats },
+        places = { ...old.inline }
+      for (const id of ids) {
+        delete locations[id]
+        places[id] = { surface: 'panel' }
+      }
       return {
         ...old,
         floats: locations,
-        pinned: old.pinned?.filter((k) => k !== id),
-        stack: stacked.filter((k) => k !== id),
-        inline: { ...old.inline, [id]: { surface: 'panel' } },
+        pinned: old.pinned?.filter((k) => !ids.includes(k)),
+        stack: stacked.filter((k) => !ids.includes(k)),
+        inline: places,
       }
     })
   }
   function selectPanel(name: string) {
     if (name !== panel) {
       showInline(undefined)
-      showAuthors('Everyone')
+      hear(everyone)
       highlight([])
       focus('')
     }
@@ -771,7 +810,8 @@ export default function Cockpit({
     // this comparison has no line to reveal for it.
     const selectCard = (jumpToSource: boolean) => {
       focus(c.id)
-      highlight([])
+      // A card that was clicked is still under the pointer, and so is its line.
+      highlight(pointed.current === c.id ? [c.id] : [])
       requestJump(jumpToSource && c.start ? c.id : undefined)
       inspect(true)
       requestAnimationFrame(() => {
@@ -810,37 +850,45 @@ export default function Cockpit({
     }
     selectCard(true)
   }
+  /** Go to a comment. The list stays as it is when the comment is already in it. */
+  function visitComment(c: Comment) {
+    if (panel !== 'Discuss' || chat) selectPanel('Discuss')
+    if (panel !== 'Discuss' || !visibleIds.has(c.id)) {
+      filterBy('All')
+      hear(everyone)
+      only(false)
+    }
+    navigate(c)
+  }
   /** Open one Azure discussion, from the change strip or the activity list. */
   function openThread(id: number) {
     const target = comments.find((c) => c.id === `thread:${id}`)
     if (!target) return notify('Return to the latest comparison to view this discussion.')
-    selectPanel('Discuss')
-    filterBy('All')
-    showAuthors('Everyone')
     const path = paths.resolve(target.file)
-    if (!path || path !== file) only(false)
     presentation.cards('Discuss', undefined, path).update((old) => ({
       ...old,
       minimized: old.minimized?.filter((k) => k !== target.id),
       replies: { ...old.replies, [target.id]: true },
       inline: layout === 'markers' ? { ...old.inline, [target.id]: { surface: 'source' } } : old.inline,
     }))
-    navigate(target)
+    visitComment(target)
   }
   const showVersions = (a: number | undefined, b: number | undefined) => {
     base(a)
     dest(b === s.iteration.id ? undefined : b)
   }
   function next(direction: number) {
-    if (!visible.length) return
-    const i = visible.findIndex((c) => c.id === chosen)
-    const start = currentFile.length ? currentFile : visible
+    if (!reachable.length) return
+    const i = reachable.findIndex((c) => c.id === chosen)
+    // By place, start in the file being read. By relevance, start with what matters most.
+    const nearby = sort === 'place' ? reachable.filter((c) => c.file === file) : []
+    const start = nearby.length ? nearby : reachable
     navigate(
       i < 0
         ? direction > 0
           ? start[0]
           : start[start.length - 1]
-        : visible[(i + direction + visible.length) % visible.length],
+        : reachable[(i + direction + reachable.length) % reachable.length],
     )
   }
   useEffect(() => {
@@ -868,6 +916,7 @@ export default function Cockpit({
   function hover(ids: string[], scroll = true) {
     // Monaco dispatches its leave event after React may already have entered
     // the other pane. Only the surface that set a highlight can clear it.
+    if (!scroll) pointed.current = ids[0] ?? ''
     if (!ids.length && scroll !== sourceHover.current) return
     sourceHover.current = scroll
     clearTimeout(hoverTimer.current)
@@ -883,30 +932,23 @@ export default function Cockpit({
       if (row.top < bounds.top || row.top >= bounds.bottom - 38) list.scrollTop += row.top - bounds.top - 8
     }, 120)
   }
+  /** A number in the text opens its comment there. The same click puts it back. */
   function marker(
     id: string,
     surface: Surface = mode === 'preview' ? 'preview' : 'source',
-    group?: string[],
+    group: string[] = [id],
     replace?: string,
   ) {
     if (creating) return
     const c = inFile.find((c) => c.id === id)
     if (!c?.start) return
-    const talking = ['Discuss', 'Agent'].includes(panel)
-    if (layout === 'sidebar' && !expandedIds.has(id) && !replace && group !== undefined) {
-      if (!talking) tab('Discuss')
-      ask(undefined)
-      minimize(id, false)
-      navigate(c)
-      return
-    }
-    if (expandedIds.has(id)) {
-      dock(id)
+    const open = replace ? [] : group.filter((key) => expandedIds.has(key))
+    if (open.length) {
+      dock(...open)
       highlight([])
       return
     }
     if (c.side === 'left' && mode !== 'split' && !diff?.right.missing) updateReader({ mode: 'split' })
-    if (!talking) tab('Discuss')
     update((old) => {
       const locations = { ...old.floats }
       delete locations[id]
@@ -920,13 +962,23 @@ export default function Cockpit({
         inline: places,
       }
     })
-    ask(undefined)
     select(undefined)
-    if (!visibleIds.has(c.id)) filterBy('All')
-    if (!matchesAuthor(c)) showAuthors('Everyone')
     focus(id)
     showInline(id)
     hover([id])
+  }
+  /** The same from a card, wherever its file is. */
+  function showInText(c: Comment) {
+    const target = paths.resolve(c.file)
+    if (target === file || expandedIds.has(c.id)) return marker(c.id)
+    if (!target || !c.start || (c.stale && !c.atOrigin)) return navigate(c)
+    presentation.cards(panel, runId, target).update((old) => ({
+      ...old,
+      stack: old.stack?.filter((k) => k !== c.id),
+      minimized: old.minimized?.filter((k) => k !== c.id),
+      inline: { ...old.inline, [c.id]: { surface: 'source' } },
+    }))
+    navigate(c)
   }
   async function refresh(loadLatest = false) {
     if (busy) return
@@ -959,10 +1011,12 @@ export default function Cockpit({
       const result = await api('draft', { url, revision: s.revision, action, ...args })
       install(result.view)
       if (['create', 'reply', 'state', 'reaction', 'reanchor', 'restore'].includes(action)) {
-        selectPanel('Discuss')
-        if (action !== 'create') filterBy('Drafts')
-        else if (filter !== attentionFilter) filterBy('All')
-        showAuthors('Everyone')
+        // Stay in the list being worked on when it will show the new draft.
+        if (panel !== 'Discuss' || ![attentionFilter, 'All', 'Drafts'].includes(filter)) {
+          selectPanel('Discuss')
+          filterBy(triage || panel !== 'Discuss' ? attentionFilter : 'All')
+        } else ask(undefined)
+        if (!facets.voices.includes('you')) hear(everyone)
         if (action !== 'create' || !args.file) only(false)
         focus(result.id)
         if (action === 'state' || action === 'reaction')
@@ -996,6 +1050,27 @@ export default function Cockpit({
       report(e)
       load()
       return false
+    }
+  }
+  /** Put away every older draft that has nothing left to say. */
+  async function discardAside(items: Comment[]) {
+    const ids = items.filter((c) => c.kind === 'draft' && c.status === 'draft').map((c) => c.id)
+    if (!ids.length) return notify('These drafts are approved. Unapprove them first.')
+    try {
+      const result = await api('draft', { url, revision: s.revision, action: 'delete_many', ids })
+      install(result.view)
+      notify(`${ids.length} older ${ids.length === 1 ? 'draft' : 'drafts'} discarded`, false, {
+        label: 'Undo',
+        run: () => {
+          const { revision } = visit.current.view.session
+          api('draft', { url, revision, action: 'restore_many', ids })
+            .then((restored) => install(restored.view))
+            .catch(report)
+        },
+      })
+    } catch (e) {
+      report(e)
+      load()
     }
   }
   async function proofFor(c: Comment) {
@@ -1042,6 +1117,9 @@ export default function Cockpit({
     destination: to || s.iteration.id,
     judgments,
     attention,
+    later,
+    drafted: (c) => presentation.markAttention(c.id, attention.get(c.id)?.stamp),
+    openThread,
     fresh,
     markAttention: (id, mark) => {
       presentation.markAttention(id, mark)
@@ -1084,7 +1162,7 @@ export default function Cockpit({
     setReplies: (id, value) => update((old) => ({ ...old, replies: { ...old.replies, [id]: value } })),
     mineOnly: filter === 'My comments',
     memory: notebook.cards,
-    inline: (c) => marker(c.id),
+    inline: showInText,
     hovered,
     hover: (id) => hover(id ? [id] : [], false),
     write,
@@ -1101,12 +1179,8 @@ export default function Cockpit({
         : undefined,
     openDraft: (id) => {
       const linked = comments.find((c) => c.id === id || c.draftId === id)
-      if (linked) {
-        selectPanel('Discuss')
-        filterBy('All')
-        only(false)
-        navigate(linked)
-      } else notify('The original draft was discarded.')
+      if (linked) visitComment(linked)
+      else notify('The original draft was discarded.')
     },
   }
   const prActions = usePrActions((result) => {
@@ -1228,6 +1302,7 @@ export default function Cockpit({
       surface: selection.origin || 'source',
       body: composer,
       reveal: true,
+      fresh: true,
     })
   }
   for (const expanded of onPage) {
@@ -1241,6 +1316,7 @@ export default function Cockpit({
       side: expanded.side,
       line: expanded.end || expanded.start!,
       surface,
+      tone: tone(expanded),
       reveal: reveal === expanded.id,
       body: (
         <>
@@ -1292,7 +1368,7 @@ export default function Cockpit({
     <>
       <button
         className="icon"
-        disabled={!visible.length}
+        disabled={!reachable.length}
         title="Previous comment · Alt+Up"
         onClick={() => next(-1)}
       >
@@ -1300,7 +1376,7 @@ export default function Cockpit({
       </button>
       <button
         className="icon"
-        disabled={!visible.length}
+        disabled={!reachable.length}
         title="Next comment · Alt+Down"
         onClick={() => next(1)}
       >
@@ -1323,11 +1399,11 @@ export default function Cockpit({
     />
   )
   function renderEditor(value: Diff, measure?: (size: StreamSize) => void) {
-    const here = value.path === file
+    const reading = value.path === file
     return (
       <Editor
         key={value.path}
-        active={here}
+        active={reading}
         measure={measure}
         initialPosition={measure ? undefined : presentation.initialPosition}
         remember={presentation.remember}
@@ -1337,30 +1413,30 @@ export default function Cockpit({
         split={panes.split}
         onSplit={(split) => options({ split })}
         comments={markers.get(value.path) ?? emptyMarkers}
-        selection={here ? selection : undefined}
+        selection={reading ? selection : undefined}
         onSelect={(anchor) => {
-          if (!creating && here) select(anchor)
+          if (!creating && reading) select(anchor)
         }}
         onMarker={marker}
         onCreate={
           historic || creating
             ? undefined
             : (anchor) => {
-                if (!here) choose(value.path, false)
+                if (!reading) choose(value.path, false)
                 create(anchor)
               }
         }
         onHover={hover}
         hovered={hovered}
-        threads={here ? threads : []}
-        focus={here ? focused : undefined}
-        jump={here && !!jump && jump === focused?.id}
+        threads={reading ? threads : []}
+        focus={reading ? focused : undefined}
+        jump={reading && !!jump && jump === focused?.id}
         jumped={() => requestJump(undefined)}
         theme={setup.settings.theme}
         wrap={wrap}
         hidden={hidden}
         tools={
-          here &&
+          reading &&
           selection &&
           !creating && (
             <>
@@ -1397,7 +1473,7 @@ export default function Cockpit({
     return comment ? [{ comment, at }] : []
   })
   const panelCount: Record<string, [number, string]> = {
-    Discuss: [comments.length, ''],
+    Discuss: [comments.filter((c) => !setAside(c)).length, ''],
     Agent: [findings.length, ''],
     Activity: [news.length, 'need'],
   }
@@ -1449,29 +1525,31 @@ export default function Cockpit({
         </div>
         <div className="head-actions">
           {(doc || !s.iteration.id) && coverage}
-          {!local && (
+          <div className="button-group">
+            {!local && (
+              <button
+                title="Open in Azure DevOps"
+                className="icon"
+                onClick={() => external(sourceLink(url, selection?.file, selection?.start))}
+              >
+                <ExternalLink />
+              </button>
+            )}
             <button
-              title="Open in Azure DevOps"
-              className="icon"
-              onClick={() => external(sourceLink(url, selection?.file, selection?.start))}
+              className={'icon' + (view.saved ? ' on' : '')}
+              title={view.saved ? 'Remove from saved' : 'Save for later'}
+              onClick={() => bookmark().catch(report)}
             >
-              <ExternalLink />
+              <Bookmark fill={view.saved ? 'currentColor' : 'none'} />
             </button>
-          )}
-          <button
-            className={'icon' + (view.saved ? ' on' : '')}
-            title={view.saved ? 'Remove from saved' : 'Save for later'}
-            onClick={() => bookmark().catch(report)}
-          >
-            <Bookmark fill={view.saved ? 'currentColor' : 'none'} />
-          </button>
-          {local ? (
-            <button title="Refresh review · F5" className="icon" disabled={busy} onClick={() => refresh()}>
-              <RefreshCw className={busy ? 'spin' : ''} />
-            </button>
-          ) : (
-            <LiveState live={liveReview} busy={busy} refresh={() => refresh()} />
-          )}
+            {local ? (
+              <button title="Refresh review · F5" className="icon" disabled={busy} onClick={() => refresh()}>
+                <RefreshCw className={busy ? 'spin' : ''} />
+              </button>
+            ) : (
+              <LiveState live={liveReview} busy={busy} refresh={() => refresh()} />
+            )}
+          </div>
           {!working && (
             <button
               className="outline run-ai"
@@ -1548,102 +1626,165 @@ export default function Cockpit({
     </header>
   )
 
+  // The two lists people live in are buttons. Anything narrower is a choice in
+  // the filter, which names itself only while it is on.
+  const special = !['All', attentionFilter].includes(filter)
+  const voices = (
+    <Voices
+      items={passing.filter((c) => here(c) && !setAside(c))}
+      chosen={facets}
+      choose={hear}
+      org={org}
+      runLabel={(id) => {
+        const r = runs.find((run) => run.id === id)
+        return r ? `${r.iteration ? `v${r.iteration} · ` : ''}${when(r.started)}` : short(id)
+      }}
+    />
+  )
+  const sorting = (
+    <label className="pick" title="Sort comments">
+      <ArrowDownWideNarrow />
+      <span>{sorts[sort]}</span>
+      <select
+        aria-label="Sort comments"
+        value={sort}
+        onChange={(e) => {
+          options({ sort: e.target.value as Sort })
+          focus('')
+        }}
+      >
+        {Object.entries(sorts).map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+  const arranging = (
+    <Arrange
+      layout={layout}
+      choose={(next) => {
+        showInline(undefined)
+        options({ layout: next })
+      }}
+      any={!!visible.length}
+      canInline={!!eligible.length}
+      changed={!!Object.keys(deck).length}
+      minimize={() => update({ minimized: [...new Set([...minimized, ...visibleIds])] })}
+      expand={() => update({ minimized: [...minimized].filter((id) => !visibleIds.has(id)) })}
+      inline={() => placeAll(true)}
+      float={() => placeAll(false)}
+      reset={() => {
+        showInline(undefined)
+        update(() => ({}))
+      }}
+    />
+  )
   const discuss = (
     <>
-      {triage ? (
-        <div className="attention-scope" role="group" aria-label="Discussion inbox">
-          <button
-            aria-pressed={filter === attentionFilter}
-            onClick={() => filterBy(attentionFilter)}
-            title="Your next actions and decisions"
-          >
-            Needs my attention <span>{attentionCount}</span>
-          </button>
-          <button aria-pressed={filter === 'All'} onClick={() => filterBy('All')}>
-            All discussions <span>{scope.length}</span>
-          </button>
+      <div className="discuss-head">
+        <div className="discuss-row">
+          {triage ? (
+            <div className="segmented inbox-switch" role="group" aria-label="Discussion inbox">
+              <button
+                className={filter === attentionFilter ? 'on' : ''}
+                aria-pressed={filter === attentionFilter}
+                onClick={() => filterBy(attentionFilter)}
+                title="Everything waiting for your answer or decision"
+              >
+                Needs me <span>{attentionCount}</span>
+              </button>
+              <button
+                className={filter === 'All' ? 'on' : ''}
+                aria-pressed={filter === 'All'}
+                onClick={() => filterBy('All')}
+                aria-label="All discussions"
+                title="Every discussion and draft"
+              >
+                All <span>{scope.filter((c) => !setAside(c)).length}</span>
+              </button>
+            </div>
+          ) : (
+            <b className="list-title">
+              {panel === 'Agent'
+                ? `${findings.length} ${findings.length === 1 ? 'finding' : 'findings'}`
+                : comments.length
+                  ? `${comments.length} in this review`
+                  : 'No discussions'}
+            </b>
+          )}
+          {(files.length > 1 || fileOnly) && (
+            <button
+              className="toggle"
+              aria-label="Current file"
+              aria-pressed={fileOnly}
+              title={fileOnly ? 'Show comments from every file' : `Show only comments on ${nameOf(file)}`}
+              onClick={() => only(!fileOnly)}
+            >
+              This file <span>{currentFile.filter((c) => !setAside(c)).length}</span>
+            </button>
+          )}
           <span className="grow" />
-          {arrows}
-          <button className="icon" title="Add draft" disabled={historic} onClick={() => create(selection)}>
-            <Plus />
-          </button>
-        </div>
-      ) : (
-        panel === 'Discuss' && (
-          <div className="attention-scope">
-            <b>{comments.length ? `${comments.length} in this review` : 'No discussions'}</b>
-            <span className="grow" />
-            {arrows}
-            <button className="icon" title="Add draft" disabled={historic} onClick={() => create(selection)}>
+          {panel === 'Agent' && (
+            <>
+              {voices}
+              {sorting}
+              {arranging}
+            </>
+          )}
+          <div className="button-group">{arrows}</div>
+          {panel === 'Discuss' && (
+            <button
+              className="icon outline"
+              title="Write a comment"
+              aria-label="Add draft"
+              disabled={historic}
+              onClick={() => create(selection)}
+            >
               <Plus />
             </button>
-          </div>
-        )
-      )}
-      <div className="discuss-bar">
-        {panel === 'Discuss' && (
-          <select aria-label="Filter comments" value={filter} onChange={(e) => filterBy(e.target.value)}>
-            {triage && (
-              <optgroup label="Attention">
-                <option value={attentionFilter}>Needs me · {attentionCount}</option>
-                {(Object.keys(buckets) as Bucket[]).map((key) => (
-                  <option value={key} key={key}>
-                    {buckets[key]} · {countOf(key)}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-            {[
-              'All',
-              'To me',
-              'Other replies',
-              'My threads',
-              'My comments',
-              'My resolved',
-              'Unresolved',
-              'Resolved',
-              'Won’t fix',
-              'Drafts',
-              'Approved',
-            ].map((f) => (
-              <option key={f}>{f}</option>
-            ))}
-          </select>
-        )}
-        <select aria-label="Filter by author" value={authors} onChange={(e) => showAuthors(e.target.value)}>
-          {['Everyone', 'People', 'You', 'AI', 'PowerReviewer', 'External AI', 'Automation', 'Unknown'].map(
-            (name) => (
-              <option key={name}>{name}</option>
-            ),
           )}
-        </select>
-        <button
-          className="scope-toggle"
-          aria-pressed={fileOnly}
-          title={fileOnly ? 'Show comments from every file' : `Show only comments on ${nameOf(file)}`}
-          onClick={() => only(!fileOnly)}
-        >
-          Current file <span>{currentFile.length}</span>
-        </button>
-        <span className="grow" />
-        <Arrange
-          layout={layout}
-          choose={(next) => {
-            showInline(undefined)
-            options({ layout: next })
-          }}
-          any={!!visible.length}
-          canInline={!!eligible.length}
-          changed={!!Object.keys(deck).length}
-          minimize={() => update({ minimized: [...new Set([...minimized, ...visibleIds])] })}
-          expand={() => update({ minimized: [...minimized].filter((id) => !visibleIds.has(id)) })}
-          inline={() => placeAll(true)}
-          float={() => placeAll(false)}
-          reset={() => {
-            showInline(undefined)
-            update(() => ({}))
-          }}
-        />
+        </div>
+        {panel === 'Discuss' && (
+          <div className="discuss-row">
+            {voices}
+            <span className="grow" />
+            {sorting}
+            <label className={'pick' + (special ? ' on' : ' bare')} title="Filter comments">
+              <ListFilter />
+              <span>{buckets[filter as Bucket] ?? filter}</span>
+              <select aria-label="Filter comments" value={filter} onChange={(e) => filterBy(e.target.value)}>
+                {triage && (
+                  <optgroup label="Attention">
+                    <option value={attentionFilter}>Needs me · {attentionCount}</option>
+                    {(Object.keys(buckets) as Bucket[]).map((key) => (
+                      <option value={key} key={key}>
+                        {buckets[key]} · {countOf(key)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {[
+                  'All',
+                  'To me',
+                  'Other replies',
+                  'My threads',
+                  'My comments',
+                  'My resolved',
+                  'Unresolved',
+                  'Resolved',
+                  'Won’t fix',
+                  'Drafts',
+                  'Approved',
+                ].map((f) => (
+                  <option key={f}>{f}</option>
+                ))}
+              </select>
+            </label>
+            {arranging}
+          </div>
+        )}
       </div>
       {creating && !selection && composer}
       <div className="scroll comments">
@@ -1654,12 +1795,7 @@ export default function Cockpit({
             report={board?.report}
             comments={comments}
             actions={actions}
-            open={(c) => {
-              selectPanel('Discuss')
-              filterBy('All')
-              only(false)
-              navigate(c)
-            }}
+            open={visitComment}
           />
         )}
         {triage && filter === attentionFilter && countOf('issues') > 0 && (
@@ -1669,24 +1805,73 @@ export default function Cockpit({
           </button>
         )}
         {layout === 'markers' && <p className="hint">Click a numbered marker to read its discussion.</p>}
-        {visible.map((item) => {
-          const c = byId.get(item.id) ?? item
-          const away = floats[c.id] || stack.includes(c.id)
-          if (layout === 'markers' && c.ordinal && !away && !expandedIds.has(c.id)) return null
-          return away || expandedIds.has(c.id) ? (
-            <button
-              className={'pin-trail' + (hovered.includes(c.id) ? ' linked' : '')}
-              key={c.id}
-              data-tone={tone(c)}
-              title="Bring this comment back to the panel"
-              onClick={() => dock(c.id)}
+        {sections.map((section) => {
+          const open = !section.title || isOpen(section)
+          const rows = section.items
+            .map((item) => byId.get(item.id) ?? item)
+            .filter(
+              (c) =>
+                layout !== 'markers' ||
+                !c.ordinal ||
+                floats[c.id] ||
+                stack.includes(c.id) ||
+                expandedIds.has(c.id),
+            )
+          if (!rows.length) return null
+          return (
+            <section
+              className="comment-group"
+              key={section.key}
+              data-section={section.key}
+              aria-label={section.title || undefined}
             >
-              <Grip />
-              {c.ordinal && `${c.ordinal} · `}
-              {c.author} · {lines(c)} · {away ? 'Floating' : 'Inline'} · Return
-            </button>
-          ) : (
-            <Card key={c.id} comment={c} actions={actions} selected={c.id === chosen} />
+              {section.title && (sections.length > 1 || sort === 'relevance') && (
+                <h4 className="group-bar">
+                  <button aria-expanded={open} onClick={() => fold(section, !open)}>
+                    {open ? <ChevronDown /> : <ChevronRight />}
+                    <span>{section.title}</span>
+                    <small>{rows.length}</small>
+                  </button>
+                </h4>
+              )}
+              {section.key === 'aside' && (
+                <div className="aside-note">
+                  <span>
+                    {rows.length === 1 ? 'A draft for an older version' : 'Drafts for older versions'}:{' '}
+                    {asideSummary(rows, attention)}.
+                  </span>
+                  <button className="outline small" onClick={() => void discardAside(rows)}>
+                    Discard {rows.length === 1 ? 'it' : `all ${rows.length}`}
+                  </button>
+                </div>
+              )}
+              {open &&
+                rows.map((c) => {
+                  const away = floats[c.id] || stack.includes(c.id)
+                  return away || expandedIds.has(c.id) ? (
+                    <button
+                      className={'pin-trail' + (hovered.includes(c.id) ? ' linked' : '')}
+                      key={c.id}
+                      data-tone={tone(c)}
+                      title="Bring this comment back to the panel"
+                      onClick={() => dock(c.id)}
+                      onMouseEnter={() => hover([c.id], false)}
+                      onMouseLeave={() => hover([], false)}
+                    >
+                      {c.ordinal && <i className="annotation-index">{c.ordinal}</i>}
+                      {/* Who started it and who had the last word */}
+                      {[...new Map(lastWords(c).map((v) => [v.key, v])).values()].map((v) => (
+                        <AuthorFace key={v.key} kind={v.kind} name={v.name} id={v.id} org={org} size={20} />
+                      ))}
+                      <span className="crop grow">{plain(c.title || c.body)}</span>
+                      <small>{away ? 'Floating' : lines(c)}</small>
+                      <PanelRightOpen />
+                    </button>
+                  ) : (
+                    <Card key={c.id} comment={c} actions={actions} selected={c.id === chosen} />
+                  )
+                })}
+            </section>
           )
         })}
         {agentNotes &&
@@ -1701,7 +1886,7 @@ export default function Cockpit({
               {f.message && <blockquote>{f.message}</blockquote>}
             </div>
           ))}
-        {!visible.length &&
+        {!visible.some((c) => !setAside(c)) &&
           !creating &&
           !showDecisions &&
           (toDisplay.length || (panel === 'Agent' && board?.report?.thread_reviews?.length) ? (
@@ -1714,12 +1899,12 @@ export default function Cockpit({
               <button
                 className="text-btn"
                 onClick={() => {
-                  if (!fileOnly && authors === 'Everyone') filterBy('All')
-                  showAuthors('Everyone')
+                  if (!fileOnly && !picky(facets)) filterBy('All')
+                  hear(everyone)
                   only(false)
                 }}
               >
-                {fileOnly || authors !== 'Everyone' ? 'Show all files and authors' : 'All discussions'}
+                {fileOnly || picky(facets) ? 'Show all files and authors' : 'All discussions'}
               </button>
             </Empty>
           ) : (
@@ -1793,7 +1978,6 @@ export default function Cockpit({
               </option>
             ))}
           </select>
-          {arrows}
         </div>
       )}
       {board?.report && (
@@ -1807,7 +1991,7 @@ export default function Cockpit({
               Older results · v{selectedRun.iteration} reviewed · latest v{s.iteration.id}
             </b>
           )}
-          <p>{board.report.summary}</p>
+          <p>{readable(board.report.summary)}</p>
           <RunLimits job={selectedJob} limitations={board.report.limitations} />
           <button className="text-btn" onClick={() => showProof({ run: board.report.run_id })}>
             <Link />
@@ -1867,6 +2051,9 @@ export default function Cockpit({
               counts={counts}
               fresh={freshFiles}
               unsaved={unsaved}
+              linked={hovered
+                .map((id) => toDisplay.find((c) => c.id === id)?.file)
+                .find((f) => f && f !== file)}
               changed={changed}
               checkpoints={s.review.checkpoints}
               comparing={compare}
@@ -1950,31 +2137,33 @@ export default function Cockpit({
                     )
                   })}
               </div>
-              {['split', 'inline'].includes(mode) && (
+              <div className="button-group">
+                {['split', 'inline'].includes(mode) && (
+                  <button
+                    title="Fold unchanged lines"
+                    aria-pressed={hidden}
+                    className="icon"
+                    onClick={() => updateReader({ hidden: !hidden })}
+                  >
+                    <ChevronsUpDown />
+                  </button>
+                )}
                 <button
-                  title="Fold unchanged lines"
-                  aria-pressed={hidden}
+                  title="Wrap lines"
+                  aria-pressed={wrap}
                   className="icon"
-                  onClick={() => updateReader({ hidden: !hidden })}
+                  onClick={() => updateReader({ wrap: !wrap })}
                 >
-                  <ChevronsUpDown />
+                  <WrapText />
                 </button>
-              )}
-              <button
-                title="Wrap lines"
-                aria-pressed={wrap}
-                className="icon"
-                onClick={() => updateReader({ wrap: !wrap })}
-              >
-                <WrapText />
-              </button>
-              <button
-                title="Find in file · Ctrl+F"
-                className="icon"
-                onClick={() => window.dispatchEvent(new Event('studio-find'))}
-              >
-                <Search />
-              </button>
+                <button
+                  title="Find in file · Ctrl+F"
+                  className="icon"
+                  onClick={() => window.dispatchEvent(new Event('studio-find'))}
+                >
+                  <Search />
+                </button>
+              </div>
               <button
                 title="Toggle inspector"
                 aria-pressed={right}
@@ -2127,6 +2316,14 @@ export default function Cockpit({
             </aside>
           )}
         </div>
+        <Leads
+          root={root}
+          comments={hovered
+            .filter((id) => !floats[id] && !stack.includes(id) && !expandedIds.has(id))
+            .slice(0, 3)
+            .flatMap((id) => byId.get(id) ?? toDisplay.find((c) => c.id === id) ?? [])
+            .filter((c) => c.file && c.start && (!c.stale || c.atOrigin))}
+        />
         {!!stack.length && (
           <FloatingStack
             at={deck.stackPosition}

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
-from studio_contract import browser, CAPTURES, Desk, seed_azure
+from studio_contract import browser, CAPTURES, Desk, everything, seed_azure
 
 
 def stream(page,click,screen):
@@ -19,7 +19,7 @@ def stream(page,click,screen):
             const code=Array.from(block?.querySelectorAll('.view-line')||[]).find(n=>n.innerText.includes(text))?.getBoundingClientRect();
             return [line,code].every(r=>r&&r.height>0&&r.top>=stream.top+45&&r.bottom<=stream.bottom)}''',arg=[selector,text])
     page.locator('.subject',has_text='#4242').click()
-    page.get_by_role('button',name='All discussions',exact=False).click()
+    everything(page)
     page.locator('.canvas.split .modified .view-line').first.wait_for()
     click('All changes')
     scroll=page.locator('.change-stream')
@@ -52,7 +52,8 @@ def stream(page,click,screen):
     destination.locator('.modified .pin').first.click()
     destination.locator('.code-thread .comment').wait_for();frames()
     screen('stream-jump')
-    destination.locator('.code-thread').get_by_title('Collapse inline comment').click()
+    destination.locator('.code-thread').get_by_label('Show in the text').click()
+    destination.locator('.code-thread').wait_for(state='detached')
     page.keyboard.press('Control+f')
     page.get_by_label('Find in file').fill('value38')
     destination.locator('.modified .file-hit.current').first.wait_for();frames()

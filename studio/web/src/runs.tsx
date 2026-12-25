@@ -11,7 +11,7 @@ import {
   TriangleAlert,
   X,
 } from './icons'
-import { active, ago, api, pretty, report, subjectKey, type Job } from './api'
+import { active, ago, api, pretty, readable, report, subjectKey, type Job } from './api'
 import { Panel } from './menu'
 import { Elapsed, JobLinks, jobTitle, when, type OpenJob } from './progress'
 import { Empty } from './ui'
@@ -116,7 +116,7 @@ function RunRow({ job, actions, compact = false }: { job: Job; actions: RunActio
             <RunProgress job={job} />
           ) : (
             <span className={compact ? 'crop' : ''}>
-              <b>{job.ready ? 'New results' : jobTitle(job)}</b> {job.error || job.activity}
+              <b>{job.ready ? 'New results' : jobTitle(job)}</b> {job.error || readable(job.activity)}
             </span>
           )}
         </button>

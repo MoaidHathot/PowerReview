@@ -4,7 +4,11 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: clamp(18px, 3.2vh, 34px) clamp(18px, 2.4vw, 46px) 0;
+  margin: 0 6px 6px 0;
+  padding: clamp(16px, 2.6vh, 28px) clamp(14px, 1.6vw, 30px) 0;
+  border-radius: 0 0 10px 10px;
+  background: var(--bg);
+  box-shadow: var(--stand);
 }
 .mast {
   flex: none;
@@ -54,7 +58,7 @@
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 8px 16px;
-  margin-top: clamp(14px, 2.6vh, 26px);
+  margin-top: clamp(12px, 2vh, 20px);
 }
 .tabs {
   display: flex;
@@ -80,8 +84,30 @@
   color: var(--ink);
   font-weight: 600;
 }
+/* Filters sit in one groove, like every other choice between a few views. */
 .feed-meta .tabs {
-  margin-left: -9px;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--well);
+  box-shadow: var(--press);
+}
+.feed-meta .tabs button {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--soft);
+  font-size: 13.5px;
+}
+.feed-meta .tabs button.selected {
+  background: var(--raised), var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    0 0 0 1px var(--edge),
+    var(--rest);
+  color: var(--ink);
 }
 .tabs button span {
   font-variant-numeric: tabular-nums;
@@ -93,8 +119,13 @@
   display: flex;
   align-items: center;
   gap: 7px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--field);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, #000 12%, transparent);
   color: var(--mute);
-  border-bottom: 1px solid var(--line);
 }
 .search:focus-within {
   border-color: var(--ink);
@@ -109,6 +140,7 @@
   border: 0;
   outline: 0;
   background: none;
+  box-shadow: none;
   color: var(--ink);
 }
 .pick-one {
@@ -119,19 +151,28 @@
   font-size: 13px;
 }
 .pick-one select {
-  padding: 5px 22px 5px 4px;
-  border-color: transparent;
-  background-color: transparent;
+  height: 32px;
+  padding: 0 24px 0 10px;
+  border-radius: 7px;
 }
-.feed-meta .icon {
-  margin-left: -8px;
+.feed-meta {
+  align-items: center;
+}
+.feed-meta > .icon {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--raised), var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--rest);
 }
 .inline-warning {
   justify-content: flex-start;
   max-height: 84px;
   margin-top: 12px;
   overflow: auto;
-  border-radius: 0;
   text-align: left;
 }
 
@@ -142,12 +183,39 @@
   min-height: 0;
   margin-top: 10px;
 }
+/* Each group is a sheet of its own, in a tray. */
 .records {
   flex: 1;
   min-height: 0;
-  margin: 0 -10px;
-  padding: 0 10px 14px;
+  padding: 9px 9px 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--well);
+  box-shadow: var(--press);
   overflow-y: auto;
+}
+.records > section {
+  margin-bottom: 9px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: var(--stand);
+}
+.records > section > .pr-row + .pr-row::after {
+  content: '';
+  position: absolute;
+  inset: 0 12px auto;
+  height: 1px;
+  background: var(--line);
+}
+.records > section > .pr-row:last-child {
+  border-radius: 0 0 7px 7px;
+}
+.records > section > .pr-row:first-child {
+  border-radius: 7px 7px 0 0;
+}
+.records > section > .pr-row:only-child {
+  border-radius: 7px;
 }
 .pr-row {
   --columns: 16px minmax(0, 1fr) minmax(130px, 13%) minmax(150px, 14%) minmax(180px, 21%) 116px;
@@ -156,9 +224,8 @@
   grid-template-columns: var(--columns);
   align-items: center;
   gap: 0 18px;
-  min-height: 55px;
-  padding: 7px 8px;
-  border-radius: 4px;
+  min-height: 57px;
+  padding: 8px 12px;
 }
 .of-mine .pr-row {
   --columns: 16px minmax(0, 1fr) minmax(104px, 9%) minmax(170px, 17%) minmax(180px, 21%) 116px;
@@ -175,7 +242,7 @@
 .pr-row.wants::before {
   content: '';
   position: absolute;
-  left: 12px;
+  left: 16px;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -199,10 +266,8 @@
 }
 .pr-row.labels {
   flex: none;
-  min-height: 34px;
-  padding-block: 2px;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
+  min-height: 32px;
+  padding: 2px 22px;
   color: var(--mute);
   font-size: 13px;
 }
@@ -243,24 +308,29 @@
 }
 .group-head {
   position: sticky;
-  top: 0;
+  top: -9px;
   z-index: 2;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 0 3px;
-  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  border-radius: 7px 7px 0 0;
+  background: var(--band);
   font-size: 14.5px;
 }
-.group-head::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--line);
+.group-head:last-child {
+  border-bottom: 0;
+  border-radius: 7px;
+}
+.group-head > span {
+  padding: 8px 0 8px 14px;
 }
 .group-head button {
-  gap: 7px;
-  padding: 3px 6px 3px 2px;
+  justify-content: flex-start;
+  flex: 1;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 7px 7px 0 0;
   color: var(--ink);
   font-size: 14.5px;
   font-weight: 600;
@@ -454,8 +524,7 @@
   flex: none;
   align-items: center;
   gap: 14px;
-  min-height: 42px;
-  border-top: 1px solid var(--line);
+  min-height: 40px;
   color: var(--mute);
   font-size: 12.5px;
 }
@@ -472,12 +541,8 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
+  padding: 8px 2px;
   color: var(--soft);
-}
-.runs .group-head {
-  padding-block: 16px 5px;
 }
 @media (max-width: 1420px) {
   .pr-row {

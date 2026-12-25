@@ -36,7 +36,7 @@ function Scale({
   const [a, b] = [Math.min(...shown), Math.max(...shown)]
   const marks = new Map(versions.map((v) => [v.id, v]))
   const most = Math.max(1, ...versions.map((v) => v.discussions))
-  const step = last > 60 ? 20 : last > 24 ? 10 : 5
+  const step = last > 60 ? 20 : last > 24 ? 10 : last > 10 ? 5 : 1
   const about = hover ? marks.get(hover) : undefined
   function begin(e: React.PointerEvent) {
     if (e.button !== 0) return
@@ -63,7 +63,6 @@ function Scale({
       ref={track}
       role="group"
       aria-label="Versions"
-      style={{ maxWidth: `${(last - 1) * 74}px` }}
       onPointerDown={begin}
       onPointerMove={(e) => point(idAt(e.clientX))}
       onPointerLeave={() => point(undefined)}

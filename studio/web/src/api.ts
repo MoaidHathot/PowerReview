@@ -377,7 +377,18 @@ export type ThreadJudgment = {
   revalidated?: boolean
   citations?: { id: string; file?: string; lines?: string; side?: string }[]
 }
+/** What one review concluded about drafts for earlier versions, and where each point can be read now. */
+export type FollowUp = {
+  drafts: string[]
+  outcome: string
+  reason: string
+  private?: boolean
+  draft?: string
+  thread?: number
+  finding?: any
+}
 export type Run = {
+  follow_ups?: FollowUp[]
   judgments?: ThreadJudgment[]
   version?: string
   id: string
@@ -399,6 +410,15 @@ export type Comment = {
   id: string
   atOrigin?: boolean
   authorKind?: 'you' | 'person' | 'reviewer' | 'external_ai' | 'automation' | 'system' | 'unknown'
+  /** Everyone who speaks here. Whoever started it comes first. */
+  voices?: import('./speakers').Speaker[]
+  /** Who said each message of a discussion. */
+  speakers?: Map<number, import('./speakers').Speaker>
+  /** The account an agent's words were posted from. */
+  postedBy?: string
+  severity?: string
+  /** Older drafts that make the same point. */
+  earlier?: string[]
   ordinal?: number
   kind: 'thread' | 'draft' | 'finding'
   body: string
@@ -610,6 +630,21 @@ export function ago(value?: string) {
 }
 export const pretty = (value: string) =>
   value === 'wont_fix' ? 'Won’t fix' : value?.replace(/[_-]+/g, ' ').replace(/^./, (c) => c.toUpperCase()) || ''
+// A review's own summary counts outcomes by their names in code.
+const outcomes: Record<string, string> = {
+  Addressed: 'fixed',
+  PartiallyAddressed: 'partly fixed',
+  StillApplies: 'still apply',
+  Regressed: 'came back',
+  Obsolete: 'no longer relevant',
+  NeedsHuman: 'need you',
+}
+export const readable = (summary = '') =>
+  summary.replace(
+    /(\d+) (Addressed|PartiallyAddressed|StillApplies|Regressed|Obsolete|NeedsHuman)\b/g,
+    (_, n, name) =>
+      `${n} ${n === '1' && name === 'StillApplies' ? 'still applies' : n === '1' && name === 'NeedsHuman' ? 'needs you' : outcomes[name]}`,
+  )
 export const nameOf = (path: string) => path.split('/').pop() || path
 export const short = (s: string) => s?.slice(0, 8) || ''
 export const active = (job: Job) => ['queued', 'running'].includes(job.state)

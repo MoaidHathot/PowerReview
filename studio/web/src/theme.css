@@ -1,5 +1,12 @@
-/* The interface is ink on a sheet. Colour means one of four things: something
-   needs you, the AI did it, a person did it, or a verdict was given. */
+/* Sheets on a coloured desk. Every level has its own tone, edge and shadow:
+     desk    what everything lies on, in the colour of the frame
+     sheet   one area of work: files, code, conversation (--bg)
+     band    a sheet's own toolbar
+     well    a tray set into a sheet, holding cards or text to type
+     card    something you can pick up: a comment, a panel (--lift)
+     raised  something you can press
+   Colour means one of four things: something needs you, the AI did it, a person
+   did it, or a verdict was given. */
 :root {
   --ui: Bahnschrift, 'DIN Alternate', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
   --text: 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
@@ -21,11 +28,16 @@
 /* Pine, the default */
 :root,
 [data-theme='dark'] {
-  --frame: #0d2622;
-  --on-frame: #c9dcd4;
-  --bg: #171b1b;
-  --lift: #1f2525;
-  --line: #2e3636;
+  --frame: #12352f;
+  --on-frame: #cfe3db;
+  --on-desk: #cfe3db;
+  --desk: #0d2824;
+  --bg: #1c2222;
+  --band: #252d2c;
+  --well: #131818;
+  --lift: #283130;
+  --line: #35403e;
+  --edge: #4b5a57;
   --ink: #eceee9;
   --soft: #b8bfba;
   --mute: #87928e;
@@ -36,23 +48,34 @@
   --wait: #ffb057;
   --no: #ff7466;
   --on-colour: #14110c;
-  --code: #171b1b;
+  --code: #191e1e;
   --code-number: #6b7773;
-  --code-line: #1f2525;
+  --code-line: #222929;
   --keyword: #d7a6ff;
   --string: #f2b48a;
   --type: #79d6c6;
   --number: #8ec9f7;
   --note: #93a884;
-  --float: 0 14px 44px #0009, 0 2px 8px #0006;
+  --field: var(--well);
+  --shine: #ffffff14;
+  --raised: linear-gradient(#ffffff12, #ffffff05);
+  --press: inset 0 1px 3px #0009;
+  --rest: 0 1px 2px #0007;
+  --stand: 0 1px 1px #0006, 0 3px 9px #0005;
+  --float: 0 18px 50px #000a, 0 3px 10px #0007;
   color-scheme: dark;
 }
 [data-theme='graphite'] {
-  --frame: #101112;
-  --on-frame: #d3d4d0;
-  --bg: #1b1c1e;
-  --lift: #242628;
-  --line: #34373a;
+  --frame: #17191b;
+  --on-frame: #d9dad6;
+  --on-desk: #d9dad6;
+  --desk: #0c0d0e;
+  --bg: #1f2123;
+  --band: #292c2f;
+  --well: #161719;
+  --lift: #2d3033;
+  --line: #3b3f43;
+  --edge: #535960;
   --ink: #eeeeea;
   --soft: #bbbdbb;
   --mute: #8b8f91;
@@ -62,16 +85,21 @@
   --ok: #62d394;
   --wait: #ffae4a;
   --no: #ff7264;
-  --code: #1b1c1e;
+  --code: #1b1d1f;
   --code-number: #6e7276;
-  --code-line: #242628;
+  --code-line: #25282a;
 }
 [data-theme='wine'] {
-  --frame: #2c0f1a;
-  --on-frame: #e8cfd5;
-  --bg: #1b1a1b;
-  --lift: #252223;
-  --line: #383235;
+  --frame: #431526;
+  --on-frame: #f0d6dd;
+  --on-desk: #f0d6dd;
+  --desk: #310e1b;
+  --bg: #221d1f;
+  --band: #2d2629;
+  --well: #181415;
+  --lift: #312a2d;
+  --line: #41383c;
+  --edge: #5f5258;
   --ink: #f1ecea;
   --soft: #c2baba;
   --mute: #938a8c;
@@ -81,16 +109,21 @@
   --ok: #6fcf97;
   --wait: #f8ae55;
   --no: #ff7462;
-  --code: #1b1a1b;
+  --code: #1e1a1b;
   --code-number: #756c6f;
-  --code-line: #252223;
+  --code-line: #292325;
 }
 [data-theme='light'] {
-  --frame: #17181a;
-  --on-frame: #dcddd8;
-  --bg: #f4f4f1;
+  --frame: #1f2325;
+  --on-frame: #e3e4df;
+  --on-desk: #24282a;
+  --desk: #c8cac1;
+  --bg: #f8f8f5;
+  --band: #ebece6;
+  --well: #dedfd7;
   --lift: #ffffff;
-  --line: #d9dad4;
+  --line: #d3d5cc;
+  --edge: #a9aca1;
   --ink: #17181a;
   --soft: #474b4d;
   --mute: #6c7172;
@@ -102,14 +135,20 @@
   --no: #bd2d1d;
   --on-colour: #ffffff;
   --code: #ffffff;
-  --code-number: #9a9f9b;
-  --code-line: #f4f4f1;
+  --code-number: #8f948f;
+  --code-line: #f3f4ef;
   --keyword: #7a32ab;
   --string: #9a4413;
   --type: #006a70;
   --number: #145ba6;
   --note: #4a6f36;
-  --float: 0 14px 44px #1a1d1a33, 0 2px 8px #1a1d1a1f;
+  --field: #ffffff;
+  --shine: #ffffff;
+  --raised: linear-gradient(#ffffff, #f1f2ed);
+  --press: inset 0 1px 3px #1a1d1a33;
+  --rest: 0 1px 2px #1a1d1a2e;
+  --stand: 0 1px 1px #1a1d1a1f, 0 3px 10px #1a1d1a1f;
+  --float: 0 18px 50px #1a1d1a40, 0 3px 10px #1a1d1a26;
   color-scheme: light;
 }
 
@@ -123,7 +162,7 @@ body,
   margin: 0;
   height: 100dvh;
   overflow: hidden;
-  background: var(--bg);
+  background: var(--desk);
 }
 h1,
 h2,
@@ -150,7 +189,7 @@ h4 {
   line-height: 1.25;
 }
 h2 {
-  font-size: 19px;
+  font-size: 17px;
 }
 h3 {
   font-size: 15.5px;
@@ -263,17 +302,21 @@ button {
   min-width: 0;
   padding: 6px 10px;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: 5px;
   background: none;
   color: var(--soft);
   font-size: 13.5px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1.35;
   cursor: pointer;
 }
 button:hover {
   color: var(--ink);
   background: var(--hover);
+}
+:is(.outline, .primary, .button-group > button):active:not(:disabled) {
+  box-shadow: var(--press);
+  transform: translateY(0.5px);
 }
 button:disabled {
   opacity: 0.45;
@@ -287,9 +330,22 @@ button:disabled:hover {
   outline: 2px solid var(--ink);
   outline-offset: 1px;
 }
-/* A field inside a frame shows focus on the frame. */
+/* A field inside a frame is only text. The frame shows the edge and the focus. */
+:is(.prompt, .composer, .inline-field, .search, .model-input) :is(input, textarea):not([type='checkbox']) {
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
 :is(.prompt, .composer, .inline-field, .search, .model-input) :is(input, textarea):focus-visible {
   outline: none;
+}
+.prompt,
+.inline-field,
+.model-input {
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--field);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, #000 12%, transparent);
 }
 .icon {
   padding: 6px;
@@ -302,24 +358,65 @@ button:disabled:hover {
   background: var(--hover);
 }
 .outline {
-  border-color: var(--line);
+  border-color: var(--edge);
+  background: var(--raised), var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--rest);
   color: var(--ink);
   white-space: nowrap;
 }
 .outline:hover {
   border-color: var(--mute);
+  background: var(--raised), color-mix(in srgb, var(--ink) 6%, var(--lift));
 }
 .primary {
-  background: var(--ink);
+  background: linear-gradient(#ffffff1f, #ffffff00), var(--ink);
   border-color: var(--ink);
+  box-shadow: var(--rest);
   color: var(--bg);
   font-weight: 600;
   white-space: nowrap;
 }
+/* Related buttons share one body. */
+.button-group {
+  display: flex;
+  flex: none;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--raised), var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--rest);
+}
+.button-group:empty {
+  display: none;
+}
+.button-group > button {
+  height: 30px;
+  border: 0;
+  border-radius: 0;
+}
+.button-group > button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+.button-group > button:last-child {
+  border-radius: 0 5px 5px 0;
+}
+.button-group > button:only-child {
+  border-radius: 5px;
+}
+.button-group > button + button {
+  border-left: 1px solid var(--line);
+}
+.button-group > button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  box-shadow: var(--press);
+}
 .primary:hover,
 .primary:disabled:hover {
   color: var(--bg);
-  background: color-mix(in srgb, var(--ink) 86%, var(--bg));
+  background: linear-gradient(#ffffff1f, #ffffff00), color-mix(in srgb, var(--ink) 86%, var(--bg));
 }
 .primary span {
   font-variant-numeric: tabular-nums;
@@ -361,11 +458,18 @@ input:not([type='checkbox'], [type='radio'], [type='range']),
 textarea {
   min-width: 0;
   padding: 7px 9px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  background-color: var(--lift);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background-color: var(--field);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, #000 12%, transparent);
   font-size: 13.5px;
   line-height: 1.45;
+}
+select {
+  background-color: var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--rest);
 }
 textarea {
   font-family: var(--text);
@@ -446,9 +550,10 @@ input:disabled {
 }
 kbd {
   padding: 1px 5px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-bottom-width: 2px;
-  border-radius: 3px;
+  border-radius: 4px;
+  background: var(--lift);
   font: 500 11.5px/1.35 var(--ui);
   color: var(--soft);
   white-space: nowrap;
@@ -479,23 +584,58 @@ progress:indeterminate {
     background-position: -60% 0;
   }
 }
+/* A groove with one raised piece in it. */
 .segmented {
   display: flex;
+  gap: 1px;
+  padding: 2px;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: 7px;
+  background: var(--well);
+  box-shadow: var(--press);
 }
 .segmented button {
   gap: 6px;
-  padding: 4px 8px;
+  height: 26px;
+  padding: 0 9px;
   border: 0;
-  border-radius: 2px;
+  border-radius: 5px;
   font-size: 13px;
-  color: var(--mute);
+  color: var(--soft);
   white-space: nowrap;
 }
 .segmented button.on {
+  background: var(--raised), var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    0 0 0 1px var(--edge),
+    var(--rest);
   color: var(--ink);
-  background: var(--hover);
+  font-weight: 600;
+}
+/* One switch on its own: up is off, down is on. */
+.toggle {
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-color: var(--edge);
+  background: var(--raised), var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--rest);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.toggle[aria-pressed='true'] {
+  border-color: var(--mute);
+  background: var(--well);
+  box-shadow: var(--press);
+  color: var(--ink);
+  font-weight: 600;
+}
+.toggle span {
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
 }
 .badge {
   display: inline-flex;
@@ -532,7 +672,8 @@ progress:indeterminate {
   align-items: center;
   gap: 9px;
   padding: 9px 12px;
-  border-left: 3px solid var(--no);
+  border: 1px solid color-mix(in srgb, var(--no) 40%, transparent);
+  border-radius: 8px;
   background: color-mix(in srgb, var(--no) 9%, var(--bg));
   color: var(--ink);
   font-size: 13px;
@@ -608,13 +749,20 @@ progress:indeterminate {
   object-fit: cover;
 }
 .face:not([data-kind='person']) {
-  border-radius: 3px;
+  border-radius: 22%;
 }
 .face[data-kind='ai'] {
   background: var(--ai);
   color: var(--on-colour);
 }
+/* Every agent has its own tint and initials, inside the colour of the AI. */
 .face[data-kind='other_ai'] {
+  background: var(--shade);
+  box-shadow:
+    inset 0 0 0 1.5px var(--ai),
+    inset 0 0 0 2.5px color-mix(in srgb, var(--shade) 60%, #000);
+}
+.face[data-kind='other_ai']:has(svg) {
   background: color-mix(in srgb, var(--ai) 22%, var(--line));
   color: var(--ai);
 }
@@ -786,11 +934,13 @@ button.pr-status svg:last-child {
   max-height: calc(100vh - 16px);
   overflow: auto;
   padding: 14px;
-  border: 1px solid color-mix(in srgb, var(--mute) 45%, var(--line));
-  border-radius: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
   background: var(--lift);
   color: var(--ink);
-  box-shadow: var(--float);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--float);
 }
 .panel:focus {
   outline: none;
@@ -831,11 +981,13 @@ dialog {
   width: min(500px, 92vw);
   max-height: 90vh;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 5px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
   background: var(--bg);
   color: var(--ink);
-  box-shadow: var(--float);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--float);
 }
 dialog.wide {
   width: min(760px, 92vw);
@@ -873,11 +1025,24 @@ dialog::backdrop {
 .footer {
   justify-content: flex-end;
 }
+/* A dialog is a sheet with a band on top and one below. */
+.dialog-content > .heading {
+  margin: -20px -22px 0;
+  padding: 11px 12px 11px 22px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 9px 9px 0 0;
+  background: var(--band);
+}
+.dialog-content > .heading:has(+ .tabs) {
+  border-bottom: 0;
+}
 .dialog-content > .footer {
   flex-wrap: wrap;
-  margin: 2px -22px -6px;
-  padding: 14px 22px 0;
+  margin: 2px -22px -20px;
+  padding: 12px 22px;
   border-top: 1px solid var(--line);
+  border-radius: 0 0 9px 9px;
+  background: var(--band);
 }
 .dialog-content p {
   color: var(--soft);
@@ -902,7 +1067,7 @@ dialog::backdrop {
   max-height: 30vh;
   padding: 7px 8px 7px 14px;
   overflow: auto;
-  border-radius: 3px;
+  border-radius: 9px;
   background: var(--ink);
   color: var(--bg);
   font-size: 13.5px;

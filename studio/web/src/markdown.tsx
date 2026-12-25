@@ -74,7 +74,7 @@ type Props = {
   selection?: Anchor
   focus?: Comment
   onSelect?: (s: Anchor, where: Locate) => void
-  onMarker?: (id: string, surface: Surface, group?: string[]) => void
+  onMarker?: (id: string, surface: Surface, group: string[]) => void
   onCreate?: (s: Anchor) => void
   onReady?: (el: HTMLElement | null) => void
   onJump?: () => void
@@ -93,6 +93,7 @@ function PaperThread({ box, last, thread }: { box: HTMLElement; last: number; th
     }
     host.className = 'inline-thread paper-thread'
     host.dataset.afterLine = String(thread.line)
+    if (thread.tone) host.dataset.tone = thread.tone
     if (!block) box.append(host)
     else if (block.tagName === 'LI') block.append(host)
     else {
@@ -113,7 +114,7 @@ function PaperThread({ box, last, thread }: { box: HTMLElement; last: number; th
             viewport = scroller.getBoundingClientRect()
           if (rect.bottom > viewport.bottom || rect.top < viewport.top)
             scroller.scrollTop += rect.top - viewport.top - 54
-          host.querySelector('textarea')?.focus({ preventScroll: true })
+          if (thread.fresh) host.querySelector('textarea')?.focus({ preventScroll: true })
         })
       : 0
     return () => {
@@ -143,6 +144,8 @@ export function Markdown({
   selection,
 }: Props) {
   const root = useRef<HTMLDivElement>(null),
+    /** The words of each comment's passage, as far as its first rows need them. */
+    passages = useRef(new Map<string, Range[]>()),
     [ticks, save] = useState<{ items: Comment[]; top: number }[]>([])
   const directory = useContext(Mentions)
   const people = discussion && source.includes('@') ? directory?.people : undefined
@@ -276,14 +279,24 @@ export function Markdown({
     return registerPane({
       kind: 'preview',
       side: 'right',
+      file,
       node,
       anchor: (c) => {
         const box = node.querySelector(`.paper-pin.${traceClass(c.id)}`)?.getBoundingClientRect()
         return box && { x: box.right, y: box.top + box.height / 2 }
       },
+      end: (c) => {
+        const rows = (passages.current.get(c.id) ?? [])
+          .flatMap((range) => [...range.getClientRects()])
+          .filter((r) => r.width)
+        if (!rows.length) return
+        const top = Math.min(...rows.map((r) => r.top)),
+          first = rows.filter((r) => r.top < top + 6)
+        return { x: Math.max(...first.map((r) => r.right)), y: top + first[0].height / 2 }
+      },
       spine: () => (root.current?.getBoundingClientRect().left ?? 0) - 10,
     })
-  }, [html, !!onSelect])
+  }, [html, file, !!onSelect])
   function select() {
     const s = document.getSelection(),
       box = root.current
@@ -328,6 +341,7 @@ export function Markdown({
         ai: Range[] = [],
         hot: Range[] = [],
         pins = new Map<number, { items: Comment[]; top: number }>()
+      passages.current.clear()
       const marks: ((Anchor & { id?: string }) | Comment)[] =
         selection?.origin === 'source' ? [...comments, selection] : comments
       const pin = (top: number, c: Comment) => {
@@ -357,6 +371,8 @@ export function Markdown({
               ? ai
               : regular
           ).push(r)
+          const passage = c.id ? (passages.current.get(c.id) ?? []) : []
+          if (c.id && passage.length < 24) passages.current.set(c.id, [...passage, r])
           if (first && 'kind' in c) {
             const top = Math.round(
               r.getBoundingClientRect().top - box.parentElement!.getBoundingClientRect().top,

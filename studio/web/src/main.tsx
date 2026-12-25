@@ -561,6 +561,17 @@ function App() {
   }
   const repositories = new Map<string, number>()
   for (const r of inbox) repositories.set(r.repo, (repositories.get(r.repo) ?? 0) + 1)
+  const listed = new Map(all.map((r) => [subjectKey(r.url), r]))
+  // The open review knows its author. A tab that hasn't loaded yet asks the lists.
+  const authorOf = (t: Tab) => {
+    const s = t.view?.capabilities?.remote ? t.view.session : undefined,
+      row = listed.get(t.key)
+    return s?.pull_request.author?.name
+      ? { ...s.pull_request.author, org: s.provider.organization }
+      : row?.author && !row.local
+        ? { name: row.author, id: row.authorId, org: row.organization }
+        : undefined
+  }
   const tracked = jobs.find((j) => j.id === tracking)
   const shut = () => modal('')
   const actions = { open: openJob, refresh: loadJobs, track, configure }
@@ -585,6 +596,7 @@ function App() {
           state: t.state,
           news: feed.changes?.[t.url]?.unseen ?? t.news,
           job: runs.running(t.url),
+          author: authorOf(t),
         }))}
         go={go}
         close={close}

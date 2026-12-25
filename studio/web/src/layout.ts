@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { api, report, type Mode, type View } from './api'
 import type { Surface } from './annotations'
+import type { Sort } from './triage'
 
 export const layouts = {
   mixed: 'Mixed',
@@ -29,10 +30,15 @@ type Panes = {
   layout?: keyof typeof layouts
   fileOnly?: boolean
   left?: boolean
+  /** The file list in a review with a single file. */
+  single?: boolean
   right?: boolean
   width?: number
   treeWidth?: number
   split?: number
+  sort?: Sort
+  /** Comment sections somebody opened or closed. */
+  sections?: Record<string, boolean>
 }
 type Review = {
   attention?: Record<string, AttentionMark>

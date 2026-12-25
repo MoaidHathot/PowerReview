@@ -16,6 +16,8 @@ type Props = {
   fresh: Set<string>
   /** Files with text that hasn't been saved as a draft. */
   unsaved: Set<string>
+  /** Where the comment under the pointer belongs, when that isn't the open file. */
+  linked?: string
   changed: Set<string>
   checkpoints?: Record<string, { iteration?: number }>
   comparing: boolean
@@ -91,7 +93,12 @@ export function Explorer(p: Props) {
                   const count = p.counts.get(f.path) ?? 0,
                     since = p.checkpoints?.[f.path]?.iteration
                   return (
-                    <div key={f.path} className={'file' + (p.active === f.path ? ' chosen' : '')}>
+                    <div
+                      key={f.path}
+                      className={
+                        'file' + (p.active === f.path ? ' chosen' : '') + (p.linked === f.path ? ' linked' : '')
+                      }
+                    >
                       {!p.document && p.checkbox(f.path)}
                       <button
                         className="file-name"

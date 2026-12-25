@@ -1,20 +1,29 @@
-/* One review: who and what on top, then files, code and conversation. */
+/* One review: who and what on top, then files, code and conversation. Each part
+   is a sheet. The desk between two sheets is also the handle to resize them. */
 .cockpit {
   display: flex;
   flex-direction: column;
+  gap: 6px;
   min-width: 0;
+  padding: 0 6px 6px;
+  background: var(--desk);
+}
+:is(.review-head, .since, .warning.strip, .explorer, .viewer, .inspector) {
+  background: var(--bg);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent),
+    var(--stand);
 }
 .review-head {
   flex: none;
-  padding: 11px 16px 0 18px;
-  border-bottom: 1px solid var(--line);
+  padding: 11px 12px 10px 16px;
+  border-radius: 0 0 10px 10px;
   container: head / inline-size;
 }
 .head-top {
   display: flex;
-  align-items: flex-start;
-  gap: 18px;
-  padding-bottom: 9px;
+  align-items: center;
+  gap: 16px;
 }
 .review-title h1 {
   font-size: 19px;
@@ -25,7 +34,7 @@
   align-items: center;
   gap: 14px;
   min-width: 0;
-  height: 23px;
+  height: 24px;
   margin-top: 2px;
   color: var(--mute);
   font-size: 13px;
@@ -48,9 +57,10 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
-.head-actions button {
+.head-actions > button,
+.head-actions .button-group > button {
   height: 32px;
 }
 .head-actions .outline > svg:last-child {
@@ -61,15 +71,11 @@
 .run-ai svg {
   color: var(--ai);
 }
-.run-ai.running {
-  color: var(--ai);
-}
 .live-state {
   gap: 7px;
-  padding-inline: 7px;
-  color: var(--mute);
+  padding-inline: 10px;
+  color: var(--soft);
   font-size: 13px;
-  font-weight: 400;
   white-space: nowrap;
 }
 .live-state i {
@@ -92,43 +98,44 @@
   width: 14px;
   height: 14px;
 }
+/* Three instruments: which version, what the AI made of it, who approved it. */
 .head-strip {
   display: flex;
-  align-items: center;
-  gap: 18px;
-  min-height: 49px;
-  padding: 3px 0 5px;
+  align-items: stretch;
+  gap: 8px;
+  height: 50px;
+  margin-top: 10px;
 }
 .versions {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--well);
+  box-shadow: var(--press);
 }
 .versions select {
   flex: none;
-  padding: 4px 19px 4px 6px;
-  border-color: transparent;
-  background-color: transparent;
+  padding: 5px 21px 5px 9px;
   background-position:
-    right 9px center,
-    right 5px center;
+    right 10px center,
+    right 6px center;
   font-size: 13px;
   font-weight: 600;
 }
-.versions select:hover {
-  border-color: var(--line);
-}
 .versions .subtle {
-  margin: 0 -2px;
+  margin: 0;
 }
 .ruler {
   position: relative;
   flex: 1;
   min-width: 90px;
-  height: 37px;
-  margin: 0 20px 0 16px;
+  height: 36px;
+  margin: 0 20px 4px 18px;
   border-bottom: 1px solid var(--mute);
   cursor: crosshair;
   touch-action: none;
@@ -152,7 +159,7 @@
   left: 50%;
   color: var(--mute);
   font-size: 11.5px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1;
   transform: translateX(-50%);
 }
@@ -185,7 +192,14 @@
 }
 .ruler .read.partial {
   border: 1.5px solid var(--ai);
-  background: var(--bg);
+  background: var(--well);
+}
+/* The first version has no history to show. */
+.versions:not(:has(.ruler)) {
+  flex: none;
+}
+.versions:not(:has(.ruler)) + * {
+  margin-left: auto;
 }
 .needle {
   position: absolute;
@@ -208,8 +222,11 @@
 }
 .load-new {
   flex: none;
-  padding: 4px 11px;
+  padding: 0 13px;
   border-color: var(--need);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--need) 12%, var(--lift));
+  box-shadow: var(--rest);
   color: var(--need);
   font-weight: 600;
 }
@@ -217,8 +234,22 @@
   background: var(--need);
   color: var(--on-colour);
 }
-.head-strip .signoff {
+.head-strip :is(.ai-status, .signoff) {
   flex: none;
+  gap: 11px;
+  padding: 0 14px 0 11px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--raised), var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--rest);
+}
+.head-strip :is(.ai-status, .signoff):hover {
+  border-color: var(--mute);
+}
+.head-strip .face .stamp {
+  box-shadow: 0 0 0 2px var(--lift);
 }
 .ai-status {
   position: relative;
@@ -246,11 +277,16 @@
 }
 .ai-status progress {
   position: absolute;
+  right: 12px;
+  bottom: 3px;
+  left: 49px;
+  width: auto;
+  height: 2px;
+}
+.head-actions .ai-status progress {
   right: 6px;
   bottom: -1px;
   left: 42px;
-  width: auto;
-  height: 2px;
 }
 .stamp[data-verdict='10'] {
   background: var(--ok);
@@ -262,7 +298,11 @@
   background: var(--no);
 }
 @container head (max-width: 1180px) {
-  .head-facts .repo,
+  .head-facts .repo {
+    display: none;
+  }
+}
+@container head (max-width: 1100px) {
   .head-strip .signoff-text small {
     display: none;
   }
@@ -278,6 +318,9 @@
   .ruler {
     display: none;
   }
+  .versions {
+    flex: 1;
+  }
   .head-actions .outline {
     padding-inline: 8px;
     font-size: 12.5px;
@@ -287,9 +330,10 @@
 /* Strips: only here while there is something to say */
 .warning.strip {
   flex: none;
-  padding: 7px 18px;
+  padding: 7px 14px;
   border-left-width: 0;
-  border-bottom: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--no) 14%, var(--bg));
 }
 .since {
   display: flex;
@@ -297,15 +341,15 @@
   align-items: center;
   gap: 2px 4px;
   min-height: 34px;
-  padding: 2px 11px 2px 18px;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--need) 5%, var(--bg));
+  padding: 2px 8px 2px 16px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--need) 9%, var(--bg));
   overflow: hidden;
   white-space: nowrap;
 }
 .since-when {
   margin-right: 8px;
-  color: var(--mute);
+  color: var(--soft);
   font-size: 13px;
 }
 .since button {
@@ -319,24 +363,26 @@
 .workspace {
   display: flex;
   flex: 1;
+  gap: 6px;
   min-height: 0;
 }
 
-/* Dividers. The whole window follows the drag, so nothing can swallow it. */
+/* Dividers live in the gap between two sheets. The whole window follows the
+   drag, so nothing can swallow it. */
 .resize-bar {
   position: absolute;
   top: 0;
   bottom: 0;
   z-index: 15;
-  width: 9px;
+  width: 10px;
   cursor: col-resize;
   touch-action: none;
 }
 .resize-bar.left {
-  right: -5px;
+  right: -8px;
 }
 .resize-bar.right {
-  left: -5px;
+  left: -8px;
 }
 .resize-bar.middle {
   right: auto;
@@ -345,15 +391,26 @@
 .resize-bar::after {
   content: '';
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 4px;
-  width: 1px;
-  background: transparent;
-}
-.resize-bar:is(:hover, :focus-visible)::after {
+  top: calc(50% - 17px);
+  left: 3.5px;
   width: 3px;
-  left: 3px;
+  height: 34px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--on-desk) 34%, transparent);
+  transition:
+    top 0.12s,
+    height 0.12s;
+}
+.resize-bar.middle::after {
+  background: var(--edge);
+}
+.resize-bar:is(:hover, :focus-visible)::after,
+html[data-resizing] .resize-bar:focus::after {
+  top: 12px;
+  height: calc(100% - 24px);
+  background: var(--on-desk);
+}
+.resize-bar.middle:is(:hover, :focus-visible)::after {
   background: var(--ink);
 }
 .resize-bar:focus-visible {
@@ -377,19 +434,21 @@ html[data-resizing] .editor-host {
   width: clamp(204px, 17vw, 300px);
   max-width: 40vw;
   min-height: 0;
-  border-right: 1px solid var(--line);
+  border-radius: 10px;
   container-type: inline-size;
 }
 .explorer .section-heading {
   flex: none;
-  height: 40px;
-  padding: 0 7px 0 18px;
+  height: 44px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 9px 9px 0 0;
+  background: var(--band);
 }
 .explorer .progress {
   flex: none;
   height: 2px;
-  margin: 0 0 8px 18px;
-  background: var(--line);
+  margin-top: -1px;
 }
 .explorer .progress i {
   display: block;
@@ -400,17 +459,17 @@ html[data-resizing] .editor-host {
 .file-filter {
   display: flex;
   flex: none;
-  gap: 4px;
-  padding: 0 8px 8px 18px;
+  gap: 5px;
+  padding: 9px 9px 7px;
 }
 .file-filter input:not([type='checkbox'], [type='radio'], [type='range']) {
   flex: 1;
-  padding: 4px 8px;
+  padding: 4px 9px;
   font-size: 13px;
 }
 .file-filter select {
   flex: 0 1 94px;
-  padding: 4px 20px 4px 7px;
+  padding: 4px 20px 4px 8px;
   font-size: 13px;
 }
 @container (max-width: 270px) {
@@ -427,7 +486,7 @@ html[data-resizing] .editor-host {
 .file-list {
   flex: 1;
   min-height: 0;
-  padding: 0 6px 16px 9px;
+  padding: 0 8px 16px;
   overflow: auto;
 }
 .caption {
@@ -441,7 +500,6 @@ html[data-resizing] .editor-host {
   padding: 9px 4px 3px;
   color: var(--mute);
   font-size: 12.5px;
-  font-weight: 400;
   text-align: left;
 }
 .dir svg {
@@ -461,14 +519,22 @@ html[data-resizing] .editor-host {
   align-items: center;
   gap: 8px;
   padding: 0 8px 0 9px;
-  border-radius: 3px;
+  border-radius: 6px;
 }
 .file:hover {
   background: var(--hover);
 }
 .file.chosen {
-  background: var(--lift);
-  box-shadow: inset 2px 0 var(--ink);
+  background: var(--raised), var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    0 0 0 1px var(--edge),
+    var(--rest);
+}
+/* A comment under the pointer belongs to this file. */
+.file.linked {
+  background: color-mix(in srgb, var(--people) 20%, transparent);
+  box-shadow: inset 0 0 0 1px var(--people);
 }
 .file .file-review input {
   width: 13px;
@@ -544,6 +610,7 @@ html[data-resizing] .editor-host {
   flex: 1;
   flex-direction: column;
   min-width: 320px;
+  border-radius: 10px;
   background: var(--code);
   container-type: inline-size;
 }
@@ -551,11 +618,12 @@ html[data-resizing] .editor-host {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 8px 0 10px;
+  gap: 9px;
+  height: 44px;
+  padding: 0 7px;
   border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  border-radius: 9px 9px 0 0;
+  background: var(--band);
 }
 .viewer-bar > b {
   margin: 0 4px;
@@ -564,22 +632,18 @@ html[data-resizing] .editor-host {
 .viewer-bar .segmented {
   flex: none;
 }
-.viewer-bar > .icon {
-  margin: 0 -3px;
-}
 .viewer-bar .segmented svg {
   width: 15px;
   height: 15px;
 }
+/* Only the view in use names itself. */
+.viewer-bar .segmented button:not(.on) span {
+  display: none;
+}
 .viewer-bar .file-review.done {
   color: var(--ok);
 }
-@container (max-width: 1000px) {
-  .viewer-bar .segmented button:not(.on) span {
-    display: none;
-  }
-}
-@container (max-width: 700px) {
+@container (max-width: 640px) {
   .viewer-bar .segmented span,
   .viewer-bar .file-review span,
   .open-file span {
@@ -666,7 +730,8 @@ html[data-resizing] .editor-host {
   height: 27px;
   padding: 0 12px;
   border-top: 1px solid var(--line);
-  background: var(--bg);
+  border-radius: 0 0 9px 9px;
+  background: var(--band);
   color: var(--mute);
   font-size: 12.5px;
   white-space: nowrap;
@@ -756,12 +821,18 @@ html[data-resizing] .editor-host {
   height: 19px;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: 5px;
   background: var(--pin);
+  box-shadow: 0 1px 2px #0006;
   color: var(--on-colour);
   font: 700 11.5px/1 var(--ui);
   letter-spacing: -0.02em;
   cursor: pointer;
+}
+/* Pressed in while its comment is open in the text */
+:is(.pin, .paper-pin)[aria-expanded='true'] {
+  outline: 2px solid var(--pin);
+  outline-offset: 2px;
 }
 :is(.pin, .paper-pin):is(.you, .discussion),
 [data-tone='you'] .annotation-index,
@@ -906,16 +977,26 @@ html[data-resizing] .editor-host {
 .change-stream {
   position: absolute;
   inset: 0;
-  padding: 0 0 40px;
+  padding: 0 8px 40px;
   overflow: hidden auto;
-  background: var(--bg);
+  background: var(--well);
   overscroll-behavior: contain;
   scroll-padding-top: 45px;
 }
 .change-block {
   position: relative;
-  border-bottom: 1px solid var(--line);
+  margin-bottom: 9px;
+  border: 1px solid var(--edge);
+  border-radius: 0 0 9px 9px;
   background: var(--code);
+  box-shadow: var(--stand);
+}
+.change-block:not(:first-child) {
+  border-radius: 9px;
+}
+.change-body {
+  border-radius: 0 0 8px 8px;
+  overflow: clip;
 }
 .change-head {
   position: sticky;
@@ -927,11 +1008,14 @@ html[data-resizing] .editor-host {
   min-height: 42px;
   padding: 4px 10px;
   border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  border-radius: 8px 8px 0 0;
+  background: var(--band);
+}
+.change-block.current {
+  border-color: var(--mute);
 }
 .change-block.current .change-head {
-  background: var(--lift);
-  box-shadow: inset 2px 0 var(--ink);
+  background: var(--raised), var(--lift);
 }
 .change-head button {
   min-width: 0;
@@ -1018,116 +1102,266 @@ html[data-resizing] .editor-host {
   width: clamp(330px, 27vw, 560px);
   min-width: 300px;
   min-height: 0;
-  border-left: 1px solid var(--line);
+  border-radius: 10px;
   container-type: inline-size;
 }
+/* Folder tabs again: the one in front is part of the page under it. */
 .inspector-tabs {
   display: flex;
   flex: none;
-  align-items: stretch;
-  height: 40px;
-  padding: 0 8px 0 6px;
+  align-items: flex-end;
+  gap: 2px;
+  height: 44px;
+  padding: 0 7px 0 8px;
   border-bottom: 1px solid var(--line);
+  border-radius: 9px 9px 0 0;
+  background: var(--band);
 }
 .inspector-tabs button {
   gap: 6px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 0;
-  color: var(--mute);
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  color: var(--soft);
   font-size: 14px;
-  font-weight: 400;
-}
-.inspector-tabs button:hover {
-  background: none;
-  color: var(--ink);
 }
 .inspector-tabs button.selected {
+  margin-bottom: -1px;
+  height: 37px;
+  border-color: var(--line);
+  background: var(--bg);
+  box-shadow: inset 0 1px 0 var(--shine);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: inset 0 -2px var(--ink);
 }
 .inspector-tabs button span {
-  color: var(--tone, inherit);
+  color: var(--tone, var(--mute));
+  font-size: 13px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
+}
+.inspector-tabs button.selected span {
+  color: var(--tone, var(--soft));
 }
 .inspector-tabs .ask svg {
   color: var(--ai);
 }
 @container (max-width: 385px) {
   .inspector-tabs button {
-    padding-inline: 6px;
+    padding-inline: 7px;
     font-size: 13px;
   }
 }
-.attention-scope {
-  display: flex;
+.discuss-head {
+  display: grid;
   flex: none;
-  align-items: center;
-  gap: 2px;
-  padding: 7px 8px 3px 6px;
-}
-.attention-scope > b {
-  padding-left: 9px;
-  font-weight: 500;
-  color: var(--soft);
-}
-.attention-scope button:not(.icon) {
-  gap: 6px;
-  padding: 4px 9px;
-  color: var(--mute);
-  font-weight: 400;
-  white-space: nowrap;
-}
-.attention-scope button[aria-pressed='true'] {
-  background: var(--lift);
-  color: var(--ink);
-  font-weight: 600;
-}
-.attention-scope button:first-child[aria-pressed='true'] span {
-  color: var(--need);
-}
-.discuss-bar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px 8px 10px;
+  gap: 8px;
+  padding: 9px 9px 9px 10px;
   border-bottom: 1px solid var(--line);
 }
-.discuss-bar select {
-  flex: 0 1 auto;
-  max-width: 142px;
-  padding: 3px 19px 3px 5px;
-  border-color: transparent;
-  background-color: transparent;
-  background-position:
-    right 9px center,
-    right 5px center;
-  color: var(--soft);
-  font-size: 13px;
+.discuss-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 32px;
 }
-.scope-toggle {
-  flex: none;
-  gap: 5px;
-  padding: 3px 7px;
-  color: var(--mute);
-  font-size: 13px;
-  font-weight: 400;
+.discuss-row .outline.icon {
+  width: 32px;
+  height: 32px;
+}
+.list-title {
+  padding-left: 6px;
+  font-weight: 600;
   white-space: nowrap;
 }
-.scope-toggle[aria-pressed='true'] {
-  background: var(--lift);
-  color: var(--ink);
+.inbox-switch button {
+  height: 26px;
+}
+.inbox-switch button span {
+  color: var(--mute);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.inbox-switch button:first-child span {
+  color: var(--need);
   font-weight: 600;
 }
-@container (max-width: 385px) {
-  .attention-scope button:not(.icon) {
-    padding-inline: 6px;
-    font-size: 13px;
+/* Everyone who speaks here. A click listens to one of them. */
+.voices {
+  display: flex;
+  flex: 0 1 100%;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.voice-faces {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 0 3px;
+  height: 32px;
+  padding: 0 1px;
+  overflow: hidden;
+}
+.voice {
+  flex: none;
+  width: 30px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+}
+.voice:hover {
+  background: none;
+}
+.voice .author-face {
+  display: grid;
+  border-radius: 50%;
+}
+.voice .author-face:is(.reviewer, .external_ai, .automation, .system) {
+  border-radius: 22%;
+}
+.voice:hover .author-face {
+  box-shadow: 0 0 0 2px var(--mute);
+}
+.voice[aria-pressed='true'] .author-face {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--ink);
+}
+.voice-faces.picking .voice:not([aria-pressed='true'], :hover) {
+  filter: grayscale(0.75);
+  opacity: 0.5;
+}
+.voices-more {
+  gap: 4px;
+  color: var(--mute);
+}
+.voices-more.on {
+  color: var(--need);
+}
+.voices-more span {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.voices-panel {
+  width: 316px;
+  padding: 6px 8px 10px;
+}
+.voices-panel > .outline {
+  margin: 4px 7px 0;
+}
+.voices-panel h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  margin-top: 4px;
+  padding: 0 7px;
+  color: var(--mute);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.voices-panel section + section {
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.voices-panel .text-btn {
+  font-size: 12.5px;
+}
+.voice-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.voice-row:hover {
+  background: var(--hover);
+}
+.voices-panel .role-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 2px 7px;
+}
+.role-chips [aria-pressed='true'] {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.voices-panel .role-chips button {
+  gap: 5px;
+  padding: 3px 9px;
+  border-color: var(--edge);
+  font-size: 13px;
+}
+/* A choice that shows its answer. The native list does the choosing. */
+.pick {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--raised), var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--rest);
+  color: var(--soft);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.pick:hover {
+  border-color: var(--mute);
+  color: var(--ink);
+}
+.pick:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.pick svg {
+  width: 15px;
+  height: 15px;
+}
+.pick span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pick select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  opacity: 0;
+}
+.pick.bare {
+  padding: 0 8px;
+}
+.pick.bare span {
+  display: none;
+}
+.pick.on {
+  border-color: var(--need);
+  color: var(--need);
+}
+@container (max-width: 400px) {
+  .pick:not(.on) span {
+    display: none;
   }
-  .discuss-bar select {
-    max-width: 104px;
+  .toggle {
+    padding-inline: 7px;
+  }
+  .discuss-row {
+    gap: 5px;
   }
 }
 .arrange {
@@ -1144,100 +1378,242 @@ html[data-resizing] .editor-host {
 .arrange-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 5px;
+  gap: 6px;
 }
 .arrange-actions button {
-  border-color: var(--line);
-}
-.comments {
-  padding-bottom: 24px;
-}
-.comments > .hint {
-  padding: 10px 16px;
+  border-color: var(--edge);
+  background: var(--raised);
 }
 
-/* A comment is a person (or a machine) talking about a place in the code. */
+/* The tray the comments lie in */
+.comments {
+  padding: 0 10px 28px 13px;
+  border-radius: 0 0 9px 9px;
+  background: var(--well);
+  box-shadow: inset 0 3px 6px -3px #0007;
+}
+:root[data-theme='light'] .comments {
+  box-shadow: inset 0 3px 6px -3px #1a1d1a40;
+}
+.comments > .hint {
+  padding: 10px 4px;
+}
+.comment-group:first-child:not(:has(.group-bar)) {
+  padding-top: 10px;
+}
+.group-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  margin: 0 -10px 0 -13px;
+  padding: 7px 8px 6px;
+  background: linear-gradient(var(--well) 82%, transparent);
+}
+.group-bar button {
+  justify-content: flex-start;
+  gap: 5px;
+  width: 100%;
+  padding: 3px 5px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.group-bar button:hover {
+  background: none;
+}
+.group-bar button:hover span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.group-bar svg {
+  width: 14px;
+  height: 14px;
+  color: var(--mute);
+}
+.group-bar small {
+  margin-left: 3px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.aside-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 9px;
+  padding: 9px 9px 9px 13px;
+  border: 1px dashed var(--edge);
+  border-radius: 9px;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.aside-note span {
+  flex: 1;
+}
+
+/* A comment is a card with a nub toward the text it is about. */
 .comment {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 13px 14px 10px 16px;
-  border-bottom: 1px solid var(--line);
+  margin-bottom: 9px;
+  padding: 11px 12px 0 13px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--stand);
   overflow-wrap: anywhere;
+}
+.comment[data-placed]::before {
+  content: '';
+  position: absolute;
+  top: 22px;
+  left: -5.5px;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--edge);
+  border-width: 0 0 1px 1px;
+  border-radius: 0 0 0 3px;
+  background: var(--lift);
+  transform: rotate(45deg);
 }
 .comment[data-anchored='true'] {
   cursor: pointer;
 }
 .comment[data-anchored='true']:focus-visible {
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
-.comment:is(.linked, .chosen),
-.pin-trail.linked {
-  background: var(--lift);
-  box-shadow: inset 3px 0 var(--pin);
+/* The one being read, then the one under the pointer, tied to its words. */
+.comment.chosen {
+  border-color: var(--soft);
+  box-shadow:
+    0 0 0 1px var(--soft),
+    var(--stand);
+}
+.comment.chosen::before {
+  border-color: var(--soft);
+}
+.comment.linked {
+  border-color: var(--pin);
+  box-shadow:
+    0 0 0 1px var(--pin),
+    var(--stand);
+}
+.comment.linked::before {
+  border-color: var(--pin);
+  background: var(--pin);
+}
+/* Written for an older version: readable, but not in the front row. */
+.comment.dated:not(.linked, .chosen) {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--lift) 55%, var(--bg));
 }
 .comment-head {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 26px;
+  align-items: flex-start;
+  gap: 10px;
 }
 .who {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+  display: grid;
+  gap: 1px;
   min-width: 0;
+}
+.name-line,
+.where {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 19px;
   white-space: nowrap;
 }
-.who b {
+.name-line b {
   font-size: 14px;
 }
-.who .kind {
+.name-line > small {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.name-line > .kind {
   color: var(--pin);
 }
 .fresh {
   color: var(--need);
   font-weight: 600;
 }
+/* How much it matters, then where it stands. */
+.gravity,
 .comment .badge {
   flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16.5px;
+}
+.gravity {
+  background: color-mix(in srgb, var(--tone, var(--ink)) 14%, transparent);
+  color: var(--tone, var(--soft));
+}
+.gravity[data-rank='5'] {
+  background: var(--no);
+  color: var(--on-colour);
+}
+.gravity:not([data-rank='5'], [data-tone='no'], [data-tone='wait']) {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  font-weight: 400;
+}
+.comment .badge {
+  border-color: color-mix(in srgb, currentColor 45%, transparent);
+  font-weight: 400;
 }
 .badge[data-status='active'] {
   color: var(--people);
 }
-.badge:is([data-status='fixed'], [data-status='closed'], [data-status='approved']) {
+.badge:is([data-status='fixed'], [data-status='closed'], [data-status='approved'], [data-status='confirmed']) {
   color: var(--ok);
 }
-.badge:is([data-status='pending'], [data-status='stale']) {
+.badge:is([data-status='pending'], [data-status='stale'], [data-status='lead'], [data-status='question']) {
   color: var(--wait);
 }
-.badge:is([data-status='wont_fix'], [data-status='by_design'], [data-status='draft']) {
+.badge:is(
+    [data-status='wont_fix'],
+    [data-status='by_design'],
+    [data-status='draft'],
+    [data-status='dismissed']
+  ) {
   color: var(--mute);
 }
-/* Tools wait until you reach for the comment. */
+.comment .badge[data-status='draft'] {
+  border-style: dashed;
+}
+/* Tools wait beside the line number until you reach for the comment, so they
+   never cover its status. */
 .card-tools {
   position: absolute;
-  top: 9px;
-  right: 7px;
+  right: -5px;
+  bottom: -5px;
   z-index: 1;
   display: flex;
-  padding: 1px 1px 1px 22px;
-  background: linear-gradient(90deg, transparent, var(--lift) 16px);
+  padding-left: 18px;
+  background: linear-gradient(90deg, transparent, var(--lift) 15px);
   opacity: 0;
+}
+.dated:not(.linked, .chosen) .card-tools {
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--lift) 55%, var(--bg)) 15px);
 }
 .comment:is(:hover, .chosen:focus) .card-tools,
 .card-tools:focus-within,
 .floating-note .card-tools,
 .inline-thread .card-tools {
   opacity: 1;
-}
-.comment:hover .card-tools {
-  background: linear-gradient(90deg, transparent, var(--bg) 16px);
-}
-.comment:is(.chosen, .linked) .card-tools,
-:is(.floating-note, .inline-thread, .float-stack) .comment .card-tools {
-  background: linear-gradient(90deg, transparent, var(--lift) 16px);
 }
 .card-tools .icon,
 .drag-card {
@@ -1250,10 +1626,12 @@ html[data-resizing] .editor-host {
   height: 15px;
 }
 .card-tools .icon:hover,
+.card-tools .icon[aria-pressed='true'],
 .drag-card:hover {
   color: var(--ink);
 }
 .drag-card {
+  padding-inline: 1px;
   cursor: grab;
   touch-action: none;
 }
@@ -1261,25 +1639,22 @@ html[data-resizing] .editor-host {
   cursor: grabbing;
 }
 .where {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  margin-top: -3px;
+  color: var(--mute);
+  font-size: 13px;
 }
 .annotation-index {
   width: 17px;
   height: 17px;
   font-size: 11px;
+  font-style: normal;
 }
 .anchor {
   justify-content: flex-start;
   gap: 7px;
-  padding: 0 2px;
+  padding: 0;
   border: 0;
   color: var(--mute);
   font-size: 13px;
-  font-weight: 400;
 }
 .anchor:hover {
   background: none;
@@ -1290,26 +1665,38 @@ html[data-resizing] .editor-host {
 .anchor b {
   flex: none;
   color: var(--soft);
-  font-weight: 500;
+  font-weight: 400;
+}
+.where time::before {
+  content: '·';
+  margin-right: 7px;
 }
 .private {
   color: var(--wait);
 }
 .comment.minimized {
-  gap: 3px;
-  padding-block: 8px;
+  gap: 0;
+  padding-block: 7px;
 }
-.minimized .where,
-.minimized .badge {
+.minimized .comment-head {
+  align-items: center;
+}
+.minimized :is(.where, .badge, .gravity) {
   display: none;
+}
+.minimized .card-tools {
+  bottom: -3px;
 }
 .compact-thread {
   display: block;
   width: 100%;
-  padding: 0 0 0 29px;
+  padding: 0 0 0 32px;
   color: var(--mute);
   font: 400 13px/1.4 var(--text);
   text-align: left;
+}
+.compact-thread:hover {
+  background: none;
 }
 .comment p {
   font-size: 14px;
@@ -1317,18 +1704,60 @@ html[data-resizing] .editor-host {
 .card-title {
   font-size: 14.5px;
 }
+.card-body.folded {
+  max-height: 168px;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 calc(100% - 44px), transparent);
+}
+.unfold {
+  margin-top: -10px;
+}
+.provenance {
+  display: block;
+}
 .comment .text-btn {
   align-self: flex-start;
 }
+.comment > .text-btn {
+  margin-left: -3px;
+}
+/* What a drafted reply, like or status change is about */
+.comment > .quoted {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--well);
+  box-shadow: var(--press);
+  color: var(--soft);
+  font: 400 13px/1.45 var(--text);
+}
+.quoted > span:last-child {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.quoted b {
+  color: var(--ink);
+}
+/* What you can do about it, on the card's own ledge */
 .comment-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 1px;
-  margin: 0 -6px;
+  margin: 2px -12px 0 -13px;
+  padding: 4px 6px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 8px 8px;
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
 }
 .comment-actions .small {
-  color: var(--mute);
+  color: var(--soft);
 }
 .comment-actions .small:hover {
   color: var(--ink);
@@ -1337,8 +1766,16 @@ html[data-resizing] .editor-host {
   color: var(--ai);
 }
 .comment-actions .small.green {
-  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+  margin-right: 3px;
+  padding-inline: 9px;
+  border-color: color-mix(in srgb, var(--ok) 60%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, var(--lift));
+  box-shadow: var(--rest);
   color: var(--ok);
+  font-weight: 600;
+}
+.comment-actions .small.green:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ok) 22%, var(--lift));
 }
 .comment-actions .small.danger:hover {
   color: var(--no);
@@ -1351,7 +1788,7 @@ html[data-resizing] .editor-host {
   align-items: center;
   gap: 5px;
   padding: 3px 0 3px 6px;
-  color: var(--mute);
+  color: var(--soft);
 }
 .status-pick svg {
   width: 14px;
@@ -1365,14 +1802,15 @@ html[data-resizing] .editor-host {
   background-position:
     right 7px center,
     right 3px center;
+  box-shadow: none;
   color: inherit;
   font-size: 12.5px;
 }
 .reply {
   position: relative;
-  margin-left: 12px;
+  margin-left: 15px;
   padding: 2px 0 4px 15px;
-  border-left: 1px solid var(--line);
+  border-left: 1px solid var(--edge);
 }
 .reply.new {
   border-left: 2px solid var(--need);
@@ -1410,9 +1848,10 @@ html[data-resizing] .editor-host {
 .revisions,
 .anchor-context,
 .thread-check {
-  padding: 9px 11px;
-  border-left: 2px solid var(--line);
-  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  padding: 8px 11px;
+  border-radius: 7px;
+  background: var(--well);
+  box-shadow: var(--press);
   color: var(--soft);
   font-size: 13px;
   line-height: 1.5;
@@ -1422,29 +1861,38 @@ html[data-resizing] .editor-host {
 }
 .anchor-context {
   display: grid;
-  gap: 4px;
-  border-color: var(--wait);
+  gap: 3px;
 }
-.anchor-context .text-btn {
-  justify-self: start;
+.anchor-context b {
+  color: var(--ink);
+}
+.context-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+.context-links:empty {
+  display: none;
+}
+.reanchor {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--wait);
+  font-size: 13px;
+}
+.reanchor svg {
+  width: 14px;
+  height: 14px;
+}
+.reanchor .text-btn {
+  color: var(--ink);
 }
 .comment .warning {
   border-color: var(--wait);
   background: color-mix(in srgb, var(--wait) 7%, transparent);
 }
-.anchor-context b {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ink);
-}
-.anchor-context svg {
-  width: 14px;
-  height: 14px;
-  color: var(--wait);
-}
 .thread-check {
-  border-color: var(--ai);
   cursor: auto;
 }
 .thread-check summary {
@@ -1478,7 +1926,7 @@ html[data-resizing] .editor-host {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 6px;
+  gap: 2px 8px;
   color: var(--soft);
   font-size: 13px;
   cursor: auto;
@@ -1510,19 +1958,21 @@ html[data-resizing] .editor-host {
 .attention-row .text-btn {
   color: var(--ink);
 }
-/* Wraps as one group, so the reminder never ends up alone on a line. */
 .attention-row .last {
-  display: inline-flex;
-  align-items: center;
   margin-left: auto;
 }
 .remind-control {
   position: relative;
   display: grid;
   place-items: center;
-  width: 23px;
-  height: 23px;
-  border-radius: 3px;
+  width: 25px;
+  height: 25px;
+  border-radius: 5px;
+  color: var(--soft);
+}
+.remind-control svg {
+  width: 14px;
+  height: 14px;
 }
 .remind-control:is(:hover, :focus-within) {
   background: var(--hover);
@@ -1539,10 +1989,10 @@ html[data-resizing] .editor-host {
 .assessment-issues-link {
   justify-content: space-between;
   width: 100%;
-  padding: 8px 16px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
+  margin-top: 9px;
+  padding: 7px 12px;
+  border-color: color-mix(in srgb, var(--wait) 45%, transparent);
+  border-radius: 8px;
   color: var(--wait);
   font-size: 13px;
 }
@@ -1550,35 +2000,56 @@ html[data-resizing] .editor-host {
   width: 13px;
   height: 13px;
 }
+/* The place of a comment that is somewhere else on screen */
 .pin-trail {
   justify-content: flex-start;
+  gap: 8px;
   width: 100%;
-  padding: 7px 16px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  color: var(--mute);
-  font-size: 13px;
+  margin-bottom: 9px;
+  padding: 5px 9px 5px 11px;
+  border: 1px dashed var(--edge);
+  border-radius: 8px;
+  color: var(--soft);
+  font: 400 13px/1.4 var(--text);
+  text-align: left;
+}
+.pin-trail:has(+ .pin-trail) {
+  margin-bottom: 4px;
+}
+.pin-trail .author-face + .author-face {
+  margin-left: -13px;
+}
+.pin-trail .author-face + .author-face .face {
+  box-shadow: 0 0 0 2px var(--well);
+}
+.pin-trail small {
+  font-family: var(--ui);
 }
 .pin-trail svg {
-  width: 13px;
-  height: 13px;
-  color: var(--pin);
+  width: 15px;
+  height: 15px;
+}
+.pin-trail:is(.linked, :hover) {
+  border-color: var(--pin);
+  background: none;
 }
 .composer {
   display: flex;
   flex-direction: column;
   gap: 9px;
   max-height: 60vh;
-  margin: 10px 12px 12px;
+  margin: 10px 11px;
   padding: 10px 11px;
   overflow: auto;
   border: 1px solid var(--ink);
-  border-radius: 4px;
+  border-radius: 9px;
   background: var(--lift);
+  box-shadow: var(--stand);
 }
 .comment .composer {
   margin: 3px 0;
+  background: var(--bg);
+  box-shadow: var(--press);
 }
 .composer textarea {
   width: 100%;
@@ -1587,6 +2058,7 @@ html[data-resizing] .editor-host {
   border: 0;
   outline: 0;
   background: none;
+  box-shadow: none;
   font-size: 14px;
 }
 .mini-header {
@@ -1620,26 +2092,58 @@ html[data-resizing] .editor-host {
   font-weight: 600;
 }
 
-/* Comments in the text */
+/* Comments in the text: the same cards, with the nub toward the line above. */
 .inline-thread {
-  padding: 6px 3px;
+  padding: 9px 3px 7px;
   font: 400 14px/1.42 var(--ui);
   overflow-wrap: anywhere;
   cursor: auto;
 }
-.inline-thread > :is(.composer, .comment) {
+.inline-thread > .composer {
   max-height: min(430px, 44vh);
   margin: 0;
-  overflow: auto;
 }
 .inline-thread > .comment {
-  border: 1px solid color-mix(in srgb, var(--pin) 55%, var(--line));
-  border-left: 3px solid var(--pin);
-  border-radius: 4px;
-  background: var(--lift);
-  box-shadow: none;
+  max-height: min(620px, 64vh);
+  margin: 0;
+  overflow: auto;
+  border-color: color-mix(in srgb, var(--pin) 70%, var(--edge));
 }
-.code-thread {
+/* A long conversation scrolls inside its card. The nub sits on the frame around
+   it and what you can do about it stays at hand. */
+.inline-thread > .comment::before {
+  display: none;
+}
+.inline-thread {
+  position: relative;
+}
+.inline-thread:has(> .comment)::before {
+  content: '';
+  position: absolute;
+  bottom: calc(100% - 14.5px);
+  left: 27px;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  border: 1px solid color-mix(in srgb, var(--pin) 70%, var(--edge));
+  border-width: 1px 0 0 1px;
+  border-radius: 3px 0 0;
+  background: var(--lift);
+  transform: rotate(45deg);
+}
+.inline-thread:has(> .chosen)::before {
+  border-color: var(--soft);
+}
+.inline-thread:has(> .linked)::before {
+  border-color: var(--pin);
+  background: var(--pin);
+}
+.inline-thread .comment-actions {
+  position: sticky;
+  bottom: 0;
+  background: linear-gradient(color-mix(in srgb, var(--ink) 3%, transparent) 0 0), var(--lift);
+}
+.inline-thread.code-thread {
   position: absolute;
   top: -1000px;
   z-index: 9;
@@ -1647,13 +2151,13 @@ html[data-resizing] .editor-host {
 .thread-placeholder {
   height: 150px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 9px;
 }
 .thread-switch {
   display: flex;
   align-items: center;
   gap: 5px;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
   color: var(--mute);
   font-size: 13px;
 }
@@ -1666,34 +2170,87 @@ html[data-resizing] .editor-host {
   color: var(--ink);
 }
 
-/* Lifted comments. The line leaves the marker, runs down the empty column
-   beside the text and turns into the note. */
-.notes {
+/* A line ties a comment to its words. For a card in the panel it runs through
+   the gap between the sheets; for a lifted note, down the empty column beside
+   the text. Neither crosses what is being discussed. */
+.notes,
+.leads {
   position: fixed;
   inset: 0;
   z-index: 20;
   pointer-events: none;
 }
-.notes > svg {
+.leads {
+  z-index: 19;
+  animation: lead 0.14s ease-out;
+}
+@keyframes lead {
+  from {
+    opacity: 0;
+  }
+}
+:is(.notes, .leads) > svg {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
-.notes > svg path {
+:is(.notes, .leads) > svg path {
   fill: none;
 }
-.notes .halo {
+:is(.notes, .leads) .halo {
   stroke: var(--code);
   stroke-width: 5;
   opacity: 0.85;
 }
-.notes .tail {
+.leads .halo {
+  opacity: 0.5;
+}
+:is(.notes, .leads) .tail {
   stroke: var(--pin);
   stroke-width: 1.75;
 }
-.notes > svg circle {
+:is(.notes, .leads) > svg circle {
   fill: var(--pin);
+}
+.lead-sign {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px 0 6px;
+  border-radius: 7px;
+  background: var(--pin);
+  box-shadow: var(--stand);
+  color: var(--on-colour);
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  visibility: hidden;
+}
+.lead-sign svg {
+  width: 14px;
+  height: 14px;
+}
+.lead-sign i {
+  max-width: 190px;
+  overflow: hidden;
+  font-style: normal;
+  text-overflow: ellipsis;
+}
+.lead-sign:is([data-where='above'], [data-where='below'], [data-where='file']) {
+  visibility: visible;
+}
+.lead-sign:not([data-where='above']) .up,
+.lead-sign:not([data-where='below']) .down,
+.lead-sign:not([data-where='file']) :is(.elsewhere, i) {
+  display: none;
+}
+:root[data-theme='light'] .lead-sign[data-tone='you'] {
+  color: #fff;
 }
 .floating-note {
   position: fixed;
@@ -1702,8 +2259,8 @@ html[data-resizing] .editor-host {
   min-width: 300px;
   overflow: auto;
   resize: horizontal;
-  border: 1px solid color-mix(in srgb, var(--mute) 45%, var(--line));
-  border-radius: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
   background: var(--lift);
   box-shadow: var(--float);
   pointer-events: auto;
@@ -1718,25 +2275,33 @@ html[data-resizing] .editor-host {
   pointer-events: none;
 }
 .floating-note .comment {
+  margin: 0;
   border: 0;
-  border-top: 3px solid var(--pin);
+  border-radius: 0;
   background: none;
   box-shadow: none;
+}
+.floating-note .comment::before {
+  display: none;
 }
 .floating-note .comment-head {
   position: sticky;
   top: 0;
   z-index: 2;
-  margin: -13px -14px 0 -16px;
-  padding: 10px 14px 4px 16px;
-  background: var(--lift);
+  margin: -11px -12px 0 -13px;
+  padding: 11px 12px 8px 13px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(var(--raised-top, transparent), transparent), var(--band);
+  box-shadow: inset 0 3px var(--pin);
   cursor: grab;
+}
+.floating-note .card-tools {
+  right: 7px;
+  bottom: 3px;
+  background: linear-gradient(90deg, transparent, var(--band) 15px);
 }
 .floating-note .comment-head:active {
   cursor: grabbing;
-}
-:is(.floating-note, .inline-thread) .badge {
-  margin-right: 142px;
 }
 .edge-chip {
   position: absolute;
@@ -1748,6 +2313,7 @@ html[data-resizing] .editor-host {
   padding: 0 7px 0 4px;
   border: 0;
   background: var(--pin);
+  box-shadow: var(--stand);
   color: var(--on-colour);
   font-size: 12.5px;
   font-weight: 700;
@@ -1777,17 +2343,25 @@ html[data-resizing] .editor-host {
   display: flex;
   flex-direction: column;
   width: 360px;
-  border: 1px solid color-mix(in srgb, var(--mute) 45%, var(--line));
-  border-radius: 4px;
-  background: var(--lift);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--well);
   box-shadow: var(--float);
+}
+.float-stack > .scroll {
+  padding: 9px 8px 0;
+}
+.float-stack .comment::before {
+  display: none;
 }
 .stack-head {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 6px 8px 6px 12px;
+  padding: 7px 9px 7px 12px;
   border-bottom: 1px solid var(--line);
+  border-radius: 9px 9px 0 0;
+  background: var(--band);
   font-size: 13.5px;
   font-weight: 600;
   cursor: grab;
@@ -1808,7 +2382,7 @@ html[data-resizing] .editor-host {
   justify-items: start;
   gap: 5px;
   max-height: 40%;
-  padding: 10px 14px 10px 16px;
+  padding: 10px 10px 10px 12px;
   overflow: auto;
   border-bottom: 1px solid var(--line);
   color: var(--soft);
@@ -1853,7 +2427,8 @@ html[data-resizing] .editor-host {
 .limit-reason {
   width: 100%;
   padding: 8px 11px;
-  border-left: 3px solid var(--wait);
+  border: 1px solid color-mix(in srgb, var(--wait) 40%, transparent);
+  border-radius: 8px;
   background: color-mix(in srgb, var(--wait) 8%, transparent);
   color: var(--soft);
   font-size: 13px;
@@ -1870,7 +2445,10 @@ html[data-resizing] .editor-host {
   margin-top: 4px;
 }
 .thread-decisions > .heading {
-  padding: 11px 14px 3px 16px;
+  padding: 10px 2px 8px;
+}
+.thread-decisions .comment {
+  padding-bottom: 11px;
 }
 .thread-verdict {
   font-size: 13.5px;
@@ -1896,6 +2474,10 @@ html[data-resizing] .editor-host {
 }
 
 /* Activity */
+.activity-feed {
+  border-radius: 0 0 9px 9px;
+  background: var(--well);
+}
 .activity-feed header {
   position: sticky;
   top: 0;
@@ -1908,6 +2490,43 @@ html[data-resizing] .editor-host {
   border-bottom: 1px solid var(--line);
   background: var(--bg);
   font-size: 13.5px;
+}
+.activity-feed h4 {
+  padding: 12px 16px 6px;
+  font-size: 13.5px;
+}
+.activity-feed ol {
+  margin: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--stand);
+}
+.activity-feed section:last-of-type {
+  padding-bottom: 16px;
+}
+.activity-feed li + li {
+  border-top: 1px solid var(--line);
+}
+/* Who did it, stamped with what they did */
+.activity-feed .face .stamp {
+  right: -6px;
+  width: 17px;
+  height: 17px;
+  background: var(--tone, var(--mute));
+  box-shadow: 0 0 0 2px var(--lift);
+  animation: none;
+}
+.activity-feed .mark-only {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 22%;
+  background: color-mix(in srgb, var(--tone, var(--mute)) 18%, transparent);
 }
 .activity-feed header p {
   color: var(--soft);
@@ -1923,18 +2542,22 @@ html[data-resizing] .editor-host {
   display: flex;
   align-items: flex-start;
   justify-content: flex-start;
-  gap: 11px;
+  gap: 13px;
   width: 100%;
-  padding: 9px 14px 9px 16px;
+  padding: 9px 12px;
   border: 0;
-  border-radius: 0;
+  border-radius: 8px;
   color: var(--soft);
   text-align: left;
 }
-.activity-feed li svg {
+.activity-feed .stamp svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.25;
+}
+.activity-feed .mark-only svg {
   width: 15px;
   height: 15px;
-  margin-top: 2px;
   color: var(--tone, var(--mute));
 }
 .activity-feed li :is(b, q) {
@@ -1947,8 +2570,14 @@ html[data-resizing] .editor-host {
   color: var(--ink);
   font-weight: 600;
 }
-.activity-feed li.new > :is(button, div:not(.seen-line)) {
-  box-shadow: inset 3px 0 var(--need);
+.activity-feed li.new time::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 7px;
+  border-radius: 50%;
+  background: var(--need);
 }
 .activity-feed q {
   display: -webkit-box;
@@ -2033,19 +2662,20 @@ html[data-resizing] .editor-host {
 }
 .assistant > .section-heading {
   flex: none;
-  padding: 8px 16px 6px 8px;
+  padding: 7px 16px 5px 8px;
 }
 .assistant > .section-heading > svg {
-  width: 16px;
-  height: 16px;
+  display: none;
 }
 .chat-focus {
   flex: none;
   max-height: 37%;
-  margin: 0 16px 8px;
-  padding: 2px 0 4px 12px;
+  margin: 0 11px 11px;
+  padding: 8px 12px;
   overflow: auto;
-  border-left: 2px solid var(--ai);
+  border-radius: 8px;
+  background: var(--well);
+  box-shadow: var(--press);
   color: var(--soft);
   font-size: 13px;
   line-height: 1.5;
@@ -2093,6 +2723,7 @@ html[data-resizing] .editor-host {
 }
 .thread-transcript button,
 .question-ideas button {
+  background: var(--raised), var(--lift);
   justify-content: flex-start;
   padding: 6px 10px;
   border: 1px solid var(--line);
@@ -2114,8 +2745,11 @@ html[data-resizing] .editor-host {
 .conversation {
   flex: 1;
   min-height: 0;
-  padding: 8px 16px 24px;
+  padding: 11px 11px 20px;
   overflow: auto;
+  border-top: 1px solid var(--line);
+  background: var(--well);
+  box-shadow: inset 0 3px 6px -3px #0006;
 }
 .conversation .loading {
   justify-content: flex-start;
@@ -2123,17 +2757,25 @@ html[data-resizing] .editor-host {
   padding: 0;
   color: var(--ai);
 }
+/* Answers are cards. Your own words sit to the right, on plainer paper. */
 .message {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  padding: 12px 0;
+  margin: 0 18px 10px 0;
+  padding: 10px 13px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--stand);
 }
 .message.me {
-  margin-left: 26px;
-  padding: 9px 12px;
-  border-radius: 4px;
-  background: var(--lift);
+  margin: 0 0 10px 34px;
+  border-color: var(--line);
+  background: var(--bg);
+  box-shadow: none;
 }
 .trial-receipt {
   justify-content: flex-start;
@@ -2163,7 +2805,7 @@ html[data-resizing] .editor-host {
 }
 .chat-compose {
   flex: none;
-  padding: 10px 14px;
+  padding: 10px 11px;
   border-top: 1px solid var(--line);
 }
 .chat-compose > small {
@@ -2178,9 +2820,7 @@ html[data-resizing] .editor-host {
 .chat-controls select {
   flex: 1;
   min-width: 0;
-  padding: 3px 20px 3px 6px;
-  border-color: transparent;
-  background-color: transparent;
+  padding: 4px 20px 4px 8px;
   font-size: 13px;
 }
 .chat-controls + small {
@@ -2188,9 +2828,6 @@ html[data-resizing] .editor-host {
 }
 .prompt {
   position: relative;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--lift);
 }
 .prompt:focus-within {
   border-color: var(--ink);
@@ -2199,9 +2836,7 @@ html[data-resizing] .editor-host {
   display: block;
   width: 100%;
   padding-right: 46px;
-  border: 0;
   outline: 0;
-  background: none;
   font-size: 14px;
   resize: none;
 }

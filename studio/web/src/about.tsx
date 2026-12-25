@@ -1,9 +1,10 @@
 import { ExternalLink, Plug } from './icons'
-import { ago, external, pretty, type View } from './api'
+import { ago, external, pretty, readable, type View } from './api'
 import type { Write } from './discussions'
 import { Markdown } from './markdown'
 import { Face } from './people'
 import { SignOffList, type Reviewer } from './signoff'
+import { agentName } from './speakers'
 
 const date = (at?: string) =>
   at ? new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : ''
@@ -75,8 +76,8 @@ export function About({
           {s.assessments.map((a: any, i: number) => (
             <div className="line-item" key={i}>
               <span className="grow">
-                <b>{a.origin.reviewer_id || a.origin.client_id}</b>
-                <small>{a.result.summary}</small>
+                <b>{agentName(a.origin.reviewer_id || a.origin.client_id)}</b>
+                <small>{readable(a.result.summary)}</small>
               </span>
             </div>
           ))}

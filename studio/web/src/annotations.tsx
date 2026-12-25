@@ -9,9 +9,14 @@ export type InlineThread = {
   id: string
   side: string
   line: number
+  /** The pane it was opened in. Raw and rendered text both show it. */
   surface: Surface
   body: ReactNode
   reveal?: boolean
+  /** Being written, so it stays in the pane where the writing started. */
+  fresh?: boolean
+  /** Whose colour the card wears. */
+  tone?: string
 }
 // Allocate space for every anchor, but defer expensive Markdown/Monaco content
 // until the card approaches the viewport. Never evict an in-progress editor.
@@ -38,7 +43,7 @@ export const authorKinds = {
   you: ['You', UserRoundCheck],
   person: ['Person', UserRound],
   reviewer: ['PowerReviewer', Sparkles],
-  external_ai: ['External AI', Bot],
+  external_ai: ['AI agent', Bot],
   automation: ['Automation', Cog],
   system: ['System', Info],
   unknown: ['Unknown', CircleHelp],
@@ -117,7 +122,7 @@ export function annotationTitle(c: Comment) {
   return `${c.ordinal ? `${c.ordinal} · ` : ''}${authorKinds[authorKind(c)][0]} · ${kind} · ${c.author} · ${lines(c)}${c.side === 'left' ? ' (original)' : ''}`
 }
 export function markerTitle(comments: Comment[]) {
-  return comments.map(annotationTitle).join('\n') + '\nClick to read inline · Click the line number to comment'
+  return comments.map(annotationTitle).join('\n') + '\nClick to show or hide it in the text'
 }
 export const traceClass = (id: string) => `trace-${id.replace(/[^\w-]/g, '_')}`
 
@@ -226,7 +231,7 @@ export function CodeThread({ pane, thread }: { pane: editor.ICodeEditor; thread:
           if (overflow > 0 || pos.top < 0)
             pane.setScrollTop(pane.getScrollTop() + Math.min(overflow, pos.top - 28))
         }
-        el.querySelector('textarea')?.focus({ preventScroll: true })
+        if (thread.fresh) el.querySelector('textarea')?.focus({ preventScroll: true })
       }
     }
     frame = requestAnimationFrame(measure)
@@ -244,6 +249,7 @@ export function CodeThread({ pane, thread }: { pane: editor.ICodeEditor; thread:
     <div
       className="inline-thread code-thread"
       ref={ref}
+      data-tone={thread.tone}
       data-after-line={thread.line}
       onWheel={(event) => {
         if (event.ctrlKey || !event.deltaY) return

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Moon, Plus, Settings2, Sun, X } from './icons'
+import { Check, FileText, Moon, Plus, Settings2, Sun, X } from './icons'
 import { ago, api, isDark, useLoad, type Job, type Row, type Setup } from './api'
 import { pages } from './inbox'
 import { Panel } from './menu'
+import { Face } from './people'
 import { prStates, stateOf, type PrState } from './status'
 import { Mark, Modal, WindowButtons } from './ui'
 
@@ -15,6 +16,8 @@ export type TabInfo = {
   state?: PrState
   news?: number
   job?: Job
+  /** Whose pull request it is. A face is found faster than a title. */
+  author?: { name: string; id?: string; org?: string }
 }
 
 export function TitleBar({
@@ -83,6 +86,11 @@ export function TitleBar({
                 onClick={() => go(t.key)}
                 title={`${t.number ? `#${t.number} · ` : ''}${t.title}${i < 8 ? ` · Ctrl+${i + 2}` : ''}`}
               >
+                {t.author ? (
+                  <Face name={t.author.name} id={t.author.id} org={t.author.org} size={20} />
+                ) : (
+                  !/^https?:/i.test(t.url) && <FileText />
+                )}
                 {t.state && t.state !== 'active' && Icon && <Icon />}
                 <b>{t.title}</b>
                 {!!t.news && at !== t.key && <span className="news-count">{t.news}</span>}

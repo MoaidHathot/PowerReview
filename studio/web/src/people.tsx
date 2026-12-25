@@ -47,16 +47,21 @@ const subscribe = (f: () => void) => {
 }
 
 const guid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i
-const initialsOf = (name: string) =>
-  (name || '?')
+function initialsOf(name: string, machine = false) {
+  const words = (name || '?')
     .replace(/^\[[^\]]*\]\\/, '')
-    .trim()
-    .split(/[\s._@-]+/)
+    .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean)
-    .slice(0, 2)
-    .map((n) => n[0])
-    .join('')
-    .toUpperCase()
+  // Agents often go by one word. Two letters tell them apart better than one.
+  const letters =
+    machine && words.length === 1
+      ? words[0].slice(0, 2)
+      : words
+          .slice(0, 2)
+          .map((n) => n[0])
+          .join('')
+  return letters.toUpperCase() || '?'
+}
 
 export type FaceKind = 'person' | 'group' | 'ai' | 'other_ai' | 'automation'
 /** People are round, machines and teams are square. Works without colour. */
@@ -92,14 +97,14 @@ export function Face({
     >
       {kind === 'ai' ? (
         <AiMark size={size * 0.62} />
-      ) : kind === 'other_ai' ? (
+      ) : kind === 'other_ai' && id ? (
         <Bot size={size * 0.66} />
       ) : kind === 'automation' ? (
         <Cog size={size * 0.62} />
       ) : photo ? (
         <img src={photo} alt="" draggable={false} />
       ) : (
-        initialsOf(name)
+        initialsOf(name, kind === 'other_ai')
       )}
       {children}
     </span>

@@ -67,7 +67,7 @@ type Props = {
   mode: Mode
   comments: Comment[]
   onSelect: (s?: Anchor) => void
-  onMarker: (id: string, surface: Surface, group?: string[]) => void
+  onMarker: (id: string, surface: Surface, group: string[]) => void
   onCreate?: (anchor: Anchor) => void
   onHover: (ids: string[]) => void
   hovered: string[]
@@ -168,8 +168,12 @@ export function Editor({
     initialPosition,
     remember,
   )
-  const inPreview = (thread: InlineThread) =>
-    mode === 'preview' || (mode === 'both' && thread.surface === 'preview')
+  // Both texts show a comment. One that is being written stays where it started,
+  // and only the pane that was clicked scrolls to it.
+  const shownIn = (pane: Surface) =>
+    threads
+      .filter((t) => mode !== 'both' || !t.fresh || t.surface === pane)
+      .map((t) => (mode === 'both' && t.surface !== pane ? { ...t, reveal: false } : t))
   const layout = combined ? mode : code ? 'single' : 'paper'
   useEffect(() => {
     if (!box.current || !code) return
@@ -215,7 +219,7 @@ export function Editor({
       theme: 'studio',
       fontLigatures: true,
       glyphMargin: true,
-      lineNumbersMinChars: 3,
+      lineNumbersMinChars: 4,
       scrollBeyondLastLine: false,
       contextmenu: false,
       links: false,
@@ -378,15 +382,32 @@ export function Editor({
     const listeners: monaco.IDisposable[] = []
     for (const [side, pane] of Object.entries(edit.current)) {
       const node = pane.getDomNode()!
+      const row = (c: Comment) => {
+        const model = pane.getModel()
+        return model && c.start && c.start <= model.getLineCount()
+          ? node.getBoundingClientRect().top + pane.getTopForLineNumber(c.start) - pane.getScrollTop() + 11
+          : undefined
+      }
       const dispose = registerPane({
         kind: 'source',
         side,
+        file: diff.path,
         node,
         anchor: (c) => {
-          const model = pane.getModel()
-          if (!model || !c.start || c.start > model.getLineCount()) return
-          const box = node.getBoundingClientRect()
-          return { x: box.left + 22, y: box.top + pane.getTopForLineNumber(c.start) - pane.getScrollTop() + 11 }
+          const y = row(c)
+          return y == null ? undefined : { x: node.getBoundingClientRect().left + 22, y }
+        },
+        end: (c) => {
+          const y = row(c)
+          if (y == null) return
+          const box = node.getBoundingClientRect(),
+            { contentLeft, contentWidth } = pane.getLayoutInfo(),
+            column = pane.getModel()!.getLineMaxColumn(c.start!)
+          const first = pane.getScrolledVisiblePosition({ lineNumber: c.start!, column: 1 }),
+            last = pane.getScrolledVisiblePosition({ lineNumber: c.start!, column })
+          // A wrapped line fills its first row.
+          const x = !first || !last || last.top > first.top + 4 ? contentLeft + contentWidth : last.left
+          return { x: box.left + Math.min(x, contentLeft + contentWidth), y }
         },
         spine: () => node.getBoundingClientRect().left + pane.getLayoutInfo().contentLeft - 8,
       })
@@ -638,14 +659,15 @@ export function Editor({
           onCreate={onCreate}
           hovered={hovered}
           onHover={onHover}
-          threads={threads.filter(inPreview)}
+          threads={shownIn('preview')}
           focus={focus}
           onMarker={onMarker}
         />
       )}
-      {threads
-        .filter((t) => !inPreview(t))
-        .map((t) => edit.current[t.side] && <CodeThread key={t.id} pane={edit.current[t.side]} thread={t} />)}
+      {code &&
+        shownIn('source').map(
+          (t) => edit.current[t.side] && <CodeThread key={t.id} pane={edit.current[t.side]} thread={t} />,
+        )}
       {selection && tools && (
         <SelectionTools
           locate={location.current}

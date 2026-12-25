@@ -185,6 +185,20 @@ def seed_azure(s,folder):
     return url
 
 
+def everything(page):
+    """All discussions, including the sections that start folded."""
+    page.get_by_role('button',name='All discussions',exact=True).filter(visible=True).click()
+    folded=page.locator('.group-bar button[aria-expanded=false]').filter(visible=True)
+    while folded.count():folded.first.click()
+
+
+def listen(page,*names):
+    """Hear only these authors. No names means everyone."""
+    faces=page.locator('.voice').filter(visible=True)
+    for face in [f for f in faces.all() if f.get_attribute('aria-pressed')=='true']:face.click()
+    for name in names:page.locator(f'.voice[aria-label="{name}"]').filter(visible=True).click()
+
+
 def arrange(page, action=None, layout=None):
     """Where comments live on screen sits behind one button in the discussion bar."""
     page.get_by_title('Arrange comments').click()
@@ -273,7 +287,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 page.get_by_text('Responding as whole').wait_for()
                 page.locator('.inspector-tabs button',has_text='Agent').click()
                 page.get_by_text('Avoid the second pass',exact=True).wait_for()
-                page.get_by_role('button',name='Current file',exact=False).first.click()
+                assert not page.get_by_role('button',name='Current file',exact=True).count(),'One file is always the current one'
                 page.locator('.comments .comment .card-title').first.click()
                 page.locator('.canvas.code .ai.focus-strip').first.wait_for()
                 arrange(page,'Inline all');page.locator('.code-thread .card-title').first.wait_for()
@@ -282,7 +296,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 assert not page.locator('.code-thread').count()
                 page.locator('.inspector-tabs button',has_text='Agent').click()
                 page.locator('.code-thread .card-title').first.wait_for()
-                arrange(page,'Reset layout');page.get_by_role('button',name='Current file',exact=False).first.click()
+                arrange(page,'Reset layout')
                 page.get_by_title('Close PR view').click()
                 click('Open review');page.get_by_placeholder('Paste a link or type #12345').fill('#4242')
                 click('Queue instead');page.get_by_text('Run PowerReviewer',exact=True).wait_for()
@@ -352,9 +366,9 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             page.locator('html[data-theme=light]').wait_for()
             page.locator('.subject').filter(has_text='#4242').click()
             page.get_by_text('The order may be empty.',exact=True).wait_for()
-            page.get_by_role('button',name='All discussions',exact=False).click()
+            everything(page)
             gitops=page.locator('[data-comment="thread:14"]')
-            gitops.get_by_text('External AI',exact=True).wait_for()
+            gitops.get_by_text('AI agent',exact=True).wait_for()
             gitops.locator('summary').click();gitops.locator('strong').get_by_text('About the review').wait_for()
             assert gitops.locator('.markdown [style], .markdown .selection-menu, .markdown script').count()==0
             assert not page.evaluate('window.bad');screen('discussion')
@@ -386,6 +400,8 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             page.locator('.monaco-diff-editor').first.wait_for()
             page.get_by_text('Check the return value.',exact=True).wait_for()
             page.get_by_label('Current file reviewed').click()
+            # A single file needs no list. It is one click away and shows the same mark.
+            assert not page.locator('.explorer').count();click('Show files')
             page.locator('.file-review.done input[aria-label="Reviewed Checkout.cs"]').wait_for()
             screen('diff')
             handle=page.get_by_title('Drag to arrange').first.bounding_box()
@@ -449,6 +465,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
 
 def progress_ui(page,click,screen):
     click('Local files');page.locator('.subject').filter(has_text='Orders').first.click()
+    # The file list was opened in the first scenario and is still open.
     page.get_by_text('Changed since v1',exact=True).wait_for()
     page.locator('.ai-status',has_text='Last AI · v1').wait_for()
     page.get_by_label('Review coverage',exact=True).click()
@@ -457,7 +474,7 @@ def progress_ui(page,click,screen):
     assert not page.get_by_label('Current file reviewed').is_checked()
     page.get_by_label('Review progress filter').select_option('Changed')
     screen('changed-file')
-    page.get_by_role('button',name='Open original iteration · v1').first.click()
+    page.get_by_role('button',name='Read it on v1').first.click()
     page.locator('.history-strip',has_text='Base → v1').wait_for()
     page.locator('.modified .focus-strip').first.wait_for()
     assert page.get_by_label('Current file reviewed').is_disabled()
@@ -757,7 +774,7 @@ def decision_ui(page,click,screen):
     # A prior complete review and a newer partial review cover this same version.
     page.locator('.ai-status',has_text='AI reviewed · Latest run partial').wait_for()
     page.locator('.inspector-tabs button',has_text='Discuss').click()
-    page.get_by_role('button',name='All discussions',exact=False).click()
+    everything(page)
     check=page.locator('.comment[data-comment="thread:13"] .thread-check')
     check.locator('summary').click();assert 'Missing guard.' in check.inner_text()
     assert 'Thread changed' not in check.inner_text()

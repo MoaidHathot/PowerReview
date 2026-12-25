@@ -15,9 +15,6 @@
   align-items: center;
   gap: 7px;
   padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  background: var(--lift);
 }
 .inline-field:focus-within {
   border-color: var(--ink);
@@ -30,9 +27,7 @@
 .inline-field input:not([type='checkbox'], [type='radio'], [type='range']) {
   flex: 1;
   padding: 8px 0;
-  border: 0;
   outline: 0;
-  background: none;
   color: var(--ink);
 }
 .divider {
@@ -61,7 +56,7 @@
   width: 100%;
   padding: 9px 10px;
   border: 0;
-  border-radius: 3px;
+  border-radius: 7px;
   color: var(--ink);
   font-size: 14px;
   font-weight: 400;
@@ -71,7 +66,14 @@ label.choice {
   cursor: pointer;
 }
 :is(button, label).choice:hover {
-  background: var(--lift);
+  background: var(--hover);
+}
+label.choice:has(input[type='radio']:checked) {
+  background: var(--raised), var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    0 0 0 1px var(--edge),
+    var(--rest);
 }
 .choice > svg {
   width: 18px;
@@ -88,7 +90,9 @@ label.choice {
 }
 .path-box {
   padding: 8px 11px;
-  border-left: 2px solid var(--line);
+  border-radius: 7px;
+  background: var(--well);
+  box-shadow: var(--press);
   color: var(--soft);
   font: 400 12.5px/1.5 var(--mono);
   overflow-wrap: anywhere;
@@ -96,8 +100,9 @@ label.choice {
 }
 .summary-box {
   padding: 9px 12px;
-  border-left: 2px solid var(--ink);
-  background: var(--lift);
+  border-radius: 7px;
+  background: var(--well);
+  box-shadow: var(--press);
   font-size: 14px;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -278,9 +283,6 @@ label.choice {
   gap: 6px;
   margin-top: 6px;
   padding-left: 10px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  background: var(--lift);
 }
 .model-input:focus-within {
   border-color: var(--ink);
@@ -293,9 +295,7 @@ label.choice {
 .model-input input:not([type='checkbox'], [type='radio'], [type='range']) {
   width: 100%;
   padding: 7px 2px;
-  border: 0;
   outline: 0;
-  background: none;
 }
 .model-info {
   display: flex;
@@ -317,8 +317,8 @@ label.choice {
   max-height: min(290px, 36vh);
   overflow: auto;
   padding: 5px;
-  border: 1px solid var(--mute);
-  border-radius: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
   background: var(--lift);
   box-shadow: var(--float);
 }
@@ -348,22 +348,29 @@ label.choice {
 .delivery-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 2px 14px;
-  margin: 5px -8px 0;
+  gap: 6px 8px;
+  margin: 6px 0 0;
 }
 .dialog-content .delivery-grid label {
   display: flex;
   flex-direction: row;
   align-items: flex-start;
   gap: 10px;
-  padding: 8px;
-  border-radius: 3px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
   color: var(--soft);
   cursor: pointer;
 }
-.delivery-grid label:hover,
+.delivery-grid label:hover {
+  border-color: var(--edge);
+}
 .delivery-grid label:has(:checked) {
-  background: var(--lift);
+  border-color: var(--mute);
+  background: var(--raised), var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--rest);
 }
 .delivery-grid b {
   color: var(--ink);
@@ -380,7 +387,8 @@ label.choice {
   justify-items: start;
   gap: 4px;
   padding: 8px 12px;
-  border-left: 3px solid var(--wait);
+  border: 1px solid color-mix(in srgb, var(--wait) 40%, transparent);
+  border-radius: 8px;
   background: color-mix(in srgb, var(--wait) 7%, transparent);
   font-size: 13px;
   overflow-wrap: anywhere;
@@ -417,30 +425,36 @@ label.choice {
   position: absolute;
   opacity: 0;
 }
+/* A look at the desk: the frame, a sheet, and a tray with a card on it */
 .swatch {
   display: grid;
-  grid-template: 12px 1fr / 1fr;
-  height: 54px;
+  grid-template: 13px 1fr / 1.5fr 1fr;
+  gap: 3px;
+  height: 62px;
+  padding: 0 3px 3px;
   overflow: hidden;
-  border-radius: 3px;
-  background: var(--bg);
-  outline: 1px solid var(--line);
+  border-radius: 7px;
+  background: linear-gradient(var(--frame) 13px, var(--desk) 13px);
+  outline: 1px solid var(--edge);
 }
 .swatch i:nth-child(1) {
-  background: var(--frame);
+  grid-column: 1 / -1;
 }
 .swatch i:nth-child(2) {
-  align-self: center;
-  width: 58%;
-  height: 4px;
-  margin-left: 10px;
-  background: var(--ink);
-  box-shadow:
-    0 9px var(--mute),
-    0 -9px 0 0 var(--ai);
+  border-radius: 4px;
+  background:
+    linear-gradient(var(--ink) 0 0) 7px 10px / 55% 3px no-repeat,
+    linear-gradient(var(--mute) 0 0) 7px 18px / 70% 2px no-repeat,
+    linear-gradient(var(--mute) 0 0) 7px 24px / 40% 2px no-repeat,
+    var(--bg);
 }
 .swatch i:nth-child(3) {
-  display: none;
+  border-radius: 4px;
+  background:
+    linear-gradient(var(--ai) 0 0) 8px 11px / 6px 6px no-repeat,
+    linear-gradient(var(--soft) 0 0) 18px 13px / 30% 2px no-repeat,
+    linear-gradient(var(--lift) 0 0) 5px 7px / calc(100% - 10px) 20px no-repeat,
+    var(--well);
 }
 .appearance label:hover .swatch {
   outline-color: var(--mute);
@@ -450,9 +464,29 @@ label.choice {
   outline: 2px solid var(--people);
   outline-offset: 1px;
 }
+/* Folder tabs, like everywhere else */
 .dialog-content > .tabs {
-  margin: 0 -9px;
+  gap: 2px;
+  margin: -14px -22px 0;
+  padding: 0 14px;
   border-bottom: 1px solid var(--line);
+  background: var(--band);
+}
+.dialog-content > .tabs button {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  color: var(--soft);
+}
+.dialog-content > .tabs button.selected {
+  height: 35px;
+  margin-bottom: -1px;
+  border-color: var(--line);
+  background: var(--bg);
+  box-shadow: inset 0 1px 0 var(--shine);
+  color: var(--ink);
 }
 .settings-body textarea {
   font-family: var(--ui);
@@ -617,7 +651,8 @@ label.choice {
   display: grid;
   gap: 6px;
   padding: 10px 13px;
-  border-left: 3px solid var(--ai);
+  border: 1px solid color-mix(in srgb, var(--ai) 40%, transparent);
+  border-radius: 8px;
   background: color-mix(in srgb, var(--ai) 7%, transparent);
   font-size: 13.5px;
 }
@@ -730,7 +765,7 @@ label.choice {
   padding: 11px;
   overflow: auto;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: 7px;
   background: var(--code);
   font: 400 12.5px/1.6 var(--mono);
   overflow-wrap: anywhere;

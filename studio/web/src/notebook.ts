@@ -1,6 +1,15 @@
+import { useSyncExternalStore } from 'react'
 import { subjectKey, type Anchor } from './api'
 
-export type CardMemory = { mode?: string; text?: string }
+export type CardMemory = {
+  mode?: string
+  text?: string
+  /** Its whole text is on screen. */
+  open?: boolean
+  /** The copy of the card somebody is writing in. */
+  seat?: string
+  turn?: number
+}
 /** A comment somebody started and hasn't saved: where it points and what it says. */
 export type Unsaved = CardMemory & {
   id: number
@@ -29,3 +38,19 @@ export const blank = (file: string, anchor?: Anchor, commit?: string, comparison
   comparison,
 })
 export const written = (note?: CardMemory) => !!note?.text?.trim()
+
+// One comment can be on screen twice, in the raw and in the rendered text. Both
+// copies read and change the same memory, so they never disagree.
+const readers = new Set<() => void>()
+const subscribe = (read: () => void) => {
+  readers.add(read)
+  return () => void readers.delete(read)
+}
+export function useCard(memory: CardMemory) {
+  useSyncExternalStore(subscribe, () => memory.turn ?? 0)
+  return (change: Partial<CardMemory>) => {
+    Object.assign(memory, change)
+    memory.turn = (memory.turn ?? 0) + 1
+    readers.forEach((read) => read())
+  }
+}

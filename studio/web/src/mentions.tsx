@@ -67,11 +67,13 @@ export function MentionInput({
   change,
   save,
   close,
+  focus = true,
 }: {
   value: string
   change: (v: string) => void
   save: () => void
   close: () => void
+  focus?: boolean
 }) {
   const directory = useContext(Mentions),
     ref = useRef<HTMLTextAreaElement>(null)
@@ -136,7 +138,7 @@ export function MentionInput({
     <>
       <textarea
         ref={ref}
-        autoFocus
+        autoFocus={focus}
         rows={4}
         aria-label="Comment text"
         placeholder={

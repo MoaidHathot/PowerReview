@@ -17,6 +17,7 @@ import {
   UserRoundCheck,
 } from './icons'
 import { ago, type Change, type Changes, type View } from './api'
+import { Face } from './people'
 
 export type Tone = 'need' | 'ok' | 'wait' | 'no' | 'people' | ''
 export const firstName = (name?: string) => (name || 'Someone').replace(/^\[[^\]]*\]\\/, '').split(/[\s(]+/)[0]
@@ -187,8 +188,9 @@ export function digest(changes?: Changes): Phrase[] {
 }
 
 // A list entry needs the words, not the markup around them.
-const plain = (text: string) =>
+export const plain = (text: string) =>
   text
+    .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/@<[^>]+>/g, '@…')
     .replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<\/?[a-z][^>]*>/gi, ' ')
@@ -259,6 +261,14 @@ export function Since({
   )
 }
 
+const dayName = (at: string) => {
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400000)
+  return days <= 0
+    ? 'Today'
+    : days === 1
+      ? 'Yesterday'
+      : new Date(at).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })
+}
 const shortDate = (at: string) =>
   new Date(at).toLocaleString(undefined, {
     weekday: 'short',
@@ -291,6 +301,10 @@ export function ActivityFeed({
     return comment && !comment.is_deleted ? plain(String(comment.body)).slice(0, 180) : ''
   }
   let divided = !fresh
+  const org = view.capabilities?.remote ? view.session.provider.organization : undefined,
+    me = view.session.local_identity?.id
+  const days = new Map<string, Change[]>()
+  for (const c of rows) days.set(dayName(c.at), [...(days.get(dayName(c.at)) ?? []), c])
   return (
     <div className="scroll activity-feed">
       <header>
@@ -307,40 +321,56 @@ export function ActivityFeed({
           </button>
         )}
       </header>
-      <ol>
-        {rows.map((c) => {
-          const { text, tone, icon: Icon } = describe(c)
-          const isNew = !c.mine && c.seq > (changes?.seen ?? 0)
-          const line = !divided && c.seq <= (changes?.seen ?? 0)
-          divided ||= line
-          const target = c.thread
-            ? () => open(c.thread!, c.comment)
-            : c.kind === 'pushed' && Number(c.from) && Number(c.to) > Number(c.from)
-              ? () => versions(Number(c.from), Number(c.to))
-              : undefined
-          const quote = excerpt(c)
-          const body = (
-            <>
-              <Icon />
-              <span className="grow">
-                <b>{text}</b>
-                {quote && <q>{quote}</q>}
-              </span>
-              <time title={new Date(c.at).toLocaleString()}>{ago(c.at)}</time>
-            </>
-          )
-          return (
-            <li key={c.seq} data-tone={tone} className={isNew ? 'new' : ''}>
-              {line && (
-                <div className="seen-line">
-                  <span>You looked here</span>
-                </div>
-              )}
-              {target ? <button onClick={target}>{body}</button> : <div>{body}</div>}
-            </li>
-          )
-        })}
-      </ol>
+      {[...days].map(([day, list]) => (
+        <section key={day} aria-label={day}>
+          <h4>{day}</h4>
+          <ol>
+            {list.map((c) => {
+              const { text, tone, icon: Icon } = describe(c)
+              const isNew = !c.mine && c.seq > (changes?.seen ?? 0)
+              const line = !divided && c.seq <= (changes?.seen ?? 0)
+              divided ||= line
+              const target = c.thread
+                ? () => open(c.thread!, c.comment)
+                : c.kind === 'pushed' && Number(c.from) && Number(c.to) > Number(c.from)
+                  ? () => versions(Number(c.from), Number(c.to))
+                  : undefined
+              const quote = excerpt(c)
+              const who = c.mine ? 'You' : c.actor
+              const body = (
+                <>
+                  {who ? (
+                    <Face name={who} id={c.mine ? me : c.actor_id} org={org} size={28}>
+                      <i className="stamp">
+                        <Icon />
+                      </i>
+                    </Face>
+                  ) : (
+                    <i className="mark-only">
+                      <Icon />
+                    </i>
+                  )}
+                  <span className="grow">
+                    <b>{text}</b>
+                    {quote && <q>{quote}</q>}
+                  </span>
+                  <time title={new Date(c.at).toLocaleString()}>{ago(c.at)}</time>
+                </>
+              )
+              return (
+                <li key={c.seq} data-tone={tone} className={isNew ? 'new' : ''}>
+                  {line && (
+                    <div className="seen-line">
+                      <span>You looked here</span>
+                    </div>
+                  )}
+                  {target ? <button onClick={target}>{body}</button> : <div>{body}</div>}
+                </li>
+              )
+            })}
+          </ol>
+        </section>
+      ))}
       {!rows.length && (
         <p className="hint">
           New versions, replies, likes, votes, resolved threads and status changes will be listed here, whoever

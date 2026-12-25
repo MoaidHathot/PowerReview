@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from studio_contract import arrange, browser, CAPTURES, Desk, seed_azure
+from studio_contract import arrange, browser, CAPTURES, Desk, everything, seed_azure
 
 
 def exercise(page, click, screen):
@@ -22,7 +22,7 @@ def exercise(page, click, screen):
         assert 0 <= bar['x'] <= page.viewport_size['width'] - bar['width']
 
     page.locator('.subject').filter(has_text='#4242').click()
-    page.get_by_role('button',name='All discussions',exact=False).click()
+    everything(page)
     code = page.locator('.modified')
     code.locator('.pin.ai').wait_for()
     page.keyboard.press('Control+f');page.get_by_label('Find in file').fill('item083')
@@ -133,7 +133,10 @@ def exercise(page, click, screen):
     paper.locator('.paper-pin').first.click()
     paper.locator('.paper-thread').get_by_text('Remember this heading',exact=True).wait_for()
     screen('inline-paper')
-    page.get_by_title('Collapse inline comment').click()
+    # Raw and rendered text show the same comment, and either one puts it back.
+    page.locator('.code-thread').get_by_text('Remember this heading',exact=True).wait_for()
+    page.locator('.code-thread').get_by_label('Show in the text').click()
+    page.locator('.inline-thread').first.wait_for(state='detached')
     click('Rendered');page.locator('.source-pane').wait_for(state='detached')
     page.keyboard.press('Control+f');page.get_by_label('Find in file').fill('Review the details')
     page.locator('.file-find small').filter(has_text='1/40').wait_for()
