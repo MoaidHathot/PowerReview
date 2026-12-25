@@ -345,6 +345,27 @@ public sealed partial class ReviewService
         return new(a, b, file.Path, iteration.Id, from ?? (sinceReview ? Checkpoint(s, file.Path, agent)?.Iteration ?? s.Review.ReviewedIterationId : null));
     }
 
+    /// <summary>One file as it was at a commit, read from the local clone when that has it. Null when the
+    /// file did not exist there or isn't text.</summary>
+    public async Task<string?> FileAtAsync(string url, string path, string revision, CancellationToken ct = default)
+    {
+        if (!IsObjectId(revision)) throw new ArgumentException("Expected a commit.");
+        var s = ResolveSession(url);
+        var dir = s.Git.RepoPath ?? s.Git.WorktreePath;
+        using var owned = _objects == null ? new GitObjectReader() : null;
+        var objects = _objects ?? owned!;
+        string? text;
+        if (dir != null && Directory.Exists(dir) && await objects.HasRevisionsAsync(dir, [revision], ct))
+            text = (await objects.ReadAsync(dir, revision, path, _config.MaxDiffChars, ct, shared: _reads, cache: CacheGit))?.Text;
+        else if (s.LocalReview != null) throw new ReviewServiceException("The commit is not in this repository.");
+        else
+        {
+            try { text = await RemoteBlobAsync((await RemoteAsync(url, ct, s)).Azure, s, path, revision, ct); }
+            catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }
+        }
+        return text == null || text.Contains('\0') ? null : text;
+    }
+
     public async Task<DiffHunk[]> GetHunksAsync(string url, string file, bool incremental = false, CancellationToken ct = default)
     {
         var patch = incremental ? await GetIterationDiffAsync(url, file, ct) : (await GetFileDiffWithPatchAsync(url, file, ct)).Diff;

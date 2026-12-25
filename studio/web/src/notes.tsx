@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { ArrowDown, ArrowUp, Grip, PanelRight } from './icons'
 import type { Comment } from './api'
-import { lines, tone } from './annotations'
+import { lines, located, tone } from './annotations'
 import { followDrag } from './drag'
 import type { Point } from './layout'
 import { paneFor, type Box } from './surfaces'
@@ -62,7 +62,7 @@ export function Notes({
           chip = host.querySelector<HTMLElement>(`[data-chip="${key}"]`)
         if (!note || !line || !chip) continue
         const box = note.getBoundingClientRect(),
-          place = c.start && (!c.stale || c.atOrigin) ? paneFor(root.current, box, c) : undefined,
+          place = located(c) ? paneFor(root.current, box, c) : undefined,
           anchor = place?.pane.anchor(c)
         let where = 'free',
           drawn: ReturnType<typeof tail>

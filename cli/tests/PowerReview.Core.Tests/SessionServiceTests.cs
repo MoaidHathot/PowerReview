@@ -1136,6 +1136,37 @@ public class SessionServiceTests : IDisposable
     }
 
     [Fact]
+    public void ReanchorDrafts_MovesAChosenGroupTogetherAndNeverApproves()
+    {
+        var sessionId = CreateAndSaveSession([new ChangedFile { Path = "src/main.cs" }]);
+        string Add(int line) => _service.CreateDraftComment(sessionId, new() { FilePath = "src/main.cs", LineStart = line, Body = "text", Author = DraftAuthor.Ai }).Id;
+        string first = Add(1), second = Add(2);
+        _service.ApproveDraft(sessionId, second);
+        var session = _store.Load(sessionId)!;
+        session.Iteration.SourceCommit = new string('b', 40);
+        foreach (var op in session.DraftOperations.Values) op.Outdated = true;
+        _store.Save(session);
+        var before = _store.Load(sessionId)!.Revision;
+        var commit = new string('b', 40);
+
+        Assert.Throws<SessionServiceException>(() => _service.ReanchorDrafts(sessionId, [], commit));
+        Assert.Throws<SessionServiceException>(() => _service.ReanchorDrafts(sessionId, [new(first, "src/main.cs", 5, 5), new("missing", "src/main.cs", 6, 6)], commit));
+        Assert.Throws<SessionServiceException>(() => _service.ReanchorDrafts(sessionId, [new(first, "src/main.cs", 5, 5), new(second, "src/main.cs", 6, 4)], commit));
+        Assert.Throws<SessionServiceException>(() => _service.ReanchorDrafts(sessionId, [new(first, "src/main.cs", 5, 5)], new string('c', 40)));
+        Assert.Throws<SessionServiceException>(() => _service.ReanchorDrafts(sessionId, [new(first, "src/main.cs", 5, 5)], commit, before - 1));
+        session = _store.Load(sessionId)!;
+        Assert.Equal(before, session.Revision);
+        Assert.Equal(1, session.DraftOperations[first].LineStart);
+
+        Assert.Equal(2, _service.ReanchorDrafts(sessionId, [new(first, "src/main.cs", 5, 5), new(second, "src/main.cs", 6, 8)], commit, before));
+        session = _store.Load(sessionId)!;
+        Assert.Equal(before + 1, session.Revision);
+        Assert.Equal([5, 6], new[] { first, second }.Select(id => session.DraftOperations[id].LineStart));
+        Assert.All(session.DraftOperations.Values, op => Assert.True(op is { Outdated: false, Status: DraftStatus.Draft }));
+        Assert.Equal(1, Assert.Single(session.DraftOperations[first].PreviousAnchors!).Start);
+    }
+
+    [Fact]
     public void DeleteAllDrafts_NoDrafts_ReturnsZero()
     {
         var sessionId = CreateAndSaveSession();

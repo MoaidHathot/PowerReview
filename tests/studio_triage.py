@@ -117,16 +117,28 @@ def relevance(desk, url):
         point.wait_for(state='detached')
         section(page, 'mine').locator('.comment', has_text='Said twice before happens.').wait_for()
         assert section(page, 'mine').locator('.comment').count() == 2
+        # Approving takes a comment off the list of decisions. It waits with the others that are ready.
+        left = section(page, 'review').locator('.comment').count()
+        card(page, 'new-1').get_by_role('button', name='Approve', exact=True).click()
+        section(page, 'ready').locator('[data-comment="new-1"]').wait_for()
+        assert section(page, 'review').locator('.comment').count() == left - 1
+        assert titles(page) == ['People waiting for you', 'AI comments to decide on', 'Your drafts', 'Approved, ready to submit', 'From earlier versions', 'Set aside'], titles(page)
+        card(page, 'new-1').get_by_role('button', name='Unapprove', exact=True).click()
+        section(page, 'ready').wait_for(state='detached')
         # Other orders, each under headings of its own. What is set aside stays last.
         order = page.get_by_label('Sort comments')
         order.select_option('severity')
         assert titles(page) == ['High', 'Medium', 'Low', 'Not graded', 'Set aside'], titles(page)
+        section(page, 'grade:0').locator('.group-bar button').click()
+        assert not section(page, 'grade:0').locator('.comment').count()
+        order.select_option('newest')
+        assert titles(page) == ['Today', 'Set aside'] and section(page, 'day:0').locator('.comment').count(), 'Each order folds on its own'
         order.select_option('place')
         assert titles(page) == ['Checkout.cs', 'Guide.md', 'Set aside'], titles(page)
-        lines = section(page, 'Guide.md').locator('.anchor b').all_inner_texts()
+        lines = section(page, 'file:Guide.md').locator('.anchor b').all_inner_texts()
         assert lines == sorted(lines, key=lambda t: int(t[1:].split('–')[0])), lines
-        order.select_option('newest')
-        assert titles(page)[-1] == 'Set aside' and len(titles(page)) > 1
+        section(page, 'file:Guide.md').locator('.group-bar button').click()
+        assert not section(page, 'file:Guide.md').locator('.comment').count()
         order.select_option('relevance')
         # Folding a section keeps the keys away from it.
         section(page, 'people').locator('.group-bar button').click()
@@ -183,8 +195,11 @@ def in_text(page, click, screen):
         raw.wait_for()
         rendered.wait_for()
         assert page.locator('.pin-trail').count() == 1 and not card(page, 'new-1').count()
+        number = page.locator('.source-pane .pin[aria-expanded=true]')
+        assert pin.get_attribute('aria-expanded') == 'true' and number.count() == 1, 'An open number looks pressed in both texts'
         pin.click()
         raw.wait_for(state='detached')
+        assert pin.get_attribute('aria-expanded') == 'false' and not number.count()
         assert not rendered.count() and not page.locator('.pin-trail').count()
         assert card(page, 'new-1').count() == (layout != 'markers')
     arrange(page, layout='sidebar')
@@ -279,6 +294,52 @@ def lines(page, click, screen):
     page.get_by_title('Close PR view').click()
 
 
+THEN = ['# Plan', '', 'Check the stock before the order is paid.', '', 'Repeat this step.', 'Then close the order.', '',
+        'Send one message to the customer when the parcel leaves the building.', '', 'Remove the old queue.', '']
+NOW = ['# Plan', '', 'Start with the easy part.', 'Repeat this step.', 'Pack the goods.', '', 'Check the stock before the order is paid.', '', 'Repeat this step.',
+       'Then close the order.', '', 'Send one short message to the customer as soon as the parcel leaves the building.', '']
+
+
+def places(desk, url):
+    """A push outdated four drafts on one file. Two passages only moved, one was reworded, one is gone."""
+    def scenario(page, click, screen):
+        page.locator('.sidebar button', has_text='Review history').click()
+        page.locator('.subject', has_text='#4260').click()
+        page.locator('.file-name', has_text='Plan.md').first.click()
+        page.locator('.preview-pane h1').wait_for()
+        everything(page)
+        arrange(page, layout='sidebar')
+        assert card(page, 'twin').locator('.anchor').inner_text().split() == ['prod/Plan.md', 'L2'], 'Two files with one name show their folders'
+        assert card(page, 'moved').locator('.anchor').inner_text().split() == ['Plan.md', 'L7']
+        card(page, 'moved').get_by_text('Its text didn’t change. It’s on L7 now.').wait_for()
+        assert 'L9' in card(page, 'repeated').locator('.anchor').inner_text(), 'The lines around a repeated line tell which one is meant'
+        assert 'Its text changed. L12 is the closest passage.' in card(page, 'reworded').inner_text()
+        assert 'select the text it belongs to now' in card(page, 'gone').inner_text() and not card(page, 'gone').locator('.annotation-index').count()
+        # They have a number and a line like any comment, only sketched.
+        assert page.locator('.preview-pane .paper-pin.tentative').count() == 3
+        card(page, 'reworded').locator('.anchor').click()
+        page.locator('.source-pane .focus-strip').first.wait_for()
+        card(page, 'reworded').hover()
+        page.evaluate(SETTLE)
+        assert page.evaluate(LEAD, 'reworded')['where'] == 'here'
+        screen('triage-places')
+        # What the filter hides is left alone.
+        listen(page, 'Principal Engineer')
+        assert not section(page, 'earlier').get_by_role('button', name='Keep all', exact=False).count()
+        listen(page)
+        section(page, 'earlier').get_by_role('button', name='Keep all 2').click()
+        page.locator('.toast', has_text='2 drafts moved to v3').wait_for()
+        assert section(page, 'review').locator('.comment').count() == 3
+        card(page, 'reworded').get_by_role('button', name='Move it there').click()
+        page.locator('.comment-group[data-section=review] .comment').nth(3).wait_for()
+        assert page.locator('.preview-pane .paper-pin.tentative').count() == 0
+        ops = desk.request('session', url=url)['session']['draft_operations']
+        assert {k: (o['line_start'], o['outdated']) for k, o in ops.items()} == dict(moved=(7, False), repeated=(9, False), reworded=(12, False), gone=(10, True), twin=(2, False))
+        assert all(o['status'] == 'draft' for o in ops.values()), 'Moving a draft never approves it'
+        page.get_by_title('Close PR view').click()
+    return scenario
+
+
 def main():
     CAPTURES.mkdir(parents=True, exist_ok=True)
     temp = Path(os.environ.get('LOCALAPPDATA', '')) / 'Temp/opencode'
@@ -298,11 +359,18 @@ def main():
         git('config', 'user.email', 'test@example.org')
         (root / 'Checkout.cs').write_text('class Stock {}\n')
         (root / 'Guide.md').write_text('# Old\n')
-        git('add', 'Checkout.cs', 'Guide.md')
+        (root / 'Plan.md').write_text('# Old\n')
+        git('add', 'Checkout.cs', 'Guide.md', 'Plan.md')
         git('commit', '-m', 'initial')
+        # Version 2 of the plan, as a commit no branch points at any more.
+        (root / 'Plan.md').write_text('\n'.join(THEN))
+        git('commit', '-am', 'version 2')
+        earlier = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=root, env=env, check=True, capture_output=True, text=True).stdout.strip()
+        git('reset', '--hard', 'HEAD~1')
+        (root / 'Plan.md').write_text('\n'.join(NOW))
         (root / 'Checkout.cs').write_text(''.join(f'var stock{n} = {n};\n' for n in range(1, 91)))
         (root / 'Guide.md').write_text('# Checkout guide\n\n' + ''.join(f'Step {n} is short.\n\n' for n in range(1, 90)))
-        git('add', 'Checkout.cs', 'Guide.md')
+        git('add', 'Checkout.cs', 'Guide.md', 'Plan.md')
         path = cfg / 'sessions/azdo_example_team_commerce_4242.json'
         d = Desk(env)
         try:
@@ -337,6 +405,14 @@ def main():
                 dict(id=40, status='Active', file_path='Checkout.cs', line_start=20, line_end=20, comments=[said(40, 1, 'me', 'You', 'Name the unit.')]),
                 dict(id=41, status='Active', file_path='Checkout.cs', line_start=12, line_end=12, comments=[said(41, 1, ALEX, 'Alex Chen', '<!-- powerreview-agent: Security Expert -->\nWho can call this?')])]
             path.write_text(json.dumps(s), encoding='utf-8')
+            s['id'] = 'azdo_example_team_commerce_4260'
+            s['pull_request'].update(id=4260, url=url.replace('4242', '4260'), title='Plan the parcels')
+            s['threads'] = {'items': []}
+            s['draft_operations'] = {key: draft(name, 'Plan.md', line, f'About line {line}.', outdated=True, reviewed_commit=earlier)
+                                     for key, line, name in (('moved', 3, 'Security Expert'), ('repeated', 5, 'Principal Engineer'), ('reworded', 8, 'Principal Engineer'), ('gone', 10, 'Principal Engineer'))}
+            s['draft_operations']['twin'] = draft('Security Expert', 'prod/Plan.md', 2, 'The same step in production.')
+            s['files'].append(dict(next(f for f in s['files'] if f['path'] == 'Plan.md'), path='prod/Plan.md'))
+            (path.parent / f"{s['id']}.json").write_text(json.dumps(s), encoding='utf-8')
             comparison = d.request('session', url=url)['comparison']
         finally:
             d.close()
@@ -346,18 +422,21 @@ def main():
         broken.mkdir()
         (broken / 'run.json').write_text((cfg / f'powerreviewer/runs/{OLD}/run.json').read_text().replace(OLD, 'd' * 32))
         (broken / 'report.json').write_text('{"run_id": ')
-        for scenario in (relevance, authors, in_text, lines):
+        for scenario in (relevance, authors, in_text, lines, places):
             if only and scenario.__name__ not in only:
                 continue
             d = Desk(env)
             try:
-                browser(d, url, None, CAPTURES, scenario=scenario(d, url) if scenario is relevance else scenario)
+                at = url.replace('4242', '4260') if scenario is places else url
+                browser(d, url, None, CAPTURES, scenario=scenario(d, at) if scenario in (relevance, places) else scenario)
                 assert d.request('traffic')['requests'] == 0
             finally:
                 d.close()
             print('  passed:', scenario.__name__, flush=True)
         stored = ''.join(f.read_text('utf-8') for f in (cfg / 'studio').glob('*.json'))
         assert 'Said once' not in stored and 'severe happens' not in stored, 'Layout keeps identifiers, never words'
+        panes = json.loads((cfg / 'studio/review-panes.json').read_text('utf-8'))
+        assert panes['sections'].get('grade:0') is False and not any(k.startswith('file:') for k in panes['sections']), 'Folded files belong to one review'
     print('Triage passed: relevance, later verdicts, authors and agents, comments in both texts and lines to the words.')
 
 

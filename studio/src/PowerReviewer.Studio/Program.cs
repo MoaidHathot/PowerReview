@@ -122,15 +122,15 @@ public sealed class Program : Window
     }
 
     // The window shows before the page does, and while it is being resized. Give
-    // both the page's own background (theme.css), so nothing flashes white.
+    // both the page's own background (--desk in theme.css), so nothing flashes white.
     private void Dress()
     {
         var (r, g, b) = _desk.Theme switch
         {
-            "light" => ((byte)0xf4, (byte)0xf4, (byte)0xf1),
-            "graphite" => ((byte)0x1b, (byte)0x1c, (byte)0x1e),
-            "wine" => ((byte)0x1b, (byte)0x1a, (byte)0x1b),
-            _ => ((byte)0x17, (byte)0x1b, (byte)0x1b)
+            "light" => ((byte)0xc8, (byte)0xca, (byte)0xc1),
+            "graphite" => ((byte)0x0c, (byte)0x0d, (byte)0x0e),
+            "wine" => ((byte)0x31, (byte)0x0e, (byte)0x1b),
+            _ => ((byte)0x0d, (byte)0x28, (byte)0x24)
         };
         Background = new SolidColorBrush(Color.FromRgb(r, g, b));
         _web.DefaultBackgroundColor = System.Drawing.Color.FromArgb(r, g, b);

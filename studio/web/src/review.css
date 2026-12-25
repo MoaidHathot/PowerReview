@@ -829,6 +829,13 @@ html[data-resizing] .editor-host {
   letter-spacing: -0.02em;
   cursor: pointer;
 }
+/* Written for an older version, and where its lines are now */
+:is(.pin, .paper-pin).tentative {
+  border: 1.5px dashed var(--pin);
+  background: var(--code);
+  box-shadow: none;
+  color: var(--pin);
+}
 /* Pressed in while its comment is open in the text */
 :is(.pin, .paper-pin)[aria-expanded='true'] {
   outline: 2px solid var(--pin);
@@ -1876,8 +1883,9 @@ html[data-resizing] .editor-host {
 }
 .reanchor {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 1px 7px;
   color: var(--wait);
   font-size: 13px;
 }

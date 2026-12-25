@@ -9,6 +9,7 @@ import { api, external, useLoad, type Anchor, type Comment } from './api'
 import {
   fullLine,
   InlineBody,
+  located,
   markerTitle,
   Marker,
   tone,
@@ -350,7 +351,7 @@ export function Markdown({
         else pins.set(top, { items: [c], top })
       }
       for (const c of marks) {
-        if (!c.start || ('stale' in c && c.stale && !c.atOrigin) || c.side !== 'right') continue
+        if (!c.start || ('kind' in c && !located(c)) || c.side !== 'right') continue
         const from = offset(source, starts, c.start, c.col_start || 1),
           to = offset(source, starts, c.end || c.start, c.col_end)
         let first = true
@@ -540,7 +541,8 @@ export function Markdown({
             title={markerTitle(t.items)}
             style={{ top: t.top }}
             data-marker={t.items[0].id}
-            className={`paper-pin ${tone(t.items[0])} ${t.items.map((c) => traceClass(c.id)).join(' ')}`}
+            aria-expanded={t.items.some((c) => threads?.some((open) => open.id === c.id))}
+            className={`paper-pin ${tone(t.items[0])}${t.items[0].place ? ' tentative' : ''} ${t.items.map((c) => traceClass(c.id)).join(' ')}`}
             onMouseEnter={() => onHover?.(t.items.map((c) => c.id))}
             onClick={() =>
               onMarker?.(

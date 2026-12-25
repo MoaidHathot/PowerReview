@@ -154,6 +154,12 @@ public class WorkspaceTests : IDisposable
         await Assert.ThrowsAsync<GitException>(() => objects.ReadAsync(Repo, head, "unicode.txt", 5, default));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => objects.ReadAsync(Repo, head, "unicode.txt", 99999, new(true)));
         Assert.StartsWith("  base", (await objects.ReadAsync(Repo, before, "a b.txt", 100, default))?.Text);
+        // One file at one commit: as it was, absent, or not text.
+        Assert.StartsWith("  base", await reviews.FileAtAsync(url, "a b.txt", before));
+        Assert.Null(await reviews.FileAtAsync(url, "a b.txt", head));
+        Assert.Null(await reviews.FileAtAsync(url, "binary.dat", head));
+        await Assert.ThrowsAsync<ReviewServiceException>(() => reviews.FileAtAsync(url, "moved.txt", new string('0', 40)));
+        await Assert.ThrowsAsync<ArgumentException>(() => reviews.FileAtAsync(url, "moved.txt", "main"));
         var page = await reviews.SnapshotFilesAsync(url, null, "*.txt", true, default, 1, 1);
         Assert.Equal(2, page.TotalCount);
         Assert.Equal("unicode.txt", Assert.Single(page.Entries).Path);

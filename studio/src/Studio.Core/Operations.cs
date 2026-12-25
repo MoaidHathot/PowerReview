@@ -75,6 +75,7 @@ public sealed partial class StudioDesk
             case "iterations": return await Reviews.IterationsAsync(Url(), ct);
             case "diff": return await DiffAsync(Url(), p.Required("file"), Number(p, "from"), Number(p, "to"), ct);
             case "track": return await Reviews.TrackDraftAsync(Url(), Id(), ct);
+            case "places": return await PlacesAsync(Url(), Value<string[]>(p, "ids"), ct);
             case "markdown": return Markup.Render(p.GetProperty("text").GetString() ?? "", Flag(p,"discussion"));
             case "image": return await ImageAsync(Url(), p.Required("file"), p.Required("version"), p.Required("source"), ct);
             case "checks": return await Reviews.GetChecksAsync(Url(), !p.TryGetProperty("details", out var details) || details.ValueKind != JsonValueKind.False, ct);
@@ -194,6 +195,7 @@ public sealed partial class StudioDesk
                 case "edit": _drafts.EditDraft(s.Id, id!, request.Body!, expectedRevision: rev); break;
                 case "delete": _drafts.DeleteDraft(s.Id, id!, expectedRevision: rev); break;
                 case "restore": _drafts.RestoreDraft(s.Id, id); break;
+                case "reanchor_many": _drafts.ReanchorDrafts(s.Id, Value<DraftMove[]>(p, "moves"), p.Required("commit"), rev); break;
                 case "delete_many": _drafts.DeleteDrafts(s.Id, Value<string[]>(p, "ids"), rev); break;
                 case "restore_many": _drafts.RestoreDrafts(s.Id, Value<string[]>(p, "ids")); break;
                 case "approve": _drafts.ApproveDraft(s.Id, id!, rev); break;

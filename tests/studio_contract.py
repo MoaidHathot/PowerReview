@@ -448,6 +448,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             click('Preferences');click('Startup & paths')
             page.get_by_label('Startup workspace',exact=True).fill('default')
             page.get_by_label('Default comment layout').select_option('sidebar')
+            assert page.get_by_label('Default comment order').input_value()=='relevance';page.get_by_label('Default comment order').select_option('severity')
             page.get_by_label('Start with current file only').check()
             page.get_by_label('Reviewer configuration',exact=True).fill('powerreviewer.json')
             page.get_by_label('Research connection catalog',exact=True).fill('../opencode/opencode.jsonc')
@@ -456,7 +457,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             page.locator('dialog').wait_for(state='detached')
             assert json.loads((doc.parent/'PowerReview/studio.json').read_text())['repositories']['Commerce']=='../Orders'
             saved_layout=json.loads((doc.parent/'PowerReview/studio.json').read_text())
-            assert saved_layout['comment_layout']=='sidebar' and saved_layout['current_file_only']
+            assert saved_layout['comment_layout']=='sidebar' and saved_layout['current_file_only'] and saved_layout['comment_sort']=='severity'
             assert not errors,errors
         except Exception:
             print('Errors:',errors); print(ascii(page.locator('body').inner_text()[-1100:]));screen('failure');raise

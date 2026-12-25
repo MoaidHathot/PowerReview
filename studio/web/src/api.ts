@@ -123,6 +123,7 @@ export type Settings = {
 export type Defaults = Partial<Settings> & {
   workspace?: string
   comment_layout?: keyof typeof import('./layout').layouts
+  comment_sort?: import('./triage').Sort
   current_file_only?: boolean
   continuous_changes?: boolean
   reviewer_config?: string
@@ -377,6 +378,8 @@ export type ThreadJudgment = {
   revalidated?: boolean
   citations?: { id: string; file?: string; lines?: string; side?: string }[]
 }
+/** Where the lines of an older comment are now. `same` when their text didn't change. */
+export type Place = { start: number; end: number; same: boolean }
 /** What one review concluded about drafts for earlier versions, and where each point can be read now. */
 export type FollowUp = {
   drafts: string[]
@@ -419,6 +422,8 @@ export type Comment = {
   severity?: string
   /** Older drafts that make the same point. */
   earlier?: string[]
+  /** Its lines were found in this version. */
+  place?: Pick<Place, 'same'>
   ordinal?: number
   kind: 'thread' | 'draft' | 'finding'
   body: string
@@ -646,6 +651,26 @@ export const readable = (summary = '') =>
       `${n} ${n === '1' && name === 'StillApplies' ? 'still applies' : n === '1' && name === 'NeedsHuman' ? 'needs you' : outcomes[name]}`,
   )
 export const nameOf = (path: string) => path.split('/').pop() || path
+/** The files of one review by names as short as possible that still tell them apart:
+ * `Program.cs`, but `dev/main.bicepparam` and `prod/main.bicepparam`. */
+export function shortNames(paths: string[]) {
+  const names = new Map<string, string>()
+  let rest = [...new Set(paths)]
+  for (let depth = 1; rest.length; depth++) {
+    const tails = new Map<string, string[]>()
+    for (const path of rest) {
+      const tail = path.split('/').slice(-depth).join('/'),
+        same = tails.get(tail)
+      if (same) same.push(path)
+      else tails.set(tail, [path])
+    }
+    rest = []
+    for (const [tail, same] of tails)
+      if (same.length === 1) names.set(same[0], tail)
+      else rest.push(...same)
+  }
+  return names
+}
 export const short = (s: string) => s?.slice(0, 8) || ''
 export const active = (job: Job) => ['queued', 'running'].includes(job.state)
 export const isDark = (theme: string) => theme !== 'light'

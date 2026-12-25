@@ -1,4 +1,4 @@
-import { nameOf, type Comment, type FollowUp, type Run } from './api'
+import type { Comment, FollowUp, Run } from './api'
 import { needed, type Attention } from './attention'
 import { gravityOf, writerOf } from './speakers'
 
@@ -98,6 +98,7 @@ const triageSections: [string, string][] = [
   ['review', 'AI comments to decide on'],
   ['settle', 'Discussions to settle'],
   ['mine', 'Your drafts'],
+  ['ready', 'Approved, ready to submit'],
   ['earlier', 'From earlier versions'],
   ['issues', 'Checks that need another look'],
   ['waiting', 'Waiting on others'],
@@ -109,30 +110,33 @@ const reportSections: [string, string][] = [
   ['open', 'Leads and questions'],
   ['dismissed', 'Ruled out'],
 ]
-const gradeSections = ['', 'Notes', 'Low', 'Medium', 'High', 'Critical'].map(
-  (title, rank) => [String(rank), title || 'Not graded'] as [string, string],
+const gradeSections = ['Not graded', 'Notes', 'Low', 'Medium', 'High', 'Critical'].map(
+  (title, rank) => [`grade:${rank}`, title] as [string, string],
 )
+const daySections: [string, string][] = [
+  ['day:0', 'Today'],
+  ['day:1', 'Yesterday'],
+  ['day:2', 'This week'],
+  ['day:3', 'Earlier'],
+]
 /** Sections that stay closed until someone asks for them. */
 export const quietSections = ['aside', 'done', 'later', 'dismissed']
+/** Whether a section means the same in every review, so that folding it can be remembered. */
+export const lasting = (key: string) => !key.startsWith('file:')
 
 function triageKey(c: Comment, a?: Attention) {
   if (a && !needed(a)) return a.bucket
   if (c.stale && !c.atOrigin && c.kind !== 'thread') return 'earlier'
+  if (c.kind === 'draft' && c.status === 'pending') return 'ready'
   if (c.kind === 'finding') return 'review'
   if (c.kind === 'draft') return !c.ai ? 'mine' : c.raw.thread_id ? 'settle' : 'review'
   return a?.waiting ? 'people' : 'settle'
 }
-function dayOf(at: string, now: number): [string, string] {
+function dayOf(at: string, now: number) {
   const today = new Date(now).setHours(0, 0, 0, 0),
     day = new Date(at).setHours(0, 0, 0, 0),
     age = Math.round((today - day) / 86400000)
-  return age <= 0
-    ? ['0', 'Today']
-    : age === 1
-      ? ['1', 'Yesterday']
-      : age < 7
-        ? ['2', 'This week']
-        : ['3', 'Earlier']
+  return `day:${age <= 0 ? 0 : age === 1 ? 1 : age < 7 ? 2 : 3}`
 }
 
 /** Put comments in the order they deserve attention, under headings that say why. */
@@ -143,61 +147,56 @@ export function arrangeComments(
     attention,
     mode,
     position,
+    fileName,
     now,
   }: {
     attention: Map<string, Attention>
     mode: 'triage' | 'report' | 'plain'
     position: (a: Comment, b: Comment) => number
+    fileName: (path: string) => string
     now: number
   },
 ): Section[] {
   const rank = (c: Comment) => gravityOf(c)?.rank ?? 0
-  const newest = (a: Comment, b: Comment) => (b.when || '').localeCompare(a.when || '')
   const urgency = (c: Comment) => attention.get(c.id)?.weight ?? 0
-  const sections = new Map<string, Section>()
-  const place = (key: string, title: string, c: Comment) => {
-    const section = sections.get(key)
-    if (section) section.items.push(c)
-    else sections.set(key, { key, title, items: [c] })
-  }
+  const grave = (a: Comment, b: Comment) => rank(b) - rank(a) || position(a, b)
   const aside: Comment[] = [],
     rest: Comment[] = []
   for (const c of items) (attention.get(c.id)?.bucket === 'aside' ? aside : rest).push(c)
-
-  const compare =
-    sort === 'newest'
-      ? newest
-      : sort === 'place' || (sort === 'relevance' && mode === 'plain')
-        ? position
-        : (a: Comment, b: Comment) => urgency(b) - urgency(a) || rank(b) - rank(a) || position(a, b)
-  rest.sort(sort === 'severity' ? (a, b) => rank(b) - rank(a) || position(a, b) : compare)
-
-  let order: string[] = []
-  if (sort === 'relevance' && mode !== 'plain') {
-    const table = new Map(mode === 'triage' ? triageSections : reportSections)
-    order = [...table.keys()]
-    for (const c of rest) {
-      const key =
-        mode === 'triage'
-          ? triageKey(c, attention.get(c.id))
-          : ['confirmed', 'dismissed'].includes(c.status)
-            ? c.status
-            : 'open'
-      place(key, table.get(key)!, c)
-    }
-  } else if (sort === 'severity') {
-    const table = new Map(gradeSections)
-    order = [...table.keys()].reverse()
-    for (const c of rest) place(String(rank(c)), table.get(String(rank(c)))!, c)
-  } else if (sort === 'newest') {
-    order = ['0', '1', '2', '3']
-    for (const c of rest) place(...dayOf(c.when, now), c)
-  } else if (sort === 'place') {
-    for (const c of rest) place(c.file || '', c.file ? nameOf(c.file) : 'The whole pull request', c)
-    order = [...sections.keys()]
-  } else for (const c of rest) place('', '', c)
-
-  const result = [...sections.values()].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key))
   aside.sort(position)
-  return aside.length ? [...result, { key: 'aside', title: 'Set aside', items: aside }] : result
+  rest.sort(
+    {
+      relevance:
+        mode === 'plain' ? position : (a: Comment, b: Comment) => urgency(b) - urgency(a) || grave(a, b),
+      severity: grave,
+      place: position,
+      newest: (a: Comment, b: Comment) => (b.when || '').localeCompare(a.when || ''),
+    }[sort],
+  )
+
+  const inFiles = (c: Comment): string => `file:${c.file || ''}`
+  const [keyOf, titles]: [(c: Comment) => string, [string, string][]] =
+    sort === 'severity'
+      ? [(c) => `grade:${rank(c)}`, [...gradeSections].reverse()]
+      : sort === 'newest'
+        ? [(c) => dayOf(c.when, now), daySections]
+        : sort === 'place'
+          ? [inFiles, rest.map((c) => [inFiles(c), c.file ? fileName(c.file) : 'The whole pull request'])]
+          : mode === 'triage'
+            ? [(c) => triageKey(c, attention.get(c.id)), triageSections]
+            : mode === 'report'
+              ? [(c) => (['confirmed', 'dismissed'].includes(c.status) ? c.status : 'open'), reportSections]
+              : [() => '', [['', '']]]
+  const groups = new Map<string, Comment[]>()
+  for (const c of rest) {
+    const key = keyOf(c),
+      group = groups.get(key)
+    if (group) group.push(c)
+    else groups.set(key, [c])
+  }
+  const sections = [...new Map(titles)].flatMap(([key, title]) => {
+    const found = groups.get(key)
+    return found ? [{ key, title, items: found }] : []
+  })
+  return aside.length ? [...sections, { key: 'aside', title: 'Set aside', items: aside }] : sections
 }

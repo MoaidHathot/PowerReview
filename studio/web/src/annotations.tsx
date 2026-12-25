@@ -37,6 +37,9 @@ export function InlineBody({ thread }: { thread: InlineThread }) {
   return ready || thread.reveal ? <>{thread.body}</> : <div ref={ref} className="thread-placeholder" />
 }
 export type Locate = () => { x: number; top: number; bottom: number; above?: boolean } | undefined
+/** Does this comment point at lines of the version on screen? */
+export const located = (c: Pick<Comment, 'start' | 'stale' | 'atOrigin' | 'place'>) =>
+  !!c.start && (!c.stale || !!c.atOrigin || !!c.place)
 export const lines = (c: Pick<Comment, 'start' | 'end'>) =>
   c.start ? `L${c.start}${c.end && c.end !== c.start ? `–${c.end}` : ''}` : ''
 export const authorKinds = {

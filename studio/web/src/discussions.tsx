@@ -22,7 +22,7 @@ import {
   Sparkles,
   ThumbsUp,
 } from './icons'
-import { ago, external, nameOf, pretty, type Anchor, type Comment, type Chat, type View } from './api'
+import { ago, external, pretty, type Anchor, type Comment, type Chat, type View } from './api'
 import { MentionInput } from './mentions'
 import {
   AttentionRow,
@@ -37,7 +37,7 @@ import { firstName, plain } from './changes'
 import type { AttentionMark } from './layout'
 import { followDrag } from './drag'
 import { Markdown } from './markdown'
-import { annotationTitle, lines, tone, authorKinds, AuthorFace } from './annotations'
+import { annotationTitle, authorKinds, AuthorFace, lines, located, tone } from './annotations'
 import { useCard, type CardMemory } from './notebook'
 import { gravityOf, speakerOf, writerOf, type Speaker } from './speakers'
 import type { LaterCheck } from './triage'
@@ -246,6 +246,8 @@ export function Composer({
 }
 
 export type CardActions = {
+  /** A file's name, with as much of its folder as it takes to tell it from the others. */
+  fileName: (path: string) => string
   judgments: Map<number, Judgment>
   attention: Map<string, Attention>
   markAttention: (id: string, mark?: AttentionMark) => void
@@ -389,7 +391,7 @@ export function Card({
   const mappedVersion = d.tracking?.tracked_iteration || d.tracking?.original_iteration
   const written = c.stale && !c.atOrigin ? a.originalIteration(c) : undefined
   const away = !!c.stale && !c.atOrigin
-  const placed = !!c.file && !!c.start && !away
+  const placed = !!c.file && located(c)
   const status = thread
     ? pretty(c.status)
     : c.stale
@@ -566,13 +568,13 @@ export function Card({
               className="anchor"
               title={
                 c.file
-                  ? `${away ? 'Earlier position · ' : 'Go to '}${c.file} ${lines(c)}`
+                  ? `${away && !c.place ? 'Earlier position · ' : 'Go to '}${c.file} ${lines(c)}`
                   : 'About the whole pull request'
               }
               onClick={() => (thread && c.stale && a.originalIteration(c) ? a.historic?.(c) : a.focus(c))}
             >
               {(several || !c.start) && (
-                <span className="crop">{c.file ? nameOf(c.file) : 'The whole pull request'}</span>
+                <span className="crop">{c.file ? a.fileName(c.file) : 'The whole pull request'}</span>
               )}
               {c.start && (
                 <b>
@@ -747,6 +749,29 @@ export function Card({
               <MapPin />
               {c.atOrigin ? (
                 'Viewing the original passage. Return to latest to re-anchor this draft.'
+              ) : c.place && !a.reanchor ? (
+                <>
+                  <span>
+                    {c.place.same
+                      ? `Its text didn’t change. It’s on ${lines(c)} now.`
+                      : `Its text changed. ${lines(c)} is the closest passage.`}
+                  </span>
+                  <button
+                    className="text-btn"
+                    onClick={() =>
+                      a.write('reanchor', {
+                        id: c.id,
+                        file: c.file,
+                        start: c.start,
+                        end: c.end,
+                        side: 'right',
+                        commit: a.view.session.iteration.source_commit,
+                      })
+                    }
+                  >
+                    {c.place.same ? 'Keep it there' : 'Move it there'}
+                  </button>
+                </>
               ) : a.reanchor ? (
                 <button className="text-btn" onClick={() => a.reanchor?.(c)}>
                   Move it to the selected text

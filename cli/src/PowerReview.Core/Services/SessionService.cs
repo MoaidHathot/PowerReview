@@ -3,6 +3,9 @@ using PowerReview.Core.Store;
 
 namespace PowerReview.Core.Services;
 
+/// <summary>Where a draft written for an earlier version belongs now.</summary>
+public sealed record DraftMove(string Id, string File, int Start, int End);
+
 /// <summary>
 /// Manages approval-gated draft operations within a review session.
 /// All mutations acquire a file lock, load the session, mutate, save, and release.
@@ -534,6 +537,26 @@ public sealed class SessionService
     {
         using var lck = _store.AcquireLock(sessionId);
         var session = LoadOrThrow(sessionId, expectedRevision);
+        var op = Place(session, id, file, start, end, side, column, endColumn, expectedCommit);
+        _store.SaveDrafts(session, [id], 1);
+        return op;
+    }
+
+    /// <summary>Move several drafts to the lines their passages have now. If one of them can't move, none do.</summary>
+    public int ReanchorDrafts(string sessionId, IReadOnlyCollection<DraftMove> moves, string expectedCommit, long? expectedRevision = null)
+    {
+        using var lck = _store.AcquireLock(sessionId);
+        var session = LoadOrThrow(sessionId, expectedRevision);
+        var chosen = moves.DistinctBy(m => m.Id).ToArray();
+        if (chosen.Length is 0 or > 100) throw new SessionServiceException("Choose between 1 and 100 drafts.");
+        foreach (var m in chosen) Place(session, m.Id, m.File, m.Start, m.End, "right", null, null, expectedCommit);
+        _store.SaveDrafts(session, chosen.Select(m => m.Id), chosen.Length);
+        return chosen.Length;
+    }
+
+    private static DraftOperation Place(ReviewSession session, string id, string file, int? start, int? end, string side,
+        int? column, int? endColumn, string? expectedCommit)
+    {
         var op = GetOperationOrThrow(session, id);
         if (op.OperationType != DraftOperationType.Comment || op.Status == DraftStatus.Submitted || op.SubmissionInProgress)
             throw new SessionServiceException("Only unpublished comments can be re-anchored.");
@@ -553,7 +576,6 @@ public sealed class SessionService
         op.Status = DraftStatus.Draft;
         op.UpdatedAt = Timestamp();
         session.History.Add(new(op.UpdatedAt, "reanchored", op.FilePath, op.ReviewedCommit, "human", id));
-        _store.SaveDrafts(session, [id], 1);
         return op;
     }
 

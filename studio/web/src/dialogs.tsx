@@ -33,6 +33,7 @@ import { Modal } from './ui'
 import { ModelPicker } from './model-picker'
 import { RepositorySettings } from './inbox-repositories'
 import { layouts } from './layout'
+import { sorts, type Sort } from './triage'
 
 export function OpenDialog({
   setup,
@@ -734,6 +735,7 @@ export function SettingsDialog({
             ? {
                 workspace: clean(startup.workspace),
                 comment_layout: startup.comment_layout,
+                comment_sort: startup.comment_sort,
                 current_file_only: startup.current_file_only,
                 continuous_changes: startup.continuous_changes,
                 reviewer_config: clean(startup.reviewer_config),
@@ -807,15 +809,28 @@ export function SettingsDialog({
                   ))}
                 </select>
               </label>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={!!startup.current_file_only}
-                  onChange={(e) => changeDefaults({ current_file_only: e.target.checked })}
-                />
-                Start with current file only
+              <label>
+                Default comment order
+                <select
+                  value={startup.comment_sort ?? 'relevance'}
+                  onChange={(e) => changeDefaults({ comment_sort: e.target.value as Sort })}
+                >
+                  {Object.entries(sorts).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!!startup.current_file_only}
+                onChange={(e) => changeDefaults({ current_file_only: e.target.checked })}
+              />
+              Start with current file only
+            </label>
             <label className="check">
               <input
                 type="checkbox"
@@ -824,7 +839,7 @@ export function SettingsDialog({
               />
               Start reviews in All changes · continuous scrolling
             </label>
-            <small>These defaults apply until you choose a layout or file scope in the workspace.</small>
+            <small>These defaults apply until you choose something else in the workspace.</small>
             {(['reviewer_config', 'open_code_config'] as const).map((key) => (
               <div key={key} className="config-row">
                 <label className="grow">

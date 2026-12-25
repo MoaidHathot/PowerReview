@@ -7,8 +7,9 @@ public sealed record Defaults(string? Workspace = null, string[]? Projects = nul
     int RefreshMinutes = 5, string? ReviewerConfig = null, string? OpenCodeConfig = null, string[]? Connections = null,
     Dictionary<string, string>? Repositories = null, string? Theme = null, InboxRepositories? InboxRepositories = null,
     int? DiscussionSeconds = null, int? MetadataSeconds = null, CommentLayout? CommentLayout = null, bool? CurrentFileOnly = null,
-    bool? ContinuousChanges = null, bool? LocalExperiments = null, InboxView? InboxView = null);
+    bool? ContinuousChanges = null, bool? LocalExperiments = null, InboxView? InboxView = null, CommentSort? CommentSort = null);
 public enum CommentLayout { Mixed, Sidebar, Inline, Floating, Markers }
+public enum CommentSort { Relevance, Severity, Place, Newest }
 
 /// <summary>How the review lists are arranged. Saved per workspace; studio.json can set the starting point.</summary>
 public sealed record InboxView(string Group = "repository", string Sort = "attention", bool Descending = true, string[]? Collapsed = null)
@@ -243,6 +244,7 @@ public sealed class StudioFiles
         {
             var panes = ReadLayout("review-panes");
             if (Defaults.CommentLayout is { } mode) panes.TryAdd("layout", JsonSerializer.SerializeToElement(mode, ReviewJson.Options));
+            if (Defaults.CommentSort is { } order) panes.TryAdd("sort", JsonSerializer.SerializeToElement(order, ReviewJson.Options));
             if (Defaults.CurrentFileOnly is { } scope) panes.TryAdd("fileOnly", JsonSerializer.SerializeToElement(scope));
             if (Defaults.ContinuousChanges is { } flow) panes.TryAdd("continuous", JsonSerializer.SerializeToElement(flow));
             return new { panes, review = ReadLayout(LayoutKey(url)) };

@@ -44,6 +44,7 @@ import {
   readable,
   report,
   short,
+  shortNames,
   sourceLink,
   useInputs,
   type Anchor,
@@ -53,12 +54,21 @@ import {
   type Diff,
   type Job,
   type Mode,
+  type Place,
   type Run,
   type Setup,
   type View,
 } from './api'
 import { About } from './about'
-import { annotationTitle, AuthorFace, lines, tone, type InlineThread, type Surface } from './annotations'
+import {
+  annotationTitle,
+  AuthorFace,
+  lines,
+  located,
+  tone,
+  type InlineThread,
+  type Surface,
+} from './annotations'
 import { Assistant, ProofDialog, type Proof } from './assistant'
 import {
   attentionFilter,
@@ -97,6 +107,7 @@ import {
   arrangeComments,
   asideSummary,
   findingText,
+  lasting,
   laterChecks,
   quietSections,
   sorts,
@@ -220,6 +231,7 @@ export default function Cockpit({
     [collapsed, toggle] = useState<string[]>([])
   const [fileFilter, filterFiles] = useState('All')
   const [reveal, showInline] = useState<string>()
+  const [fileSections, foldFile] = useState<Record<string, boolean>>({})
   const [hovered, highlight] = useState<string[]>([])
   const directory = useDirectory(view)
   const [jump, requestJump] = useState<string>()
@@ -284,6 +296,8 @@ export default function Cockpit({
       index: (path?: string) => order.get(path || '') ?? Infinity,
     }
   }, [files])
+  const names = useMemo(() => shortNames(files.map((f) => f.path)), [files])
+  const fileName = (path: string) => names.get(path) ?? nameOf(path)
   const selectedRun = chosenRun
     ? runs.find((r) => r.id === chosenRun)
     : runs.find((r) => r.completed) || runs[0]
@@ -590,6 +604,35 @@ export default function Cockpit({
         : new Map(),
     [local, compare, view, comments, judgments, presentation.attention, attentionTime, later],
   )
+  // Older drafts that still matter: find the lines they were written about in this version.
+  const dated = compare
+    ? ''
+    : comments
+        .filter(
+          (c) =>
+            c.kind === 'draft' &&
+            c.stale &&
+            c.start &&
+            c.raw.operation_type === 'comment' &&
+            attention.get(c.id)?.bucket !== 'aside',
+        )
+        .map((c) => c.id)
+        .join('\n')
+  const [found, foundPlaces] = useState<{ of?: string; at: Record<string, Place> }>({ at: {} })
+  useInputs(
+    (current) => {
+      if (!dated) return
+      const of = view.comparison
+      api('places', { url, ids: dated.split('\n') })
+        .then((at) => {
+          if (current()) foundPlaces({ of, at })
+        })
+        .catch(() => {})
+    },
+    [dated, view.comparison],
+  )
+  // Discarding or moving one draft says nothing about where the others are.
+  const places = found.of === view.comparison ? found.at : undefined
   const news = useMemo(() => unseen(view.changes), [view.changes])
   const fresh = useMemo(() => {
     const result = new Map<number, Set<number>>()
@@ -616,16 +659,27 @@ export default function Cockpit({
         const path =
           c.kind === 'draft' && historic && originalIteration(c) === to ? c.raw.anchor?.file || c.file : c.file
         const atOrigin = c.kind !== 'thread' && historic && !from && originalIteration(c) === to
-        return { ...c, file: paths.resolve(path) || normalized(path), atOrigin }
+        const shown = { ...c, file: paths.resolve(path) || normalized(path), atOrigin }
+        const now = !compare && c.stale ? places?.[c.id] : undefined
+        return now
+          ? {
+              ...shown,
+              start: now.start,
+              end: now.end,
+              col_start: undefined,
+              col_end: undefined,
+              place: { same: now.same },
+            }
+          : shown
       }),
-    [panel, findings, comments, paths, historic, from, to, history, selectedRun?.iteration],
+    [panel, findings, comments, paths, historic, from, to, history, selectedRun?.iteration, places, compare],
   )
   const anchored = useMemo(() => {
     const map = new Map<string, Comment[]>()
     const available = toDisplay
       .filter((c) => {
         if (!c.file || !c.start) return false
-        if (c.atOrigin) return true
+        if (c.atOrigin || c.place) return true
         if (c.stale) return false
         if (c.kind === 'thread') return !compare || !!positions
         if (historic) return false
@@ -683,18 +737,21 @@ export default function Cockpit({
         mode: panel === 'Agent' ? 'report' : triage ? 'triage' : 'plain',
         position: (a, b) =>
           paths.index(a.file) - paths.index(b.file) || (a.file && a.file === b.file ? compareLines(a, b) : 0),
+        fileName,
         now: attentionTime,
       }),
-    [filtered, fileOnly, file, sort, attention, panel, triage, paths, attentionTime],
+    [filtered, fileOnly, file, sort, attention, panel, triage, paths, names, attentionTime],
   )
   const visible = sections.flatMap((s) => s.items)
   const visibleIds = new Set(visible.map((c) => c.id))
   const isOpen = (s: Section) =>
     s.items.some((c) => c.id === chosen) ||
-    (panes.sections?.[s.key] ?? (sections.length === 1 || !quietSections.includes(s.key)))
+    ((lasting(s.key) ? panes.sections : fileSections)?.[s.key] ??
+      (sections.length === 1 || !quietSections.includes(s.key)))
   const fold = (s: Section, open: boolean) => {
     if (!open && s.items.some((c) => c.id === chosen)) focus('')
-    options({ sections: { ...panes.sections, [s.key]: open } })
+    if (lasting(s.key)) options({ sections: { ...panes.sections, [s.key]: open } })
+    else foldFile((old) => ({ ...old, [s.key]: open }))
   }
   const reachable = sections.filter((s) => !s.title || isOpen(s)).flatMap((s) => s.items)
   const markers = useMemo(() => {
@@ -822,15 +879,8 @@ export default function Cockpit({
     }
     if (c.file) {
       const target = paths.resolve(c.file)
-      if (c.stale && !c.atOrigin) {
-        selectCard(false)
-        notify(
-          originalIteration(c)
-            ? 'Use Open original iteration to see the earlier source.'
-            : 'The original comparison for this annotation is unavailable.',
-        )
-        return
-      }
+      // Its card says why there is no line to go to, and links to the version it was written on.
+      if (c.start && !located(c)) return selectCard(false)
       if (!target) {
         selectCard(false)
         notify('This path is not part of the selected comparison.')
@@ -971,7 +1021,7 @@ export default function Cockpit({
   function showInText(c: Comment) {
     const target = paths.resolve(c.file)
     if (target === file || expandedIds.has(c.id)) return marker(c.id)
-    if (!target || !c.start || (c.stale && !c.atOrigin)) return navigate(c)
+    if (!target || !located(c)) return navigate(c)
     presentation.cards(panel, runId, target).update((old) => ({
       ...old,
       stack: old.stack?.filter((k) => k !== c.id),
@@ -1052,10 +1102,15 @@ export default function Cockpit({
       return false
     }
   }
+  /** Older drafts whose words are all still there stay with them. */
+  async function keepSettled(items: Comment[]) {
+    const moves = items.map(({ id, file, start, end }) => ({ id, file, start, end }))
+    if (await write('reanchor_many', { moves, commit: s.iteration.source_commit }))
+      notify(`${moves.length} drafts moved to v${s.iteration.id}. Approve the ones you want to publish.`)
+  }
   /** Put away every older draft that has nothing left to say. */
   async function discardAside(items: Comment[]) {
-    const ids = items.filter((c) => c.kind === 'draft' && c.status === 'draft').map((c) => c.id)
-    if (!ids.length) return notify('These drafts are approved. Unapprove them first.')
+    const ids = items.map((c) => c.id)
     try {
       const result = await api('draft', { url, revision: s.revision, action: 'delete_many', ids })
       install(result.view)
@@ -1114,6 +1169,7 @@ export default function Cockpit({
     await load()
   }
   const actions: CardActions = {
+    fileName,
     destination: to || s.iteration.id,
     judgments,
     attention,
@@ -1719,7 +1775,7 @@ export default function Cockpit({
               className="toggle"
               aria-label="Current file"
               aria-pressed={fileOnly}
-              title={fileOnly ? 'Show comments from every file' : `Show only comments on ${nameOf(file)}`}
+              title={fileOnly ? 'Show comments from every file' : `Show only comments on ${fileName(file)}`}
               onClick={() => only(!fileOnly)}
             >
               This file <span>{currentFile.filter((c) => !setAside(c)).length}</span>
@@ -1818,6 +1874,9 @@ export default function Cockpit({
                 expandedIds.has(c.id),
             )
           if (!rows.length) return null
+          // One request moves or discards up to a hundred, and Undo brings as many back.
+          const waiting = rows.filter((c) => c.kind === 'draft' && c.status === 'draft').slice(0, 100),
+            settled = waiting.filter((c) => c.place?.same)
           return (
             <section
               className="comment-group"
@@ -1834,15 +1893,33 @@ export default function Cockpit({
                   </button>
                 </h4>
               )}
+              {section.key === 'earlier' && open && settled.length > 1 && (
+                <div className="aside-note">
+                  <span>
+                    {settled.length === rows.length ? 'These passages' : `${settled.length} of these passages`}{' '}
+                    didn’t change. Their drafts can stay with them.
+                  </span>
+                  <button className="outline small" onClick={() => void keepSettled(settled)}>
+                    Keep all {settled.length}
+                  </button>
+                </div>
+              )}
               {section.key === 'aside' && (
                 <div className="aside-note">
                   <span>
                     {rows.length === 1 ? 'A draft for an older version' : 'Drafts for older versions'}:{' '}
                     {asideSummary(rows, attention)}.
                   </span>
-                  <button className="outline small" onClick={() => void discardAside(rows)}>
-                    Discard {rows.length === 1 ? 'it' : `all ${rows.length}`}
-                  </button>
+                  {!!waiting.length && (
+                    <button className="outline small" onClick={() => void discardAside(waiting)}>
+                      Discard{' '}
+                      {rows.length === 1
+                        ? 'it'
+                        : waiting.length === rows.length
+                          ? `all ${rows.length}`
+                          : waiting.length}
+                    </button>
+                  )}
                 </div>
               )}
               {open &&
@@ -2106,7 +2183,7 @@ export default function Cockpit({
                 </div>
               )}
               <b className="crop grow" title={file}>
-                {continuous ? `${shownFiles.length} matching` : file ? nameOf(file) : 'Changes'}
+                {continuous ? `${shownFiles.length} matching` : file ? fileName(file) : 'Changes'}
               </b>
               {!doc && !continuous && available && checkbox(file, true)}
               <div className="segmented" role="group" aria-label="How to show this file">
@@ -2318,11 +2395,12 @@ export default function Cockpit({
         </div>
         <Leads
           root={root}
+          fileName={fileName}
           comments={hovered
             .filter((id) => !floats[id] && !stack.includes(id) && !expandedIds.has(id))
             .slice(0, 3)
             .flatMap((id) => byId.get(id) ?? toDisplay.find((c) => c.id === id) ?? [])
-            .filter((c) => c.file && c.start && (!c.stale || c.atOrigin))}
+            .filter((c) => c.file && located(c))}
         />
         {!!stack.length && (
           <FloatingStack
@@ -2524,7 +2602,9 @@ function Legend() {
           <i className="key-dot automation" /> Automation
         </span>
         <p>Round marks are people, square marks are machines.</p>
-        <p>Click a number to read inline. Drag a card by its grip to float it.</p>
+        <p>Click a number to show its comment in the text, and again to put it back.</p>
+        <p>A dashed number is a comment on an older version, at the place its lines have now.</p>
+        <p>Drag a card by its grip to float it.</p>
         <p>Click + or a line number to comment. Ctrl+Enter uses your selection or the whole line.</p>
       </div>
     </details>

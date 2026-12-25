@@ -32,6 +32,7 @@ import {
   CodeThread,
   SelectionTools,
   fullLine,
+  located,
   markerTitle,
   Marker,
   tone,
@@ -473,7 +474,7 @@ export function Editor({
       for (const [line, group] of groups) {
         const first = group[0],
           button = document.createElement('button')
-        button.className = `pin ${tone(first)} ${group.map((c) => traceClass(c.id)).join(' ')}`
+        button.className = `pin ${tone(first)}${first.place ? ' tentative' : ''} ${group.map((c) => traceClass(c.id)).join(' ')}`
         next.push({ node: button, group })
         button.title = markerTitle(group)
         button.setAttribute('aria-label', button.title)
@@ -498,12 +499,16 @@ export function Editor({
     setGlyphs(next)
     return () => remove.forEach((fn) => fn())
   }, [comments, epoch])
+  const opened = threads.map((t) => t.id).join('\n')
+  useEffect(() => {
+    const open = opened.split('\n')
+    for (const { node, group } of glyphs)
+      node.setAttribute('aria-expanded', String(group.some((c) => open.includes(c.id))))
+  }, [glyphs, opened])
   useEffect(() => {
     const groups = Object.entries(edit.current).map(([side, pane]) => {
       const m = pane.getModel()!
-      const marked = comments.filter(
-        (c) => (!c.stale || c.atOrigin) && c.side === side && c.start && c.start <= m.getLineCount(),
-      )
+      const marked = comments.filter((c) => located(c) && c.side === side && c.start! <= m.getLineCount())
       return pane.createDecorationsCollection(
         marked.map((c) => {
           const a = c.start!,
@@ -538,7 +543,7 @@ export function Editor({
       (measure && aligned !== diff) ||
       !jump ||
       !focus?.start ||
-      (focus.stale && !focus.atOrigin) ||
+      !located(focus) ||
       !code ||
       focus.file !== diff.path
     )

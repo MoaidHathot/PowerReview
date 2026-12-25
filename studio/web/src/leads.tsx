@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react'
 import { lines, tone } from './annotations'
-import { nameOf, type Comment } from './api'
+import type { Comment } from './api'
 import { ArrowDown, ArrowUp, FileText } from './icons'
 import { paneFor, type Box } from './surfaces'
 
@@ -19,7 +19,15 @@ function route(from: { x: number; y: number }, gap: number, to: { x: number; y: 
 /** Ties a comment in the panel to its words while either one is under the
  * pointer. When the words are out of sight, the line ends in a marker that says
  * which way they are. */
-export function Leads({ root, comments }: { root: RefObject<HTMLElement | null>; comments: Comment[] }) {
+export function Leads({
+  root,
+  comments,
+  fileName,
+}: {
+  root: RefObject<HTMLElement | null>
+  comments: Comment[]
+  fileName: (path: string) => string
+}) {
   const layer = useRef<HTMLDivElement>(null)
   const latest = useRef(comments)
   latest.current = comments
@@ -110,7 +118,7 @@ export function Leads({ root, comments }: { root: RefObject<HTMLElement | null>;
           <ArrowUp className="up" />
           <ArrowDown className="down" />
           <FileText className="elsewhere" />
-          <i>{c.file && nameOf(c.file)}</i> {lines(c)}
+          <i>{c.file && fileName(c.file)}</i> {lines(c)}
         </span>
       ))}
     </div>
