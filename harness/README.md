@@ -167,6 +167,8 @@ dotnet run --project harness/src/PowerReviewer -c Release -- review --staged --i
 
 `scratch_recipes` start in an empty directory, even without Git or when reviewing an article. The agent supplies new files as `edits` and the host executes the configured command once. For example the `csharp` recipe can run a generated `Program.cs` with `dotnet run --file Program.cs`. `powerreviewer playground RUN --experiment ID --file Program.cs` recreates the editable snippet. The `local` runner executes with your OS permissions, so configure only recipes and inputs you trust. A temp path alone never enables execution.
 
+Each local trial gets its own home folder. The runner turns off what .NET would otherwise do on its first run there: add that folder's `.dotnet\tools` to your Windows PATH and create a developer certificate. Earlier versions left such PATH entries behind. They contain `powerreviewer-…\.trial-home\.dotnet\tools`; PowerReviewer Studio offers to remove them, or delete them under **Edit environment variables for your account**.
+
 `recipes` run against an exported Git tree: the pinned source, optional base, and optional edited variant. Existing text must match exactly once, or the edit must create a new file. Measurements include revision, exit status, process elapsed time and bounded output tails; process startup time is not a microbenchmark. Docker and Podman are optional. Example container configuration:
 
 ```json

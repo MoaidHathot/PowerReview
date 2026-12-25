@@ -28,7 +28,7 @@ import {
   type Setup,
   type View,
 } from './api'
-import { OpenDialog, ReviewDialog, SettingsDialog, type QueueTarget } from './dialogs'
+import { OpenDialog, PathRepair, ReviewDialog, SettingsDialog, type QueueTarget } from './dialogs'
 import { Brief, pages, ReviewList, useSavedView } from './inbox'
 import { ProgressDialog, type OpenJob } from './progress'
 import { RunsPage, RunsTray, useRuns } from './runs'
@@ -164,7 +164,8 @@ function App() {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [synced, syncTime] = useState<Date>(),
-    [stamp, setStamp] = useState(0)
+    [stamp, setStamp] = useState(0),
+    [leftovers, setLeftovers] = useState(0)
   const [request, setRequest] = useState<{ filter?: string; query?: string; at: number }>()
   const [view, arrange, setView] = useSavedView({ group: 'repository', sort: 'attention', descending: true })
   const generation = useRef(0),
@@ -364,6 +365,10 @@ function App() {
   useEffect(() => {
     void boot()
   }, [])
+  // Asked once per start. Only the desktop window can look at Windows itself.
+  useEffect(() => {
+    if (setup) api<number>('path_leftovers').then(setLeftovers, () => {})
+  }, [!setup])
   const kept = JSON.stringify(tabs.map(({ url, title, number }) => ({ url, title, number })))
   useEffect(() => {
     if (!setup || saved.current === kept) return
@@ -784,6 +789,7 @@ function App() {
           }}
         />
       )}
+      {leftovers > 0 && !dialog && <PathRepair count={leftovers} close={() => setLeftovers(0)} />}
       <Toast />
     </div>
   )

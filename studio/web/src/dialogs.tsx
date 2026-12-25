@@ -1148,6 +1148,7 @@ export function Confirm({
   close,
   action,
   label,
+  dismiss = 'Cancel',
   danger = false,
 }: {
   title: string
@@ -1155,6 +1156,7 @@ export function Confirm({
   close: () => void
   action: () => Promise<void>
   label: string
+  dismiss?: string
   danger?: boolean
 }) {
   const [busy, set] = useState(false),
@@ -1164,7 +1166,7 @@ export function Confirm({
       {children}
       {err && <div className="warning">{err}</div>}
       <div className="footer">
-        <button onClick={close}>Cancel</button>
+        <button onClick={close}>{dismiss}</button>
         <button
           className={'primary' + (danger ? ' destructive' : '')}
           disabled={busy}
@@ -1184,5 +1186,34 @@ export function Confirm({
         </button>
       </div>
     </Modal>
+  )
+}
+
+/** Every C# experiment of earlier versions left an entry in the PATH that Windows keeps for this user. */
+export function PathRepair({ count, close }: { count: number; close: () => void }) {
+  return (
+    <Confirm
+      title="Clean up your Windows PATH?"
+      label={count === 1 ? 'Remove 1 entry' : `Remove ${count} entries`}
+      dismiss="Not now"
+      close={close}
+      action={async () => {
+        await api('path_cleanup')
+        notify('Your PATH is clean again. Restart programs that couldn’t find their tools.')
+      }}
+    >
+      <p>
+        This one is on us. Earlier versions of Studio added a temporary folder to your PATH for every C#
+        experiment and never took it out again. {count === 1 ? 'One is' : `${count} are`} still listed, and the
+        folders are long gone.
+      </p>
+      <p>
+        When the list gets long, programs you open from the Start menu or taskbar stop seeing your own folders.
+        Then tools such as Copilot seem to be missing.
+      </p>
+      <p className="hint">
+        Nothing else in your PATH changes. A copy of it is saved in %LOCALAPPDATA%\PowerReviewer first.
+      </p>
+    </Confirm>
   )
 }

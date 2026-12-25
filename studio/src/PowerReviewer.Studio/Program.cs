@@ -15,6 +15,7 @@ namespace PowerReviewer.Studio;
 public sealed class Program : Window
 {
     private const string Origin = "https://studio.powerreview.local";
+    private static readonly string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerReviewer");
     private readonly WebView2 _web = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly Dictionary<string, StudioDesk> _desks = [];
@@ -33,6 +34,7 @@ public sealed class Program : Window
     {
         try
         {
+            SearchPath.Refresh();
             var app = new Application();
             var window = new Program(args);
             using var instance = new Mutex(true, "Local\\PowerReviewerStudio-" + ReviewJson.Hash(Environment.UserName + window._capture)[..20], out bool owned);
@@ -140,8 +142,7 @@ public sealed class Program : Window
     {
         var assets = Path.Combine(AppContext.BaseDirectory, "wwwroot");
         if (!File.Exists(Path.Combine(assets, "index.html"))) throw new FileNotFoundException("Studio bundle missing. Rebuild the desktop project.");
-        var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerReviewer", "WebView");
-        await _web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, data));
+        await _web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, Path.Combine(Data, "WebView")));
         var core = _web.CoreWebView2;
         core.Settings.IsNonClientRegionSupportEnabled = true;
         core.Settings.AreHostObjectsAllowed = false;
@@ -228,6 +229,8 @@ public sealed class Program : Window
                 case "external": OpenExternal(p.Required("url")); break;
                 case "attention": ShowAttention(p.GetProperty("count").GetInt32()); break;
                 case "switch": Select(p.Required("workspace")); break;
+                case "path_leftovers": data = SearchPath.Leftovers(); break;
+                case "path_cleanup": data = await Task.Run(() => SearchPath.Clean(Data)); break;
                 default:
                     bool publishing = method is "vote" or "submit" or "pr_state";
                     if (publishing) _publishing++;

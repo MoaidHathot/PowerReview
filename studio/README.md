@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Preferences** show the running version. From a local checkout with the published 0.12.0 payload, close any previous Studio window and run:
+The title bar and **Preferences** show the running version. From a local checkout with the published 0.12.1 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.12.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.12.1\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -19,7 +19,7 @@ The title bar and **Preferences** show the running version. From a local checkou
 | Local text or Markdown notes | Open the app and press **Ctrl+K**. No login or Git checkout is needed. |
 | Git comparisons and repository search | Install Git. Select a repository folder or configure a checkout in PowerReview. |
 | Azure Repos | Use the same identity and `powerreview.json` as PowerReview. The usual setup is [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli-windows) and `az login`. Server collections require an explicit Azure profile. |
-| PowerReviewer | Install and sign into [Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) (`copilot login`), or configure a trusted agent process. `COPILOT_CLI_PATH` or a profile's `copilot_path` can specify an executable outside PATH. |
+| PowerReviewer | Install and sign into [Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) (`copilot login`), or configure a trusted agent process. Studio finds it through your PATH, also when you install it while Studio is open. `COPILOT_CLI_PATH` or a profile's `copilot_path` can specify an executable outside PATH. |
 | Optional research sources | Open **Connections**. Studio reads `PowerReview/connections.json` or imports global MCP definitions. Microsoft sources support silent renewal via Mofta7. |
 
 ## Your first review
@@ -238,9 +238,11 @@ Click **Resume / retry…** in the PR or in **AI reviews**. Studio checks the wo
 
 Open **Agent** to select a run, inspect findings and evidence, and rate individual findings. To revisit a pre-existing evaluation, select its workspace, then **Review history → PR → Agent**. **Evidence** shows the relevant source passages, links and locators, tool results, screenshots, recorded experiments and any supplied tables or bar charts. A recording timestamp or page heading is shown when an exact deep link isn't available.
 
-Use **Ask PowerReviewer**, **Ask** on a comment, or **Ask** on selected text. Each has a private conversation. Try “Check this against the caller, then ask the tests specialist for an independent opinion” or “Rewrite this as a short question without dropping the failure case.” For a PowerReviewer finding or linked draft, **Original** uses its captured subject and originating role in a new assignment. External authors without a matching PowerReviewer run can be discussed with a configured agent. Preview a proposed rewrite and apply it explicitly. The conversation itself is never a public Azure reply.
+Use **Ask PowerReviewer**, **Ask** on a comment, or **Ask** on selected text. Each has a private conversation. Try “Check this against the caller, then ask the tests specialist for an independent opinion” or “Rewrite this as a short question without dropping the failure case.” For a PowerReviewer finding or linked draft, **Original** uses its captured subject and originating role in a new assignment. External authors without a matching PowerReviewer run can be discussed with a configured agent. Preview a proposed rewrite and apply it explicitly. The conversation itself is never a public Azure reply. A question that got no answer, because something failed or you stopped it, keeps a **Try again** button.
 
 **C# checks** are available automatically with the .NET 10+ SDK. Reviewers can test a claim when a measurement could change the outcome. Ask offers **C# · Auto**, **Test with C#** for the next question, or **C# · Off**. A recorded trial links to its evidence, even if the answer omits a citation. A requested trial without a recorded experiment is labeled explicitly. PowerReview's configured `test_command` can also be used with a local Git snapshot. **Local experiments run as your Windows user in a temporary directory, not a sandbox.** Disable them in **Preferences → Workspace**. Configured containers retain their own recipes and role restrictions.
+
+Versions up to 0.12.0 left an entry in your Windows PATH for every experiment. Enough of them make Explorer stop passing your own folders to the programs it starts, and then Copilot and other tools seem to be missing. If Studio finds such entries at start, it offers to remove them. Nothing else in the PATH changes, and a copy of it is saved in `%LOCALAPPDATA%\PowerReviewer` first. Restart programs that couldn't find their tools afterwards.
 
 ## Configuration and connections
 

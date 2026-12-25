@@ -30,6 +30,7 @@ class Bench:
         self.asked = []
         self.states = []
         self.refuse = None
+        self.leftovers = 0
 
     def job(self, state='running', number=4242, **progress):
         now = datetime.now(timezone.utc)
@@ -44,6 +45,13 @@ class Bench:
     def request(self, method, **a):
         if method == 'queue':
             return copy.deepcopy(self.jobs)
+        if method == 'path_leftovers':
+            return self.leftovers
+        if method == 'path_cleanup':
+            if self.refuse:
+                raise ValueError(self.refuse)
+            self.leftovers = 0
+            return 1
         if method == 'faces':
             self.asked += a['ids']
             return {i: 'data:image/png;base64,' + DOT if i == FACE else None for i in a['ids']}
@@ -62,6 +70,34 @@ class Bench:
                         view=self.desk.request('session', url=a['url']))
         assert method not in ('vote', 'submit', 'activity', 'refresh', 'enqueue', 'chat', 'checks'), method
         return self.desk.request(method, **a)
+
+
+def leftovers(bench):
+    def scenario(page, click, screen):
+        # Entries that C# experiments of earlier versions left in the PATH go when the user says so.
+        offer = page.locator('dialog[open]', has_text='Clean up your Windows PATH?')
+        assert not offer.count()
+        bench.leftovers = 140
+        page.reload()
+        offer.get_by_text('140 are still listed', exact=False).wait_for()
+        screen('path-offer')
+        offer.get_by_role('button', name='Not now').click()
+        offer.wait_for(state='detached')
+        assert bench.leftovers == 140
+        bench.leftovers = 1
+        page.reload()
+        offer.get_by_text('One is still listed', exact=False).wait_for()
+        bench.refuse = 'Access to the registry key is denied.'
+        offer.get_by_role('button', name='Remove 1 entry').click()
+        offer.get_by_text(bench.refuse, exact=True).wait_for()
+        bench.refuse = None
+        offer.get_by_role('button', name='Remove 1 entry').click()
+        offer.wait_for(state='detached')
+        page.locator('.toast', has_text='Your PATH is clean again').wait_for()
+        page.reload()
+        page.locator('.subject', has_text='#4242').wait_for()
+        assert bench.leftovers == 0 and not offer.count()
+    return scenario
 
 
 def row(page, number):
@@ -622,11 +658,12 @@ def main():
             try:
                 bench = Bench(d, cfg / 'sessions')
                 bench.jobs = [bench.job()] if jobs else []
-                browser(bench, BASE + '4242', None, CAPTURES, scenario=scenario(bench) if scenario.__name__ in ('tabs', 'live', 'status', 'faces') else scenario)
+                browser(bench, BASE + '4242', None, CAPTURES, scenario=scenario(bench) if scenario.__name__ in ('tabs', 'live', 'status', 'faces', 'leftovers') else scenario)
                 assert d.request('traffic')['requests'] == 0
             finally:
                 d.close()
             print('  passed:', scenario.__name__, flush=True)
+        run(leftovers)
         run(faces)
         run(tabs, jobs=True)
         if not only:
@@ -648,7 +685,7 @@ def main():
         run(status)
         assert 'please look again' not in ''.join(f.read_text('utf-8') for f in (cfg / 'studio').glob('changes-*.json'))
         assert 'Half a thought' not in ''.join(f.read_text('utf-8') for f in (cfg / 'studio').glob('*.json')), 'Unsaved text stays in memory'
-    print('Workbench passed: tabs and return, live AI status, dividers, grouping and sorting, own PR status, news, faces, notes and unsaved text.')
+    print('Workbench passed: PATH clean-up, tabs and return, live AI status, dividers, grouping and sorting, own PR status, news, faces, notes and unsaved text.')
 
 
 if __name__ == '__main__':
