@@ -1110,6 +1110,32 @@ public class SessionServiceTests : IDisposable
     }
 
     [Fact]
+    public void DeleteDrafts_DiscardsAChosenGroupTogetherAndRestoresIt()
+    {
+        var sessionId = CreateAndSaveSession([new ChangedFile { Path = "src/main.cs" }]);
+        string Add(string body) => _service.CreateDraftComment(sessionId, new() { FilePath = "src/main.cs", LineStart = 1, Body = body, Author = DraftAuthor.Ai }).Id;
+        string first = Add("one"), second = Add("two"), kept = Add("three"), approved = Add("four");
+        _service.ApproveDraft(sessionId, approved);
+        var before = _store.Load(sessionId)!.Revision;
+
+        Assert.Throws<SessionServiceException>(() => _service.DeleteDrafts(sessionId, [first, approved]));
+        Assert.Throws<SessionServiceException>(() => _service.DeleteDrafts(sessionId, [first, "missing"]));
+        Assert.Throws<SessionServiceException>(() => _service.DeleteDrafts(sessionId, [first], before - 1));
+        Assert.Equal(4, _store.Load(sessionId)!.DraftOperations.Count);
+
+        Assert.Equal(2, _service.DeleteDrafts(sessionId, [first, second, first], before));
+        var session = _store.Load(sessionId)!;
+        Assert.Equal(new[] { kept, approved }.Order(), session.DraftOperations.Keys.Order());
+        Assert.Equal(before + 1, session.Revision);
+
+        Assert.Equal(2, _service.RestoreDrafts(sessionId, [first, second]));
+        session = _store.Load(sessionId)!;
+        Assert.Equal(["one", "two"], new[] { first, second }.Select(id => session.DraftOperations[id].Body));
+        Assert.Empty(session.DeletedDrafts);
+        Assert.Throws<SessionServiceException>(() => _service.RestoreDrafts(sessionId, [first]));
+    }
+
+    [Fact]
     public void DeleteAllDrafts_NoDrafts_ReturnsZero()
     {
         var sessionId = CreateAndSaveSession();

@@ -475,6 +475,20 @@ public sealed class SessionService
         return toDelete.Count;
     }
 
+    /// <summary>Discard exactly these drafts together. If one of them can't be discarded, none are.</summary>
+    public int DeleteDrafts(string sessionId, IReadOnlyCollection<string> ids, long? expectedRevision = null)
+    {
+        using var _ = _store.AcquireLock(sessionId);
+        var session = LoadOrThrow(sessionId, expectedRevision);
+        var chosen = ids.Distinct().ToArray();
+        if (chosen.Length is 0 or > 100) throw new SessionServiceException("Choose between 1 and 100 drafts.");
+        if (chosen.FirstOrDefault(id => !GetOperationOrThrow(session, id).CanDelete) is { } kept)
+            throw new SessionServiceException($"Draft {kept} is approved or submitted. Nothing was discarded.");
+        foreach (var id in chosen) Archive(session, id);
+        _store.SaveDrafts(session, chosen, chosen.Length, archive: true);
+        return chosen.Length;
+    }
+
     private static void Archive(ReviewSession session, string id, DraftAuthor? actor = null)
     {
         session.DeletedDrafts[id] = session.DraftOperations[id];
@@ -489,11 +503,29 @@ public sealed class SessionService
         using var lck = _store.AcquireLock(sessionId);
         var session = LoadOrThrow(sessionId);
         id ??= session.DeletedDrafts.Keys.LastOrDefault();
+        var operation = Unarchive(session, id);
+        _store.SaveDrafts(session, [id!], 1, archive: true);
+        return operation;
+    }
+
+    /// <summary>Bring back drafts that were discarded together.</summary>
+    public int RestoreDrafts(string sessionId, IReadOnlyCollection<string> ids)
+    {
+        using var lck = _store.AcquireLock(sessionId);
+        var session = LoadOrThrow(sessionId);
+        var chosen = ids.Distinct().ToArray();
+        if (chosen.Length == 0) throw new SessionServiceException("Choose the drafts to restore.");
+        foreach (var id in chosen) Unarchive(session, id);
+        _store.SaveDrafts(session, chosen, chosen.Length, archive: true);
+        return chosen.Length;
+    }
+
+    private static DraftOperation Unarchive(ReviewSession session, string? id)
+    {
         if (id == null || !session.DeletedDrafts.Remove(id, out var operation)) throw new SessionServiceException("Deleted draft not found.");
         if (operation.ReviewedCommit != null && operation.ReviewedCommit != session.Iteration.SourceCommit) operation.Outdated = true;
         session.DraftOperations.Add(id, operation);
         session.History.Add(new(Timestamp(), "restored", operation.FilePath, session.Iteration.SourceCommit, "human", id));
-        _store.SaveDrafts(session, [id], 1, archive: true);
         return operation;
     }
 

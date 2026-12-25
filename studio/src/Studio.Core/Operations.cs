@@ -194,6 +194,8 @@ public sealed partial class StudioDesk
                 case "edit": _drafts.EditDraft(s.Id, id!, request.Body!, expectedRevision: rev); break;
                 case "delete": _drafts.DeleteDraft(s.Id, id!, expectedRevision: rev); break;
                 case "restore": _drafts.RestoreDraft(s.Id, id); break;
+                case "delete_many": _drafts.DeleteDrafts(s.Id, Value<string[]>(p, "ids"), rev); break;
+                case "restore_many": _drafts.RestoreDrafts(s.Id, Value<string[]>(p, "ids")); break;
                 case "approve": _drafts.ApproveDraft(s.Id, id!, rev); break;
                 case "unapprove": _drafts.UnapproveDraft(s.Id, id!, rev); break;
                 case "approve_all": _drafts.ApproveAllDrafts(s.Id, rev); break;

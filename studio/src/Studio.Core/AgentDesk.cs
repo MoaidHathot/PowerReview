@@ -129,13 +129,17 @@ public sealed partial class StudioDesk
 
     private object Runs(string url)
     {
-        var current = !IsDocument(url) && Reviews.GetSession(url)?.Session is { } session ? ReviewService.ComparisonId(session) : null;
+        var session = IsDocument(url) ? null : Reviews.GetSession(url)?.Session;
+        var current = session == null ? null : ReviewService.ComparisonId(session);
         var assessed = new HashSet<int>();
-        return StoredReviews().Where(r => SameSubject(r.Address, url)).Select(review =>
+        var reviews = StoredReviews().Where(r => SameSubject(r.Address, url)).Select(r => (Review: r, Report: ReadReport(r.Run))).ToArray();
+        var waiting = UnpublishedDrafts(session, reviews.Select(r => r.Report).OfType<ReviewReport>());
+        return reviews.Select(row =>
         {
+            var (review, report) = row;
             var run = review.Run;
             var h = review.Header;
-            var report = run.Completed ? run.Report : null;
+            var followUps = report == null ? null : FollowUps(report, waiting);
             // Discuss follows the newest assessment per thread, regardless of
             // which older or independent report is being inspected in Agent.
             ThreadJudgment[]? judgments = null;
@@ -151,14 +155,67 @@ public sealed partial class StudioDesk
                 {
                     var roles = report.Observations.Where(o => issue.Observations.Contains(o.Id))
                         .Select(o => RoleFor(report, o.Assignment)).OfType<string>().Distinct().ToArray();
-                    var draft = Array.FindIndex(report.Drafts, d => d.Finding == issue.Id);
-                    origins[issue.Id] = new { roles, draft = draft < 0 ? null : report.Receipt?.DraftIds.ElementAtOrDefault(draft) };
+                    origins[issue.Id] = new { roles, draft = DraftOf(report, issue.Id) };
                 }
             }
             return new { h.Id, h.Reviewer, h.Started, h.Request.Independent, h.Request.Profile, h.Request.Parent,
                 iteration = run.HasSubject ? run.Subject.Metadata.GetValueOrDefault("iteration") : null,
-                completed = report != null, running = report == null && run.Running, origins, report?.Summary, report?.Version, judgments };
+                completed = report != null, running = report == null && run.Running, origins, report?.Summary, report?.Version, judgments, followUps };
         }).ToArray();
+    }
+
+    // One damaged or incompatible report must not hide every other review of this PR.
+    private static ReviewReport? ReadReport(ReviewRun run)
+    {
+        try { return run.Completed ? run.Report : null; }
+        catch (Exception e) when (e is IOException or JsonException) { return null; }
+    }
+
+    private static string? DraftOf(ReviewReport report, string finding)
+    {
+        var index = Array.FindIndex(report.Drafts, d => d.Finding == finding);
+        return index < 0 ? null : report.Receipt?.DraftIds.ElementAtOrDefault(index);
+    }
+
+    // A problem keeps one key through every later review, whatever number it gets
+    // there. Find the drafts that still wait on this computer under each key.
+    private static ILookup<string, string> UnpublishedDrafts(ReviewSession? session, IEnumerable<ReviewReport> reports) =>
+        (from report in reports
+         from finding in report.Findings
+         let draft = DraftOf(report, finding.Id)
+         where draft != null && session?.DraftOperations.GetValueOrDefault(draft) is { Status: not DraftStatus.Submitted }
+         select (Key: report.FollowUps?.FirstOrDefault(f => f.CurrentFinding == finding.Id)?.Previous ?? $"{report.RunId}:{finding.Id}", draft))
+        .ToLookup(row => row.Key, row => row.draft);
+
+    /// <summary>What this review concluded about drafts written before it, and where each point can be read now.</summary>
+    private static object[] FollowUps(ReviewReport report, ILookup<string, string> waiting) =>
+        (report.FollowUps ?? []).Select(check => (check, drafts: waiting[check.Previous].Except(report.Receipt?.DraftIds ?? []).ToArray()))
+        .Where(row => row.drafts.Length > 0).Select(object (row) =>
+        {
+            var finding = report.Findings.FirstOrDefault(f => f.Id == row.check.CurrentFinding);
+            var (draft, thread) = CarrierOf(report, finding);
+            return new
+            {
+                row.drafts, row.check.Outcome, row.check.Reason, row.check.Private, draft, thread,
+                finding = finding == null ? null : new { finding.Id, finding.State, finding.Confidence, finding.Private, finding.Concern }
+            };
+        }).ToArray();
+
+    // The comment that states a finding for the author: its own draft, the one that
+    // covers it, or a discussion somebody already started about it.
+    private static (string? Draft, int? Thread) CarrierOf(ReviewReport report, PowerReview.Harness.Finding? finding)
+    {
+        var seen = new HashSet<string>();
+        while (finding != null && seen.Add(finding.Id))
+        {
+            if (DraftOf(report, finding.Id) is { } own) return (own, null);
+            var peer = finding.Relations.FirstOrDefault(r => r.Kind is "already_discussed" or "additional_evidence")?.Target ?? "";
+            if (peer.StartsWith("thread:", StringComparison.Ordinal) && int.TryParse(peer[7..], out var thread)) return (null, thread);
+            if (peer.StartsWith("draft:", StringComparison.Ordinal)) return (peer[(peer.LastIndexOf(':') + 1)..], null);
+            var cover = finding.Relations.FirstOrDefault(r => r.Kind == "covered_by")?.Target;
+            finding = report.Findings.FirstOrDefault(f => f.Id == cover);
+        }
+        return default;
     }
 
     private static string? RoleFor(ReviewReport report, string assignment)
