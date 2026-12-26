@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -303,6 +304,21 @@ public class WorkspaceTests : IDisposable
         var revision = await proposals.ReviseAsync("fix", id, file: "a b.txt", hunks: [0]);
         Assert.Throws<ProposalServiceException>(() => proposals.ApproveProposal("fix", id, fix.TipCommit));
         proposals.ApproveProposal("fix", id, revision.TipCommit);
+        // Tests that passed have passed, also when they leave a server running that holds on to their output.
+        string[] tests = OperatingSystem.IsWindows()
+            ? ["powershell", "-NoProfile", "-NonInteractive", "-Command", "'all passed'; (Start-Process ping -ArgumentList '-n 45 127.0.0.1' -NoNewWindow -PassThru).Id"]
+            : ["sh", "-c", "echo all passed; sleep 45 & echo $!"];
+        var clock = Stopwatch.StartNew();
+        var validation = await proposals.ValidateAsync("fix", id, [.. tests], default);
+        var took = clock.Elapsed;
+        var said = validation.Output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        using (var server = Process.GetProcessById(said.Select(line => int.TryParse(line, out var n) ? n : 0).First(n => n > 0)))
+        {
+            server.Kill();
+            await server.WaitForExitAsync();
+        }
+        Assert.Equal((0, "all passed"), (validation.ExitCode, said[0]));
+        Assert.InRange(took.TotalSeconds, 0, 30);
         var applied = await proposals.ApplyProposalAsync("fix", id);
         Assert.Equal(ProposalStatus.Applied, applied.Status);
         Assert.Equal(source, await Git("rev-parse", "HEAD"));

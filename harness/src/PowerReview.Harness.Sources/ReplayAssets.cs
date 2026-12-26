@@ -44,9 +44,8 @@ internal static class ReplayAssets
         try
         {
             var output = process.StandardOutput.ReadToEndAsync(ct);
-            var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
+            _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
             await process.WaitForExitAsync(ct);
-            await errors;
             if (process.ExitCode != 0) throw new InvalidOperationException("Could not capture recording frames.");
             var text = await output;
             using var json = JsonDocument.Parse(text);

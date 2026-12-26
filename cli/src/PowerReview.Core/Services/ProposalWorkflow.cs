@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 using PowerReview.Core.Git;
 using PowerReview.Core.Models;
@@ -158,7 +159,8 @@ public sealed partial class ProposalService
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            RedirectStandardInput = true
+            RedirectStandardInput = true,
+            CreateNoWindow = true
         };
         foreach (var arg in command.Skip(1)) start.ArgumentList.Add(arg);
         // Running tests is no reason for a new .NET SDK to add its tools folder to the user's registered PATH.
@@ -167,11 +169,14 @@ public sealed partial class ProposalService
         proc.StandardInput.Close();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(10));
-        var output = proc.StandardOutput.ReadToEndAsync(timeout.Token);
-        var errors = proc.StandardError.ReadToEndAsync(timeout.Token);
+        StringBuilder output = new(), errors = new();
+        var reading = Task.WhenAll(ReadAsync(proc.StandardOutput, output), ReadAsync(proc.StandardError, errors));
         try { await proc.WaitForExitAsync(timeout.Token); }
         catch (OperationCanceledException) { if (!proc.HasExited) proc.Kill(true); throw; }
-        var text = await output + await errors;
+        // A server the tests leave running can hold their output open for good. What they said themselves has arrived by then.
+        await Task.WhenAny(reading, Task.Delay(TimeSpan.FromSeconds(5), timeout.Token));
+        string text;
+        lock (output) lock (errors) text = output.ToString() + errors;
         using var lck = _store.AcquireLock(sessionId);
         s = LoadOrThrow(sessionId);
         var current = Require(s, id);
@@ -180,5 +185,12 @@ public sealed partial class ProposalService
         current.Validation = new(Timestamp(), p.TipCommit!, proc.ExitCode, text[Math.Max(0, text.Length - 16000)..]);
         _store.Save(s);
         return current.Validation;
+    }
+
+    private static async Task ReadAsync(StreamReader reader, StringBuilder text)
+    {
+        var buffer = new char[4096];
+        for (int n; (n = await reader.ReadAsync(buffer)) > 0;)
+            lock (text) text.Append(buffer, 0, n);
     }
 }

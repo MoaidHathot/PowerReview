@@ -13,11 +13,12 @@ public sealed class ProcessRuntime(string executable, string[] arguments) : IAge
         var options = new ProcessStartInfo(executable)
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            UseShellExecute = false, StandardOutputEncoding = Encoding.UTF8, StandardInputEncoding = new UTF8Encoding(false)
+            UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardInputEncoding = new UTF8Encoding(false)
         };
         foreach (var argument in arguments) options.ArgumentList.Add(argument);
         using var process = Process.Start(options) ?? throw new IOException("Could not launch agent.");
-        var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
+        // Read so that a full pipe can't stop the agent. Something it leaves running can hold it open, so nobody waits for its end.
+        _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
         try
         {
             await SendAsync(new
@@ -36,7 +37,6 @@ public sealed class ProcessRuntime(string executable, string[] arguments) : IAge
                 {
                     process.StandardInput.Close();
                     await process.WaitForExitAsync(ct);
-                    await stderr;
                     if (process.ExitCode != 0) throw new IOException($"Agent exited with code {process.ExitCode}.");
                     return new(answer.GetRawText(), message.TryGetProperty("input_tokens", out var i) ? i.GetInt64() : 0,
                         message.TryGetProperty("output_tokens", out var o) ? o.GetInt64() : 0);
