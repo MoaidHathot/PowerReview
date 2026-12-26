@@ -62,7 +62,9 @@ export function useQuestions(urls: string[], open: (talk: Talk) => void) {
       if (!old?.state || (t.answers === old.answers && t.error === old.error)) continue
       const name = t.title || t.about,
         go = { label: t.error ? 'See why' : 'Read it', run: () => latest.current.open(t) }
-      if (t.error) notify(`No answer · ${name}: ${t.error}`, true, go, keyOf(t))
+      // The whole reason is in the conversation.
+      const why = t.error && t.error.length > 150 ? t.error.slice(0, 149).trimEnd() + '…' : t.error
+      if (t.error) notify(`No answer · ${name}: ${why}`, true, go, keyOf(t))
       else notify(`Answer ready · ${name}`, false, go, keyOf(t))
     }
     set((old) => (JSON.stringify(old) === JSON.stringify(list) ? old : list))
