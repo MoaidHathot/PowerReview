@@ -11,9 +11,10 @@ public sealed class SearchPathTests : IDisposable
     public void Dispose() => Directory.Delete(_temp, true);
     private static string Join(params string[] entries) => string.Join(Path.PathSeparator, entries);
 
-    [Fact]
+    [Fact, SupportedOSPlatform("windows")]
     public void RegisteredEntriesFollowTheProcessOwnAndLeftoversGo()
     {
+        if (!OperatingSystem.IsWindows()) return;
         var merged = SearchPath.Merge(Join(@"C:\Windows", Trial, @"C:\Git\cmd\"), Join(@"c:\windows\", "\"C:\\Git\\cmd\"", @"C:\Node"), null,
             Join(@"C:\Users\me\.dotnet\tools", Nested, @"W:\other\dnx-check\.dotnet\tools", @"C:\Node"));
         Assert.Equal(Join(@"C:\Windows", @"C:\Git\cmd\", @"C:\Node", @"C:\Users\me\.dotnet\tools", @"W:\other\dnx-check\.dotnet\tools"), merged);
