@@ -9,20 +9,34 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Build Studio on Windows.' }
 $out = Join-Path $PSScriptRoot 'artifacts'
-$staging = Join-Path $out ([guid]::NewGuid().ToString('N'))
+$id = [guid]::NewGuid().ToString('N')
+$staging = Join-Path $out $id
+# Build from scratch and away from the repository. On a ReFS drive a build's own copies can lose the end of a file:
+# right size, right time, but zeros instead of the last blocks. A release has to be free of that, and of leftovers.
+$work = Join-Path ([IO.Path]::GetTempPath()) "PowerReviewer-Studio-$id"
 $app = "win-x64-$Version"
-$payload = Join-Path $staging $app
+$payload = Join-Path $work $app
 $name = 'PowerReviewer-Studio-win-x64'
-$zip = Join-Path $staging "$name.zip"
-$msi = Join-Path $staging "$name.msi"
+$zip = Join-Path $work "$name.zip"
+$msi = Join-Path $work "$name.msi"
 $installer = Join-Path $PSScriptRoot 'installer/Studio.wixproj'
 $cleanup = $true
 New-Item -ItemType Directory -Force -Path $out | Out-Null
-New-Item -ItemType Directory -Path $staging | Out-Null
+New-Item -ItemType Directory -Path $staging, $work | Out-Null
+
+function Copy-Verified([string] $Path, [string] $Destination) {
+    Copy-Item -LiteralPath $Path -Destination $Destination -Recurse
+    foreach ($source in (Test-Path -LiteralPath $Path -PathType Container) ? (Get-ChildItem -LiteralPath $Path -Recurse -File) : (Get-Item -LiteralPath $Path)) {
+        $copy = Join-Path $Destination ([IO.Path]::GetRelativePath((Split-Path $Path), $source.FullName))
+        if ((Get-FileHash -LiteralPath $source.FullName).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) { throw "The drive damaged $copy while copying." }
+    }
+}
 
 try {
+    # .NET shares its build servers between everything a user builds. A release must not inherit what another
+    # build left in them, or wait for one that is busy, so it brings its own workers and leaves none behind.
     & dotnet publish "$PSScriptRoot/src/PowerReviewer.Studio" -c Release -r win-x64 --self-contained true `
-        --nologo -v minimal -o $payload -p:DebugType=None -p:DebugSymbols=false "-p:Version=$Version"
+        --artifacts-path "$work/build" --disable-build-servers --nologo -v minimal -o $payload -p:DebugType=None -p:DebugSymbols=false "-p:Version=$Version"
     if ($LASTEXITCODE) { throw 'Studio publish failed.' }
     foreach ($file in 'PowerReviewer.Studio.exe','Studio.Core.dll','WebView2Loader.dll','coreclr.dll',
         'PowerReviewer.exe','PowerReviewer.dll','PowerReviewer.runtimeconfig.json',
@@ -33,12 +47,12 @@ try {
     [IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip)
     $packages = @($zip)
     if (!$PortableOnly) {
-        & dotnet restore $installer -v quiet
+        & dotnet restore $installer --disable-build-servers -v quiet
         if ($LASTEXITCODE) { throw "WiX restore failed (exit $LASTEXITCODE)." }
         # WiX normally hard-links its outputs to obj/Release. A shared intermediate
         # could therefore overwrite the published installer *during* compilation.
-        & dotnet build $installer -c Release --no-restore --nologo --output $staging `
-            "-p:StudioVersion=$Version" "-p:StudioPayload=$payload" "-p:IntermediateOutputPath=$staging/obj/" `
+        & dotnet build $installer -c Release --no-restore --disable-build-servers --nologo --output $work `
+            "-p:StudioVersion=$Version" "-p:StudioPayload=$payload" "-p:IntermediateOutputPath=$work/obj/" `
             -p:CreateHardLinksForCopyFilesToOutputDirectoryIfPossible=false
         if ($LASTEXITCODE -or !(Test-Path -LiteralPath $msi)) { throw "Studio MSI build failed (exit $LASTEXITCODE)." }
         $packages += $msi
@@ -65,7 +79,8 @@ try {
         }
     }
     $entries = @($app) + @($packages | Split-Path -Leaf)
-    if (Test-Path -LiteralPath (Join-Path $staging "$name.wixpdb")) { $entries += "$name.wixpdb" }
+    if (Test-Path -LiteralPath (Join-Path $work "$name.wixpdb")) { $entries += "$name.wixpdb" }
+    foreach ($entry in $entries) { Copy-Verified (Join-Path $work $entry) $staging }
     $previous = New-Item -ItemType Directory -Path (Join-Path $staging 'previous')
     $moved = @()
     try {
@@ -85,8 +100,8 @@ try {
     }
     $packages | ForEach-Object { Get-Item -LiteralPath (Join-Path $out (Split-Path $_ -Leaf)) } | Select-Object FullName,Length
 } finally {
-    if ($cleanup -and (Test-Path -LiteralPath $staging)) {
-        try { Remove-Item -LiteralPath $staging -Force -Recurse }
-        catch { Write-Warning "Could not remove staging directory $staging`: $_" }
+    foreach ($folder in @($work) + @(if ($cleanup) { $staging }) | Where-Object { Test-Path -LiteralPath $_ }) {
+        try { Remove-Item -LiteralPath $folder -Force -Recurse }
+        catch { Write-Warning "Could not remove $folder`: $_" }
     }
 }

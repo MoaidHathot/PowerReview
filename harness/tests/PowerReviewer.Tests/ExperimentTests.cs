@@ -67,6 +67,23 @@ public sealed class ExperimentTests : IDisposable
             .RunAsync(Subject, new("check", "Stopped by the user", [new("check.ps1", "Start-Sleep 60")]), stop.Token));
     }
 
+    [Fact, SupportedOSPlatform("windows")]
+    public async Task NoWindowOfACheckLandsOnTheUsersScreen()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var run = await RunAsync(Shell, "check.ps1", """
+            Add-Type -Namespace Check -Name Screen -MemberDefinition @'
+            [DllImport("kernel32")] public static extern uint GetCurrentThreadId();
+            [DllImport("user32")] public static extern IntPtr GetThreadDesktop(uint thread);
+            [DllImport("user32", CharSet = CharSet.Unicode)] public static extern bool GetUserObjectInformation(IntPtr handle, int index, System.Text.StringBuilder name, int size, out int needed);
+            '@
+            $name = [Text.StringBuilder]::new(200); $needed = 0
+            [void][Check.Screen]::GetUserObjectInformation([Check.Screen]::GetThreadDesktop([Check.Screen]::GetCurrentThreadId()), 2, $name, 400, [ref]$needed)
+            "$name"
+            """);
+        Assert.Equal((0, "PowerReviewerChecks-" + Environment.ProcessId), (run.ExitCode, run.Output.Trim()));
+    }
+
     [Fact]
     public async Task PlainCSharpNeedsNoDownloadAndBehavesLikeAnyOtherProgram()
     {
@@ -149,6 +166,7 @@ public sealed class ExperimentTests : IDisposable
     [InlineData(1, "  File \"check.py\", line 1\nSyntaxError: invalid syntax", "syntax")]
     [InlineData(1, "ModuleNotFoundError: No module named 'requests'", "packages")]
     [InlineData(134, "Unhandled exception. System.InvalidOperationException: boom", null)]
+    [InlineData(-1073741502, "", "start")]
     public void SaysWhyAProgramNeverAnswered(int exitCode, string output, string? problem) =>
         Assert.Equal(problem, Measurement.ProblemOf(exitCode, output));
 

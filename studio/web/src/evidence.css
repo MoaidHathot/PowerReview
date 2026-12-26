@@ -76,6 +76,10 @@ dialog:has(.proof) {
 .proof-body > section {
   display: grid;
   gap: 6px;
+}
+/* Long lines scroll in their own box instead of widening the card. */
+.proof-body > *,
+.proof-body > section > * {
   min-width: 0;
 }
 .proof-body h4 {

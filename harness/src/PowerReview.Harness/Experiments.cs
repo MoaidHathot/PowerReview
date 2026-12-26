@@ -5,7 +5,7 @@ namespace PowerReview.Harness;
 
 public sealed record TrialEdit(string Path, string Content, string? Replace = null);
 public sealed record ExperimentDefinition(string Recipe, string Hypothesis, TrialEdit[]? Edits = null, bool CompareBase = false);
-/// <param name="Problem">Why the program never answered: packages, build, syntax or time. An exit code alone looks like a result.</param>
+/// <param name="Problem">Why the program never answered: packages, build, syntax, start or time. An exit code alone looks like a result.</param>
 public sealed record Measurement(string Variant, string Version, int ExitCode, long ElapsedMs, string Output,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Problem = null)
 {
@@ -13,6 +13,8 @@ public sealed record Measurement(string Variant, string Version, int ExitCode, l
     public static string? ProblemOf(int exitCode, string output)
     {
         if (exitCode == 0) return null;
+        // Windows' own codes for a program it couldn't load or initialize.
+        if (unchecked((uint)exitCode) is 0xC0000135 or 0xC0000142) return "start";
         // PowerShell breaks its messages into lines anywhere. Version 7 also draws a bar in front of each.
         var text = Regex.Replace(output, @"[\s|]+", " ");
         bool Says(params string[] words) => words.Any(word => text.Contains(word, StringComparison.Ordinal));

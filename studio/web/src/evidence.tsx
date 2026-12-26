@@ -317,8 +317,13 @@ export function outcomeOf(trial: Pick<Trial, 'succeeded' | 'problem'>) {
         ]
       : trial.problem === 'build'
         ? ['Didn’t compile', 'wait', 'The program has an error, so the claim wasn’t tested.']
-        : trial.problem === 'syntax'
-          ? ['Didn’t start', 'wait', 'The script has a syntax error, so the claim wasn’t tested.']
+        : trial.problem === 'syntax' || trial.problem === 'start'
+          ? [
+              'Didn’t start',
+              'wait',
+              (trial.problem === 'syntax' ? 'The script has a syntax error' : 'Windows couldn’t start it') +
+                ', so the claim wasn’t tested.',
+            ]
           : trial.problem === 'time'
             ? [
                 'Ran out of time',

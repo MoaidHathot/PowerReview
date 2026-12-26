@@ -457,7 +457,7 @@ def material(c):
     complaint = 'C:\\Users\\me\\AppData\\Local\\Temp\\powerreviewer-abc.def\\Program.cs.csproj : error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json.\n'
     record('Old check', 'experiment', 'scratch:csharp', dict(hypothesis='Codes differ only in case.', environment='Windows', artifact_id=None,
            measurements=[dict(variant='scratch', version='', exit_code=1, elapsed_ms=19600, output=complaint * 4 + '\n\nThe build failed. Fix the build errors and run again.\n')]),
-           dict(recipe='csharp', hypothesis='Codes differ only in case.', edits=[dict(path='Program.cs', content='Console.WriteLine("a" == "A");')]))
+           dict(recipe='csharp', hypothesis='Codes differ only in case.', edits=[dict(path='Program.cs', content='Console.WriteLine("a" == "A");\n// ' + 'a long line ' * 60 + '\n' * 3 + 'Console.WriteLine();\n' * 20)]))
     record('Comparison', 'experiment', 'experiment:benchmark', dict(hypothesis='Reading once is faster.', environment='Windows', measurements=[
            dict(variant=v, version='', exit_code=0, elapsed_ms=ms, output=f'{ms} ms') for v, ms in (('base', 4200), ('source', 2100), ('variant', 900))]),
            dict(recipe='benchmark', edits=[dict(path='Checkout.cs', replace='Read(); Read();', content='Read();')]))
@@ -515,6 +515,10 @@ def material(c):
         dialog.get_by_label('Raw data').click()
         view.locator('.j-key', has_text='asked').wait_for()
         close()
+        for label in ('Recording', 'Documentation', 'Orders', 'Settings', 'Cut off', 'Comparison'):
+            show(label)
+            assert dialog.locator('.proof').evaluate('e=>e.scrollWidth<=e.clientWidth'), label + ' is wider than its dialog'
+            close()
         show('Cut off', 'cut')
         assert dialog.locator('.code-lines code').count() > 50 and dialog.get_by_text('Long results are cut').is_visible()
         assert dialog.locator('.proof-title small').inner_text() == 'src/deep/Long.cs'
@@ -525,6 +529,8 @@ def material(c):
         show('Old check', 'old-check')
         assert 'Couldn’t run' in dialog.locator('.check-outcome').inner_text() and 'says nothing about the claim' in dialog.locator('.check-outcome').inner_text()
         assert dialog.locator('.printed b').inner_text() == '×4' and 'powerreviewer-abc' not in dialog.locator('.printed').inner_text()
+        card, expand = dialog.locator('.proof-card').bounding_box(), dialog.get_by_role('button', name='Expand').bounding_box()
+        assert expand['x'] + expand['width'] <= card['x'] + card['width'], 'A long line stays inside the card, and its tools in reach'
         close()
         show('Comparison', 'comparison')
         assert dialog.locator('.bars b').all_inner_texts() == ['4.2 s', '2.1 s', '900 ms'] and not dialog.locator('table').count()

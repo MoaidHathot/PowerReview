@@ -44,7 +44,7 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
             "Scratch recipes run once in an EMPTY directory; supply all new files such as Program.cs via edits. No base. " +
             "Pick the language closest to what you test; the command names the file to supply. " + (settings.Backend is "docker" or "podman" || Guarded
                 ? "They cannot change anything outside that directory. " : "Nothing holds them back, so never change anything outside that directory. ") +
-            "A result with a problem (packages, build, syntax, time) never tested the hypothesis: fix the program or say so. " +
+            "A result with a problem (packages, build, syntax, start, time) never tested the hypothesis: fix the program or say so. " +
             ReviewJson.Write(settings.ScratchRecipes) + ". Repository recipes run pinned source, optionally base and an edited variant: " +
             ReviewJson.Write(recipes),
             (input, token) => Execute("experiment", input, token), Experiment: true,

@@ -10,7 +10,7 @@ namespace PowerReview.Harness.PullRequests;
 
 /// <summary>Runs a program an agent wrote so that Windows refuses every change outside one folder: no files, registry,
 /// PATH or startup entries. This is how browsers contain a page. It can still read what the user can, and use the network.
-/// Whatever it starts shares these limits and ends with it.</summary>
+/// Whatever it starts shares these limits and ends with it, and no window of it ever appears.</summary>
 [SupportedOSPlatform("windows")]
 internal sealed class ProtectedProcess : IDisposable
 {
@@ -56,7 +56,7 @@ internal sealed class ProtectedProcess : IDisposable
             if (!InitializeProcThreadAttributeList(attributes, 2, 0, ref size) ||
                 !UpdateProcThreadAttribute(attributes, 0, HandleList, inherited.AddrOfPinnedObject(), pipes.Length * nint.Size, 0, 0) ||
                 !UpdateProcThreadAttribute(attributes, 0, JobList, jobs.AddrOfPinnedObject(), nint.Size, 0, 0)) throw new Win32Exception();
-            var startup = new Startup { Size = Marshal.SizeOf<Startup>(), Flags = UseHandles, Input = pipes[0], Output = pipes[1], Error = pipes[2], Attributes = attributes };
+            var startup = new Startup { Size = Marshal.SizeOf<Startup>(), Desktop = Backstage.Value, Flags = UseHandles, Input = pipes[0], Output = pipes[1], Error = pipes[2], Attributes = attributes };
             var command = new StringBuilder(Quote(program));
             foreach (var argument in start.ArgumentList) command.Append(' ').Append(Quote(argument));
             var environment = string.Concat(start.Environment.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => $"{p.Key}={p.Value}\0")) + "\0";
@@ -97,6 +97,16 @@ internal sealed class ProtectedProcess : IDisposable
         public ProcessEnd(SafeProcessHandle process) => SafeWaitHandle = new(process.DangerousGetHandle(), ownsHandle: false);
     }
 
+    // A desktop nobody sees, open to programs at the lowest level. A message box can't interrupt the user there, and
+    // PowerShell starts even if the desktop we are on ourselves is closed to such programs. It ends with this process.
+    private static readonly Lazy<string?> Backstage = new(() =>
+    {
+        var name = "PowerReviewerChecks-" + Environment.ProcessId;
+        var desktop = CreateDesktopW(name, 0, 0, 0, 0x10000000, 0);
+        if (desktop == 0) return null; // The current one has to do.
+        return WithLabel("S:(ML;;NW;;;LW)", label => SetSecurityInfo(desktop, 7, 0x10, 0, 0, 0, label)) == 0 ? name : null;
+    });
+
     // The user's own token without its privileges or administrator rights, at the integrity level of a web page.
     private static SafeAccessTokenHandle LowToken()
     {
@@ -117,13 +127,14 @@ internal sealed class ProtectedProcess : IDisposable
 
     private static void Label(string path)
     {
-        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(Directory.Exists(path) ? "S:(ML;OICI;NW;;;LW)" : "S:(ML;;NW;;;LW)", 1, out var descriptor, 0)) throw new Win32Exception();
-        try
-        {
-            if (!GetSecurityDescriptorSacl(descriptor, out _, out var label, out _)) throw new Win32Exception();
-            var error = SetNamedSecurityInfoW(path, 1, 0x10, 0, 0, 0, label);
-            if (error != 0) throw new Win32Exception(error);
-        }
+        var error = WithLabel(Directory.Exists(path) ? "S:(ML;OICI;NW;;;LW)" : "S:(ML;;NW;;;LW)", label => SetNamedSecurityInfoW(path, 1, 0x10, 0, 0, 0, label));
+        if (error != 0) throw new Win32Exception(error);
+    }
+
+    private static int WithLabel(string text, Func<nint, int> set)
+    {
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(text, 1, out var descriptor, 0)) throw new Win32Exception();
+        try { return GetSecurityDescriptorSacl(descriptor, out _, out var label, out _) ? set(label) : throw new Win32Exception(); }
         finally { LocalFree(descriptor); }
     }
 
@@ -170,7 +181,9 @@ internal sealed class ProtectedProcess : IDisposable
     private struct Startup
     {
         public int Size;
-        public nint Reserved, Desktop, Title;
+        public nint Reserved;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? Desktop;
+        public nint Title;
         public int X, Y, Width, Height, Columns, Rows, Fill, Flags;
         public short Show, ReservedSize;
         public nint ReservedData, Input, Output, Error, Attributes;
@@ -202,4 +215,6 @@ internal sealed class ProtectedProcess : IDisposable
     [DllImport("kernel32")] private static extern bool CloseHandle(nint handle);
     [DllImport("kernel32")] private static extern nint LocalFree(nint memory);
     [DllImport("kernel32")] private static extern int GetOEMCP();
+    [DllImport("user32", SetLastError = true, CharSet = CharSet.Unicode)] private static extern nint CreateDesktopW(string name, nint device, nint mode, uint flags, uint access, nint security);
+    [DllImport("advapi32")] private static extern int SetSecurityInfo(nint handle, int kind, int information, nint owner, nint group, nint dacl, nint sacl);
 }
