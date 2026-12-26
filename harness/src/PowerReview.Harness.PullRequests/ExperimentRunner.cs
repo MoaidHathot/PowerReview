@@ -43,7 +43,7 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
             ". For edits give path, content and optional replace (exact unique text to replace; omit for NEW files). " +
             "Scratch recipes run once in an EMPTY directory; supply all new files such as Program.cs via edits. No base. " +
             "Pick the language closest to what you test; the command names the file to supply. " + (settings.Backend is "docker" or "podman" || Guarded
-                ? "They cannot change anything outside that directory. " : "Nothing holds them back, so never change anything outside that directory. ") +
+                ? "They have no screen or clipboard and cannot change anything outside that directory. " : "Nothing holds them back, so never change anything outside that directory. ") +
             "A result with a problem (packages, build, syntax, start, time) never tested the hypothesis: fix the program or say so. " +
             ReviewJson.Write(settings.ScratchRecipes) + ". Repository recipes run pinned source, optionally base and an edited variant: " +
             ReviewJson.Write(recipes),
@@ -151,7 +151,14 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
     {
         for (int attempt = 0; attempt < 30 && Directory.Exists(dir); attempt++)
         {
-            try { Directory.Delete(dir, recursive: true); }
+            try
+            {
+                // Git makes its files read-only, and Windows doesn't delete those. A link leads elsewhere, so leave what it points to alone.
+                if (attempt > 0)
+                    foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+                        entry.Attributes &= ~FileAttributes.ReadOnly;
+                Directory.Delete(dir, recursive: true);
+            }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { await Task.Delay(100); }
         }
     }
@@ -186,13 +193,13 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
         else throw new InvalidOperationException("Choose local, or configure docker/podman with an image.");
         ct.ThrowIfCancellationRequested();
         var elapsed = Stopwatch.StartNew();
-        using IDisposable program = guarded && OperatingSystem.IsWindows() ? new ProtectedProcess(start, dir)
+        using IDisposable program = OperatingSystem.IsWindows() && container == null ? new TrialProcess(start, guarded ? dir : null)
             : Process.Start(start) ?? throw new IOException("Recipe process failed to start.");
         int room = scratch ? 6000 : 2400;
         Excerpt output = new(room), error = new(room);
         Task reading, exit;
-        if (OperatingSystem.IsWindows() && program is ProtectedProcess shielded)
-            (reading, exit) = (Task.WhenAll(output.ReadAsync(shielded.Output), error.ReadAsync(shielded.Error)), shielded.Exit);
+        if (OperatingSystem.IsWindows() && program is TrialProcess trial)
+            (reading, exit) = (Task.WhenAll(output.ReadAsync(trial.Output), error.ReadAsync(trial.Error)), trial.Exit);
         else
         {
             var process = (Process)program;
@@ -209,7 +216,7 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
         {
             await exit.WaitAsync(ct);
             int code;
-            if (OperatingSystem.IsWindows() && program is ProtectedProcess ended) { code = ended.ExitCode; ended.Kill(); }
+            if (OperatingSystem.IsWindows() && program is TrialProcess ended) { code = ended.ExitCode; ended.Kill(); }
             else code = ((Process)program).ExitCode;
             // Something it started may keep the pipe open after it has ended. What it said itself has arrived by then.
             await FinishAsync(reading);
@@ -217,7 +224,7 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
         }
         catch
         {
-            if (OperatingSystem.IsWindows() && program is ProtectedProcess running) running.Kill();
+            if (OperatingSystem.IsWindows() && program is TrialProcess running) running.Kill();
             else Playground.Kill((Process)program);
             await FinishAsync(exit);
             if (container != null)
@@ -341,7 +348,7 @@ public sealed class ExperimentRunner(PullRequestModule? module, PowerReviewConfi
             try { return new UTF8Encoding(false, true).GetString(bytes, from, to - from); }
             catch (DecoderFallbackException)
             {
-                var old = OperatingSystem.IsWindows() ? CodePagesEncodingProvider.Instance.GetEncoding(ProtectedProcess.OemCodePage) : null;
+                var old = OperatingSystem.IsWindows() ? CodePagesEncodingProvider.Instance.GetEncoding(TrialProcess.OemCodePage) : null;
                 return (old ?? Encoding.UTF8).GetString(bytes);
             }
         }

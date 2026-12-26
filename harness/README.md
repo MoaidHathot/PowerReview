@@ -167,7 +167,9 @@ dotnet run --project harness/src/PowerReviewer -c Release -- review --staged --i
 
 `scratch_recipes` start in an empty directory, even without Git or when reviewing an article. The agent supplies new files as `edits` and the host executes the configured command once. For example the `csharp` recipe can run a generated `Program.cs` with `dotnet run --file Program.cs`. `powerreviewer playground RUN --experiment ID --file Program.cs` recreates the editable snippet. A temp path alone never enables execution.
 
-On Windows, the `local` runner starts scratch programs write-protected: at low integrity, without privileges or administrator rights, in a job that ends with them, and on a desktop of their own that nobody sees. Windows then refuses every change outside the trial's folder, including the registry and PATH, and nothing they start keeps running. They can still read your files and use the network. `experiments.protected: false` lifts this. On other systems, and for `recipes`, a program has your own permissions, so configure only what you trust.
+On Windows, the `local` runner starts scratch programs write-protected: at low integrity, without privileges or administrator rights, and on a desktop of their own that nobody sees. Windows then refuses every change outside the trial's folder, including the registry, PATH and your clipboard. It keeps one corner open for programs like these: `AppData\LocalLow` and `HKCU\Software\AppDataLow`. They can still read your files and use the network. `experiments.protected: false` lifts this. On other systems, and for `recipes`, a program has your own permissions, so configure only what you trust.
+
+On Windows, whatever a local program leaves running ends with it, whether it is protected or not. .NET can leave a sign-in helper that would otherwise stay for good.
 
 Packages for a C# trial come from your package folder first and then from the sources in your own `NuGet.Config`. Failed sources are skipped. A protected program can't sign in to a private feed, but it can use what your builds have already downloaded from it.
 

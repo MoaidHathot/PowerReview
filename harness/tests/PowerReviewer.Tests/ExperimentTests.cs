@@ -53,9 +53,13 @@ public sealed class ExperimentTests : IDisposable
     public async Task NothingKeepsRunningAndTimeRunningOutIsAResult()
     {
         if (!OperatingSystem.IsWindows()) return;
-        var started = await RunAsync(Shell, "check.ps1", "(Start-Process ping -ArgumentList '-n','90','127.0.0.1' -PassThru -WindowStyle Hidden).Id");
-        Assert.True(started.ExitCode == 0 && int.TryParse(started.Output.Trim(), out _), started.Output);
-        Assert.DoesNotContain(Process.GetProcesses(), p => p.Id == int.Parse(started.Output.Trim()) && p.ProcessName.Equals("ping", StringComparison.OrdinalIgnoreCase));
+        // Not even a program that runs with the user's own rights may leave something behind that keeps its folder.
+        foreach (bool? guarded in new bool?[] { null, false })
+        {
+            var started = await RunAsync(Shell, "check.ps1", "(Start-Process ping -ArgumentList '-n','90','127.0.0.1' -PassThru -WindowStyle Hidden).Id", guarded);
+            Assert.True(started.ExitCode == 0 && int.TryParse(started.Output.Trim(), out _), started.Output);
+            Assert.DoesNotContain(Process.GetProcesses(), p => p.Id == int.Parse(started.Output.Trim()) && p.ProcessName.Equals("ping", StringComparison.OrdinalIgnoreCase));
+        }
 
         var clock = Stopwatch.StartNew();
         var endless = await RunAsync(Shell, "check.ps1", "'first words'; while ($true) { Start-Sleep -Milliseconds 50 }", seconds: 4);
@@ -67,6 +71,24 @@ public sealed class ExperimentTests : IDisposable
             .RunAsync(Subject, new("check", "Stopped by the user", [new("check.ps1", "Start-Sleep 60")]), stop.Token));
     }
 
+    [Fact]
+    public async Task ItsFolderDisappearsWhateverIsInIt()
+    {
+        if (Shell.Length == 0) return;
+        // Git makes its files read-only, and Windows doesn't delete those. RunAsync makes sure that nothing is left.
+        var run = await RunAsync(Shell, "check.ps1", "git init -q .; 'x' | Set-Content a.txt; git add a.txt; git -c user.name=a -c user.email=a@example.org commit -q -m committed; git log --format=%s");
+        Assert.Equal((0, "committed"), (run.ExitCode, run.Output.Trim()));
+        if (!OperatingSystem.IsWindows()) return;
+        // What a link in it points to isn't part of it.
+        var kept = Path.Combine(Directory.CreateDirectory(Path.Combine(_temp, "kept")).FullName, "mine.txt");
+        await File.WriteAllTextAsync(kept, "mine");
+        File.SetAttributes(kept, FileAttributes.ReadOnly);
+        var linked = await RunAsync(Shell, "check.ps1", $"cmd /c mklink /J link '{Path.GetDirectoryName(kept)}'; 'x' | Set-Content a.txt; (Get-Item a.txt).IsReadOnly = $true; Get-Content link/mine.txt", guarded: false);
+        Assert.True(linked.ExitCode == 0 && linked.Output.TrimEnd().EndsWith("mine"), linked.Output);
+        Assert.True(File.GetAttributes(kept).HasFlag(FileAttributes.ReadOnly));
+        File.SetAttributes(kept, FileAttributes.Normal);
+    }
+
     [Fact, SupportedOSPlatform("windows")]
     public async Task NoWindowOfACheckLandsOnTheUsersScreen()
     {
@@ -75,13 +97,19 @@ public sealed class ExperimentTests : IDisposable
             Add-Type -Namespace Check -Name Screen -MemberDefinition @'
             [DllImport("kernel32")] public static extern uint GetCurrentThreadId();
             [DllImport("user32")] public static extern IntPtr GetThreadDesktop(uint thread);
+            [DllImport("user32")] public static extern IntPtr GetProcessWindowStation();
             [DllImport("user32", CharSet = CharSet.Unicode)] public static extern bool GetUserObjectInformation(IntPtr handle, int index, System.Text.StringBuilder name, int size, out int needed);
             '@
-            $name = [Text.StringBuilder]::new(200); $needed = 0
-            [void][Check.Screen]::GetUserObjectInformation([Check.Screen]::GetThreadDesktop([Check.Screen]::GetCurrentThreadId()), 2, $name, 400, [ref]$needed)
-            "$name"
+            foreach ($place in [Check.Screen]::GetProcessWindowStation(), [Check.Screen]::GetThreadDesktop([Check.Screen]::GetCurrentThreadId())) {
+                $name = [Text.StringBuilder]::new(200); $needed = 0
+                [void][Check.Screen]::GetUserObjectInformation($place, 2, $name, 400, [ref]$needed)
+                "$name"
+            }
             """);
-        Assert.Equal((0, "PowerReviewerChecks-" + Environment.ProcessId), (run.ExitCode, run.Output.Trim()));
+        var place = run.Output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal((0, 2, "PowerReviewerChecks-" + Environment.ProcessId), (run.ExitCode, place.Length, place[^1]));
+        // The clipboard belongs to the station. On the user's own, a check could empty it.
+        Assert.NotEqual("WinSta0", place[0]);
     }
 
     [Fact]
@@ -150,7 +178,7 @@ public sealed class ExperimentTests : IDisposable
     {
         async Task<string> Told(bool? guarded, string? image = null) => Assert.Single(await new ExperimentRunner(null, new(),
             new(Image: image, Protected: guarded, ScratchRecipes: new() { ["check"] = Shell })).ToolsAsync("r1", Subject, default)).Description;
-        const string safe = "They cannot change anything outside", free = "Nothing holds them back";
+        const string safe = "cannot change anything outside", free = "Nothing holds them back";
         Assert.Contains(OperatingSystem.IsWindows() ? safe : free, await Told(null));
         Assert.Contains(free, await Told(false));
         Assert.Contains(safe, await Told(false, "example/image"));
@@ -178,5 +206,5 @@ public sealed class ExperimentTests : IDisposable
     [InlineData(@"C:\a folder\", @"""C:\a folder\\""")]
     [InlineData(@"C:\plain\", @"C:\plain\")]
     [SupportedOSPlatform("windows")]
-    public void ArgumentsArriveAsTheyWere(string argument, string quoted) => Assert.Equal(quoted, ProtectedProcess.Quote(argument));
+    public void ArgumentsArriveAsTheyWere(string argument, string quoted) => Assert.Equal(quoted, TrialProcess.Quote(argument));
 }
