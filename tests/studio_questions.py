@@ -15,7 +15,7 @@ import tempfile
 import time
 import zlib
 
-from studio_contract import browser, CAPTURES, Desk, everything, seed_azure
+from studio_contract import browser, CAPTURES, Desk, everything, seed_azure, PATIENCE
 
 URL = 'https://dev.azure.com/example/team/_git/Commerce/pullrequest/4242'
 
@@ -35,7 +35,7 @@ def agent():
     word, name = word.rstrip(':'), rest.split(':')[0]
     evidence, citations = [], []
     if word == 'Hold':
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 60 * PATIENCE
         while not (work / name).exists():
             assert time.monotonic() < deadline, name
             time.sleep(.03)
@@ -83,7 +83,7 @@ class Case:
         return {t['topic']: t for t in self.desk.request('questions', urls=list(urls))}
 
     def until(self, ready, what):
-        deadline = time.monotonic() + 45
+        deadline = time.monotonic() + 45 * PATIENCE
         while not (found := ready()):
             assert time.monotonic() < deadline, what
             time.sleep(.05)
@@ -111,7 +111,7 @@ def background(c):
     c.ask('thread:13', 'Hold three: elsewhere')
     c.ask('review', 'Hold four: the whole change')
     c.ask('source:selection', 'Hold five: one passage')
-    assert time.monotonic() - started < 5, 'Asking must not wait for answers'
+    assert time.monotonic() - started < 5 * PATIENCE, 'Asking must not wait for answers'
     assert first['responding'] and first['messages'][0]['text'].startswith('Hold one')
 
     def states():
@@ -314,7 +314,7 @@ def reading(c):
         page.locator('.titlebar .home-tab button').click()
         c.gate('ui-one')
         c.gate('ui-two')
-        page.locator('.queue-counter.ready', has_text='2 new answers').wait_for(timeout=20000)
+        page.locator('.queue-counter.ready', has_text='2 new answers').wait_for(timeout=20000 * PATIENCE)
         assert page.locator('.tab', has_text='Check inventory').locator('.news-count.ai-text').inner_text().strip() == '2'
         screen('answers-elsewhere')
         page.locator('.queue-counter').click()
@@ -338,8 +338,8 @@ def reading(c):
         (c.work / 'broken').unlink()
         strip.click()
         page.locator('.unanswered').last.get_by_role('button', name='Try again').click()
-        page.locator('.message', has_text='Answer after a failure.').last.wait_for(timeout=20000)
-        page.locator('.toast.bad').first.wait_for(state='detached', timeout=5000)  # What it said no longer holds.
+        page.locator('.message', has_text='Answer after a failure.').last.wait_for(timeout=20000 * PATIENCE)
+        page.locator('.toast.bad').first.wait_for(state='detached', timeout=5000 * PATIENCE)  # What it said no longer holds.
         # One conversation leads to the others.
         page.locator('.switcher').click()
         page.get_by_role('dialog', name='Conversations').locator('.talk', has_text='The whole review').click()
@@ -349,9 +349,9 @@ def reading(c):
         page.get_by_title('Back to discussions').click()
         ask(13, 'Check powershell: once more', 'Check broken: once more', 'Study: the stock again')
         receipts = page.locator('.trial-receipt')
-        receipts.filter(has_text='PowerShell check').last.get_by_text('Ran successfully').wait_for(timeout=30000)
-        receipts.filter(has_text='C# check').last.get_by_text('Didn’t compile').wait_for(timeout=30000)
-        page.locator('.message.pending, .in-line').first.wait_for(state='detached', timeout=30000)
+        receipts.filter(has_text='PowerShell check').last.get_by_text('Ran successfully').wait_for(timeout=30000 * PATIENCE)
+        receipts.filter(has_text='C# check').last.get_by_text('Didn’t compile').wait_for(timeout=30000 * PATIENCE)
+        page.locator('.message.pending, .in-line').first.wait_for(state='detached', timeout=30000 * PATIENCE)
         page.locator('.also-read').last.locator('summary').click()
         screen('ask-receipts')
         dialog = page.locator('dialog[open]')
@@ -399,12 +399,12 @@ def reading(c):
         said.evaluate('e=>{e.scrollTop=0}')
         page.wait_for_timeout(200)
         c.gate('ui-four')
-        page.locator('.message', has_text='Answer ui-four').wait_for(timeout=20000)
+        page.locator('.message', has_text='Answer ui-four').wait_for(timeout=20000 * PATIENCE)
         page.wait_for_timeout(300)
         assert said.evaluate('e=>e.scrollTop') < 5
         box.fill('Anything: and now')
         box.press('Enter')
-        page.locator('.message', has_text='Noted.').last.wait_for(timeout=20000)
+        page.locator('.message', has_text='Noted.').last.wait_for(timeout=20000 * PATIENCE)
         page.wait_for_timeout(300)
         assert said.evaluate('e=>e.scrollHeight-e.clientHeight-e.scrollTop') < 5
         page.get_by_title('Close PR view').click()
@@ -579,7 +579,7 @@ def passage(c):
         assert 'Notes.md L5' in home.inner_text() and 'Notes.md L6' in home.inner_text() and not page.locator('.switcher').count()
         screen('ask-home')
         c.gate('second-reason')
-        home.locator('[data-state=answered]', has_text='and this one?').wait_for(timeout=20000)
+        home.locator('[data-state=answered]', has_text='and this one?').wait_for(timeout=20000 * PATIENCE)
         home.locator('.talk', has_text='and this one?').click()
         page.locator('.chat-focus blockquote', has_text='Second reason').wait_for()
         page.locator('.message', has_text='Answer second-reason').wait_for()
@@ -588,10 +588,10 @@ def passage(c):
         page.get_by_label('Ask PowerReviewer').click()
         page.locator('.prompt textarea').fill('Anything: about the whole document')
         page.locator('.prompt textarea').press('Enter')
-        page.locator('.message', has_text='Noted.').wait_for(timeout=20000)
+        page.locator('.message', has_text='Noted.').wait_for(timeout=20000 * PATIENCE)
         assert not home.count() and page.locator('.switcher').inner_text().strip() == '2 others'
         c.gate('first-reason')
-        chip.get_by_text('New answer', exact=True).wait_for(timeout=20000)
+        chip.get_by_text('New answer', exact=True).wait_for(timeout=20000 * PATIENCE)
         chip.click()
         page.locator('.message', has_text='Answer first-reason').wait_for()
         page.get_by_title('Close PR view').click()

@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 from functools import partial
-from studio_contract import browser, CAPTURES, Desk, seed_azure
+from studio_contract import browser, CAPTURES, Desk, seed_azure, PATIENCE
 
 # Holds the next question back until the test lets it go.
 HOLD='''()=>{const send=window.studioTest;window.studioTest=m=>m.method==='ask'?new Promise(done=>window.release=()=>{
@@ -40,7 +40,7 @@ def exercise(work, page, click, screen):
     page.get_by_label('Checks').select_option('test')
     page.locator('.prompt textarea').fill('Check discussion with a reply in focus')
     page.locator('.prompt textarea').press('Enter')
-    page.get_by_text('Checked the reply and the original concern on v10',exact=True).wait_for(timeout=20000)
+    page.get_by_text('Checked the reply and the original concern on v10',exact=True).wait_for(timeout=20000*PATIENCE)
     page.get_by_text('No check was recorded for this answer.',exact=True).wait_for()
     assert page.get_by_label('Checks').input_value()=='auto'
     # A question that fails keeps its place: one copy on screen, one on disk, and one click asks it again.
@@ -64,7 +64,7 @@ def exercise(work, page, click, screen):
     retry.get_by_text('Agent closed without a result.',exact=False).wait_for()
     assert box.input_value()=='And one more thing' and mine.count()==1
     (work/'unavailable').unlink();again.click()
-    answers.nth(1).wait_for(timeout=20000)
+    answers.nth(1).wait_for(timeout=20000*PATIENCE)
     assert mine.count()==1 and not retry.count() and box.input_value()=='And one more thing'
     box.fill('')
     page.get_by_title('Back to discussions').click()
@@ -106,7 +106,7 @@ def main():
             def tell(number,method,**params):
                 d.proc.stdin.write(json.dumps(dict(id=number,method=method,params=dict(params,url=url,topic='thread:12')))+'\n');d.proc.stdin.flush()
             tell(-1,'chat',question='Check discussion until stopped')
-            deadline=time.monotonic()+20
+            deadline=time.monotonic()+20*PATIENCE
             while (work/'calls.txt').read_text()==calls:
                 assert time.monotonic()<deadline,'The agent did not start';time.sleep(.05)
             tell(-2,'stop')

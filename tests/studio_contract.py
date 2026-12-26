@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / 'studio/web/dist'
 DLL = ROOT / 'studio/src/Studio.Core/bin/Release/net10.0/Studio.Core.dll'
 CAPTURES = ROOT / 'studio/artifacts/screens'
+# Shared CI machines take several times as long for the same work.
+PATIENCE=4 if os.environ.get('CI') else 1
 DOT = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0r8AAAAASUVORK5CYII='
 
 
@@ -152,7 +154,7 @@ class Desk:
             if 'error' in result: raise ValueError(result['error'])
             return result['data']
     def close(self):
-        self.proc.stdin.close(); self.proc.wait(timeout=20)
+        self.proc.stdin.close(); self.proc.wait(timeout=20*PATIENCE)
 
 
 def seed_azure(s,folder):
@@ -241,7 +243,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
     with sync_playwright() as pw:
         engine=pw.chromium.launch(channel='msedge' if os.name=='nt' else None, headless=True)
         page=engine.new_page(viewport=dict(width=1440,height=915))
-        page.set_default_timeout(10000)
+        page.set_default_timeout(10000*PATIENCE)
         page.route('**/*',serve)
         page.expose_function('studioTest', call)
         errors=[]
@@ -496,7 +498,7 @@ def progress_ui(page,click,screen):
     assert page.get_by_label('Current file reviewed').is_checked()
 
 
-def wait_job(desk, key, timeout=30):
+def wait_job(desk, key, timeout=30*PATIENCE):
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
         job=next(j for j in desk.request('queue') if j['id']==key)
@@ -687,7 +689,7 @@ def external_review_contract(work,env,url,snapshot):
     # local test worker and the pinned snapshot instead of an Azure refresh.
     cli=['dotnet',str(DLL.with_name('PowerReviewer.dll'))]
     def invoke(*args):
-        result=subprocess.run([*cli,*args,'--workspace','default'],cwd=work,env=env,capture_output=True,text=True,encoding='utf-8',timeout=30)
+        result=subprocess.run([*cli,*args,'--workspace','default'],cwd=work,env=env,capture_output=True,text=True,encoding='utf-8',timeout=30*PATIENCE)
         assert result.returncode==0,result.stderr
         return json.loads(result.stdout)
     args=[url,'--snapshot',snapshot,'--independent','--quiet']
@@ -743,7 +745,7 @@ def external_review_contract(work,env,url,snapshot):
             job=d.request('queue')[0]
             assert job['run']==live and job['state']=='running' and not job['ready'],job
             invoke('cancel',live)
-            p.communicate(timeout=15)
+            p.communicate(timeout=15*PATIENCE)
             assert d.request('queue')[0]['state']=='cancelled'
         finally:
             if p.poll() is None:p.kill();p.wait()

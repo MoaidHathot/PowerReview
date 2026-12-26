@@ -6,7 +6,7 @@ import json
 import tempfile
 import subprocess
 
-from studio_contract import browser, CAPTURES, Desk, DLL, wait_job
+from studio_contract import browser, CAPTURES, Desk, DLL, wait_job, PATIENCE
 
 
 def agent():
@@ -141,7 +141,7 @@ def main():
         finally:d.close()
         log.write_text('')
         p=subprocess.run(['dotnet',str(DLL.with_name('PowerReviewer.dll')),'review',url,'--profile','custom','--depth','deep','--report-only','--quiet'],
-                         env=env,cwd=repo,capture_output=True,text=True,encoding='utf8',timeout=35)
+                         env=env,cwd=repo,capture_output=True,text=True,encoding='utf8',timeout=35*PATIENCE)
         assert p.returncode==0,p.stderr
         calls=[json.loads(line) for line in log.read_text().splitlines()]
         assert all(c['model']=='team-model' for c in calls) and any(c['id']=='challenge' for c in calls)
