@@ -85,8 +85,9 @@ def main():
     live = '--live' in sys.argv
     script = str(Path(__file__).resolve())
     with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
-        env = dict(os.environ, XDG_DATA_HOME=temp, XDG_CONFIG_HOME=temp)
+        # GitHub's temp folder on Windows has a short name, and .NET writes it out in full.
+        root = Path(temp).resolve()
+        env = dict(os.environ, XDG_DATA_HOME=str(root), XDG_CONFIG_HOME=str(root))
         repo = root / 'Orders'
         repo.mkdir()
 

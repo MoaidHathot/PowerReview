@@ -38,8 +38,8 @@ internal sealed class TrialProcess : IDisposable
             var name = start.FileName;
             program = Path.IsPathFullyQualified(name) ? name : SearchPath.Find(Path.HasExtension(name) ? [name] : [name + ".exe", name + ".cmd", name + ".bat"])
                 ?? throw new FileNotFoundException($"{name} isn't on your PATH.");
-            Label(shield);
-            foreach (var entry in Directory.EnumerateFileSystemEntries(shield, "*", SearchOption.AllDirectories)) Label(entry);
+            Open(shield, $"D:(A;OICI;FA;;;{User.Value})");
+            foreach (var entry in Directory.EnumerateFileSystemEntries(shield, "*", SearchOption.AllDirectories)) Open(entry);
         }
 
         using var token = shield == null ? null : LowToken();
@@ -112,12 +112,13 @@ internal sealed class TrialProcess : IDisposable
         public ProcessEnd(SafeProcessHandle process) => SafeWaitHandle = new(process.DangerousGetHandle(), ownsHandle: false);
     }
 
-    // What an administrator creates is open to administrators only. These programs no longer count as such, so name the user.
-    private static readonly Lazy<string> ForUser = new(() =>
+    // What an administrator creates can be open to administrators only. These programs no longer count as such, so name the user.
+    private static readonly Lazy<string> User = new(() =>
     {
         using var me = WindowsIdentity.GetCurrent();
-        return $"O:{me.User}D:(A;;GA;;;{me.User})(A;;GA;;;SY)";
+        return me.User!.Value;
     });
+    private static string ForUser => $"O:{User.Value}D:(A;;GA;;;{User.Value})(A;;GA;;;SY)";
 
     // A desktop nobody sees, open to programs at the lowest level, and away from the user's own window station. A message
     // box can't interrupt the user there, and nothing can empty their clipboard. PowerShell also starts if the desktop we
@@ -125,11 +126,11 @@ internal sealed class TrialProcess : IDisposable
     private static readonly Lazy<string?> Backstage = new(() =>
     {
         // Windows gives every sign-in one more station, and browsers use it for the same purpose. Leave it as it is.
-        nint own = GetProcessWindowStation(), station = With(ForUser.Value, open => CreateWindowStationW(null, 0, AddDesktop | ReadName, new Access(open))), desktop = 0;
+        nint own = GetProcessWindowStation(), station = With(ForUser, open => CreateWindowStationW(null, 0, AddDesktop | ReadName, new Access(open))), desktop = 0;
         var name = "PowerReviewerChecks-" + Environment.ProcessId;
         // A desktop is always added to the station its maker is on.
         if (station == 0 || !SetProcessWindowStation(station)) return null; // The current desktop has to do.
-        try { desktop = With(ForUser.Value + "S:(ML;;NW;;;LW)", open => CreateDesktopW(name, 0, 0, 0, GenericAll, new Access(open))); }
+        try { desktop = With(ForUser + "S:(ML;;NW;;;LW)", open => CreateDesktopW(name, 0, 0, 0, GenericAll, new Access(open))); }
         finally { SetProcessWindowStation(own); }
         var place = new StringBuilder(256);
         return desktop != 0 && GetUserObjectInformationW(station, 2, place, place.Capacity * sizeof(char), out _) ? $"{place}\\{name}" : null;
@@ -150,16 +151,18 @@ internal sealed class TrialProcess : IDisposable
                 if (!SetTokenInformation(token, 25, ref label, Marshal.SizeOf<TokenLabel>() + GetLengthSid(level))) throw Failed(token);
             }
             finally { LocalFree(level); }
-            return With(ForUser.Value, open =>
+            return With(ForUser, open =>
                 GetSecurityDescriptorOwner(open, out var user, out _) && SetTokenInformation(token, 4, ref user, nint.Size) &&
                 GetSecurityDescriptorDacl(open, out _, out var list, out _) && SetTokenInformation(token, 6, ref list, nint.Size)) ? token : throw Failed(token);
         }
     }
 
-    private static void Label(string path)
+    // To programs at the lowest level, and to whoever the list names on top of what it inherits.
+    private static void Open(string path, string list = "")
     {
-        var error = With(Directory.Exists(path) ? "S:(ML;OICI;NW;;;LW)" : "S:(ML;;NW;;;LW)", open =>
-            GetSecurityDescriptorSacl(open, out _, out var label, out _) ? SetNamedSecurityInfoW(path, 1, 0x10, 0, 0, 0, label) : Marshal.GetLastPInvokeError());
+        var error = With(list + (Directory.Exists(path) ? "S:(ML;OICI;NW;;;LW)" : "S:(ML;;NW;;;LW)"), open =>
+            GetSecurityDescriptorSacl(open, out _, out var label, out _) && GetSecurityDescriptorDacl(open, out var listed, out var names, out _)
+                ? SetNamedSecurityInfoW(path, 1, listed ? 0x14 : 0x10, 0, 0, names, label) : Marshal.GetLastPInvokeError());
         if (error != 0) throw new Win32Exception(error);
     }
 
