@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Schema;
 using System.Text.Json.Serialization;
@@ -25,7 +26,13 @@ public static class ReviewJson
         return options;
     }
 
+    // Hebrew, quotes and arrows as they are, instead of six characters for each. Reviews can't have it: their finished steps
+    // are found by the exact text of what was asked.
+    private static readonly JsonSerializerOptions Readable = new(Options) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     public static string Write<T>(T value) => JsonSerializer.Serialize(value, Options);
+    /// <summary>For a person or a model to read, never to put into a web page.</summary>
+    public static string WriteReadable<T>(T value) => JsonSerializer.Serialize(value, Readable);
     public static T Read<T>(string value) => JsonSerializer.Deserialize<T>(value, Options)
         ?? throw new JsonException($"Expected {typeof(T).Name}.");
     /// <summary>What a model returned. Some put a fence around their JSON although they were asked not to.</summary>

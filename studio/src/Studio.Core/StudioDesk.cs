@@ -99,7 +99,10 @@ public sealed partial class StudioDesk : IAsyncDisposable
             .Where(role => (p.Agents?.GetValueOrDefault(role) ?? agent).Tools is not { } tools || tools.Contains("experiment")).ToArray();
         var checks = roles.Length > 0 ? ChecksOf(p) : [];
         var connections = (p.OpenCodeServers ?? Settings.Connections).Intersect(Settings.Connections).ToArray();
+        var talking = ConversationAgents.Invite(p, ownChecks: settings.Profile.Experiments?.Roles == null);
         return new { settings.Name, settings.Rules, agents = (p.Agents ?? []).Keys.ToArray(),
+            // Who can test a claim in a conversation. More agents take part in those than in a review.
+            talkingRoles = checks.Length == 0 ? [] : (talking.Experiments?.Roles ?? ["ask"]).Where(role => (talking.Agents!.GetValueOrDefault(role) ?? agent).Tools is not { } tools || tools.Contains("experiment")).ToArray(),
             planning = p.Strategy!.Planning, p.Strategy.Depth, p.Strategy.MinimumSeverity, p.Strategy.MinimumConfidence,
             experiments = experiments != null, checks,
             experimentRoles = roles,
@@ -116,6 +119,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
         return new { _files.Workspace, settings = Settings, workspaces = ConfigLoader.Workspaces(Platform), _files.InboxView,
             tabs = _files.Read<OpenTab[]>("tabs", []),
             projects = Projects(), _files.ConfigPath, _files.OpenCodeFile, _files.Reviewer.DefaultProfile,
+            agents = ConversationAgents.All.Select(a => new { a.Role, a.Name, a.Good }),
             spellingLanguages = Spelling.Languages, spellingActive = Spelling.Active(Settings.Writing?.Languages), defaults = _files.Defaults, profiles, hasBindings = _files.Reviewer.Bindings is {Length:>0}, sources = personal.Connections, connectionWarning = personal.Warning, Version, Build };
     }
 

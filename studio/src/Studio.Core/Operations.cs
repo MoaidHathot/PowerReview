@@ -28,7 +28,7 @@ public sealed partial class StudioDesk
             case "profile_preview":
                 return Preview(Url(),p.Optional("profile"),p.Optional("previous")).Name;
             case "review_setup":
-                return DescribeProfile(Preview(Url(),p.Optional("profile"),p.Optional("previous")),IsDocument(Url()));
+                return DescribeProfile(Preview(IsDesk(Url()) ? null : Url(),p.Optional("profile"),p.Optional("previous")),IsDocument(Url()) || IsDesk(Url()));
             case "settings":
                 _files.Set(Value<Preferences>(p, "settings"), p.TryGetProperty("defaults", out var defaults) && defaults.ValueKind != JsonValueKind.Null
                     ? Value<Defaults>(p, "defaults") : null);
@@ -138,6 +138,13 @@ public sealed partial class StudioDesk
             case "questions": return Questions(p.TryGetProperty("urls", out var asked) ? Value<string[]>(p, "urls") : []);
             case "conversation": return Conversation(Url(), Topic());
             case "conversation_seen": return SeenConversation(Url(), Topic());
+            case "conversation_working": return Working(Url(), Topic());
+            case "conversation_set": return Arrange(Url(), Topic(), p);
+            case "conversation_branch": return Branch(Url(), Topic(), p.Optional("message"));
+            case "conversation_delete": return DeleteConversation(Url(), Topic());
+            case "conversations": return Conversations(p.Optional("words"));
+            case "attach": return Attach(p.Optional("name") ?? "", p.Optional("path") is { } attached ? await ReadForAttachingAsync(attached, ct) : Convert.FromBase64String(p.Required("data")));
+            case "attachment": return ReadAttachment(Id());
             case "ask":
                 Ask(Url(), p);
                 return Conversation(Url(), Topic());

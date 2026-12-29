@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PowerReview.Harness;
 
@@ -15,15 +16,60 @@ public sealed record ReviewRequest(ReviewTarget Target, string Profile = "defaul
     string? Question = null, Location? Selection = null, string? Overlay = null,
     string? Parent = null, ReplayStage From = ReplayStage.Investigate, bool PlanOnly = false, bool Independent = false,
     string? Agent = null, ConversationTurn[]? Conversation = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? Depth = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Depth = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dialogue? Dialogue = null);
 
-public sealed record ConversationTurn(string Speaker, string Text);
+/// <summary>How a question is asked, and in what company. Reviews have none of this.</summary>
+/// <param name="Mode">explore, investigate or challenge.</param>
+/// <param name="Self">Who answers.</param>
+/// <param name="Team">Who else may be asked. Empty if the user wants this agent alone.</param>
+/// <param name="Memory">What the conversation has established. Its agents keep it, and the user can correct it.</param>
+/// <param name="Shown">What the user put in front of the agent, by name.</param>
+public sealed record Dialogue(string Mode, Participant Self, Participant[] Team, string[]? Memory = null, string[]? Shown = null);
+/// <param name="Focus">What the agent is told about itself.</param>
+/// <param name="Good">What others are told about it.</param>
+public sealed record Participant(string Role, string Name, string Focus, string Good = "");
+
+/// <summary>Something said earlier, and by whom.</summary>
+/// <param name="You">The agent that reads this said it.</param>
+/// <param name="To">Whom the user asked.</param>
+/// <param name="Version">The version of the code it was about.</param>
+/// <param name="Evidence">What it rested on, by name.</param>
+public sealed record ConversationTurn(string Speaker, string Text,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool You = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? To = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? At = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Model = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Version = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Evidence = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Contribution[]? Consulted = null);
+/// <summary>What another agent said when the speaker asked it.</summary>
+public sealed record Contribution(string Speaker, string Task, string Text,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool You = false);
 public sealed record Citation(string Evidence, string Label, string? Locator = null);
 public sealed record ReviewExhibit(string Title, string Kind, string[] Columns, string[][] Rows, string Evidence);
+
+public enum FigureKind { Table, Bar, Line, Scatter }
+public enum FigureBasis { Measured, Estimated, Illustrative }
+/// <summary>Data to look at. The first column has the names or the x values, the others have numbers.</summary>
+/// <param name="Basis">Where the numbers come from. Measured ones name the evidence. Null if they claimed to be measured and weren't.</param>
+/// <param name="Note">How it was calculated, or what to keep in mind.</param>
+public sealed record Figure(string Title, FigureKind Kind, string[] Columns, string[][] Rows, string? Evidence = null, FigureBasis? Basis = null, string? Note = null);
+/// <summary>Something only the user knows or decides.</summary>
+/// <param name="Why">What depends on it.</param>
+public sealed record Inquiry(string Question, string? Why = null, string[]? Options = null);
+/// <summary>What another agent added to an answer.</summary>
+/// <param name="Problem">Why it has nothing to say.</param>
+public sealed record Consultation(string Role, string Name, string Task, string Text, Citation[] Citations, string? Problem = null, Figure[]? Exhibits = null, double Seconds = 0);
 /// <param name="AlsoRead">What the agents looked at without citing it.</param>
-public sealed record ConversationAnswer(string Text, string? ProposedBody, Citation[] Citations, ReviewExhibit[] Exhibits, string[] Contributors,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Citation[]? AlsoRead = null);
+/// <param name="Memory">What the conversation has established by now, or null if this answer changed nothing about it.</param>
+public sealed record ConversationAnswer(string Text, string? ProposedBody, Citation[] Citations, Figure[] Exhibits, string[] Contributors,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Citation[]? AlsoRead = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Consultation[]? Team = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Inquiry? Inquiry = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Memory = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Title = null);
 
 // Resource and aspect have module-defined meanings. Ranges, when present, are 1-based and inclusive.
 public sealed record Location(string Resource, int? Start = null, int? End = null, string? Aspect = null);
@@ -72,7 +118,11 @@ public sealed record Budget(int MaxAgents = 256, int Parallelism = 3, int MaxToo
 public sealed record AgentSettings(string Runtime = "copilot", string Model = "gpt-6.3-astra", string? Effort = null,
     string? Instructions = null, string[]? Tools = null, string[]? DelegateTo = null);
 public sealed record HarnessOptions(string Reviewer, Budget Budget, Dictionary<string, AgentSettings> Agents,
-    string ConfigurationId, int Retries = 1, bool ImplicitBudget = false);
+    string ConfigurationId, int Retries = 1, bool ImplicitBudget = false)
+{
+    /// <summary>Pictures that belong to a question. They go to the agent and aren't kept with the run.</summary>
+    public AgentImage[] Images { get; init; } = [];
+}
 
 public interface IReviewModule
 {
@@ -118,9 +168,20 @@ public sealed record AgentAssignment(string Id, string Role, AgentSettings Setti
 {
     // The harness starts the per-attempt clock only after it acquires a slot.
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(Budget.DefaultAgentSeconds);
+    /// <summary>Who the agent is, if its role doesn't say it well enough.</summary>
+    public string? Persona { get; init; }
+    public AgentImage[] Images { get; init; } = [];
 }
+/// <param name="Data">The picture itself, in Base64.</param>
+public sealed record AgentImage(string Name, string MimeType, string Data);
 public sealed record AgentResponse(string Content, long InputTokens = 0, long OutputTokens = 0);
-public sealed record AgentResult<T>(T Value, string[] Evidence, bool Private);
+public sealed record AgentResult<T>(T Value, string[] Evidence, bool Private)
+{
+    /// <summary>The agent had to start again without tools. Whatever it learned from them before is lost to it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool WithoutTools { get; init; }
+}
+/// <summary>What a conversation gives an agent beyond its input. Its colleagues answer through tools, and need a place to work meanwhile.</summary>
+public sealed record Company(string? Persona = null, AgentTool[]? Colleagues = null, AgentImage[]? Images = null);
 
 public interface IAgentRuntime
 {

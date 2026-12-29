@@ -338,6 +338,7 @@ python tests/studio_changes.py
 python tests/studio_policy.py --browser
 python tests/studio_triage.py
 python tests/studio_questions.py --browser
+python tests/studio_conversations.py --browser
 python tests/studio_writing.py --browser
 pwsh -NoProfile -File tests/studio_publish.ps1
 pwsh -File studio/Publish.ps1 -SmokeTest

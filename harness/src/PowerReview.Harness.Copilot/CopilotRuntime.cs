@@ -79,7 +79,7 @@ public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns 
             SystemMessage = new()
             {
                 Mode = SystemMessageMode.Replace,
-                Content = $"You are a PowerReviewer {assignment.Role}.\n{assignment.Instructions}\n{settings.Instructions}\n" +
+                Content = $"You are {assignment.Persona ?? "a PowerReviewer " + assignment.Role}.\n{assignment.Instructions}\n{settings.Instructions}\n" +
                     "Use only the supplied review capabilities. If the provided evidence suffices answer directly. " +
                     $"Use at most {Math.Max(1L, (long)maxToolTurns - 2)} tool turns. Do not repeat unsuccessful calls. " +
                     "Return a single JSON object conforming to this schema, without fences or extra text:\n" + assignment.OutputSchema
@@ -93,7 +93,10 @@ public sealed class CopilotRuntime(string? executable = null, uint maxToolTurns 
         });
         try
         {
-            var response = await session.SendAndWaitAsync(new MessageOptions { Prompt = assignment.Input }, assignment.Timeout, ct);
+            var message = new MessageOptions { Prompt = assignment.Input };
+            if (assignment.Images.Length > 0)
+                message.Attachments = [.. assignment.Images.Select(image => new AttachmentBlob { Data = image.Data, MimeType = image.MimeType, DisplayName = image.Name })];
+            var response = await session.SendAndWaitAsync(message, assignment.Timeout, ct);
             return new(response?.Data.Content ?? "", inputTokens, outputTokens);
         }
         catch (InvalidOperationException e) when (e.Message.Contains("Reached maxToolTurns", StringComparison.Ordinal))

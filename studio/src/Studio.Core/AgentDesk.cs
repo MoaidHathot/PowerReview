@@ -40,7 +40,7 @@ public sealed partial class StudioDesk
         var legacy = legacyPlanning || legacyDefaults;
         var profile = legacy ? cfg.Resolve(request.Profile) : _api.SettingsFor(request).Profile;
         if (!legacy) profile = ReviewPolicy.Compose(profile with { Budget=Limits(profile,item) },Platform,cfg.Services,
-            item.Depth ?? request.Depth, item.AllowCsharp!=false, request.Target.Module=="article", Settings.LocalExperiments!=false);
+            item.Depth ?? request.Depth, item.AllowCsharp!=false, request.Target.Module!="pr", Settings.LocalExperiments!=false);
         if (legacy && Settings.LocalExperiments==false && profile.Experiments is { } recipes &&
             (recipes.Runner is "local" or "trusted-local" || recipes.Runner==null && recipes.Image==null)) profile = profile with { Experiments=null };
         var agents = new Dictionary<string, AgentSettings>(profile.Agents ?? []);
@@ -82,14 +82,14 @@ public sealed partial class StudioDesk
     }
 
     private ReviewerHost Host(ReviewRequest request, ReviewerProfile profile, Action<string>? progress = null, bool legacyPlanning = false,
-        Action<ReviewEvent>? watch = null)
+        Action<ReviewEvent>? watch = null, Reference[]? attached = null, AgentImage[]? images = null)
     {
         return new(Platform, _api.Store, profile, request, hooks: [e =>
         {
             watch?.Invoke(e);
             if (e.Kind == "connection_issue") progress?.Invoke("warning:" + e.Step);
             if (e.Kind is "agent" or "planned" or "experiment" or "recovering" or "retry_without_tools") progress?.Invoke(e.Step);
-        }], openCodeConfig: _files.Reviewer.OpenCodeConfig, legacyPlanning: legacyPlanning, timeouts: _files.Reviewer.Services);
+        }], openCodeConfig: _files.Reviewer.OpenCodeConfig, legacyPlanning: legacyPlanning, timeouts: _files.Reviewer.Services, attached: attached, images: images);
     }
 
     private async Task<ReviewReport> ExecuteAsync(QueueItem job, Action<string> started, Action<string> progress, CancellationToken ct)

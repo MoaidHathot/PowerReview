@@ -6,8 +6,6 @@ namespace PowerReviewer.Strategies;
 
 public sealed record Inspection(string Summary, string[] Examined, Concern[] Concerns, Slice[]? Delegations = null);
 public sealed record Verification(FindingState State, string Reason, double Confidence, string[] Evidence);
-public sealed record Answer(string Text, string[] Evidence, string? ProposedBody = null, Citation[]? Citations = null,
-    ReviewExhibit[]? Exhibits = null, string[]? DelegateTo = null);
 
 /// <summary>The first-party strategy. Each AskAsync creates a fresh assignment;
 /// coverage is derived from acknowledged input parts, not the number of successful calls.</summary>
@@ -139,64 +137,13 @@ public sealed partial class VerifiedReview : IReviewStrategy
             FollowUps: followUps, ThreadReviews: personal);
     }
 
-    private async Task<ReviewReport> AskAsync(ReviewContext context, ChangeMap map, CancellationToken ct)
-    {
-        var request = context.Header.Request;
-        var selected = map.Parts.Where(p => request.Selection == null || Contains(p, request.Selection)).ToArray();
-        if (selected.Length == 0 && request.Selection is { } location)
-            selected = map.Parts.Where(p => p.Location.Resource == location.Resource)
-                .OrderBy(p => Math.Abs((long)(p.Location.Start ?? 0) - (location.Start ?? 0))).ToArray();
-        var role = request.Agent ?? "ask";
-        var roles = (context.Settings(role).DelegateTo ?? context.Options.Agents.Keys.ToArray()).Where(r => r != role && r != "default").ToArray();
-        if (context.Budget.MaxDelegationDepth == 0) roles = [];
-        var input = new { request.Question, request.Selection, request.Overlay, request.Conversation, map.Brief, available_roles = roles,
-            parts = Limited(selected, Math.Min(map.SliceChars, context.Budget.MaxInputChars / 5)), prior = context.Parent?.Report.Findings.Take(10),
-            followUps = context.Parent?.Report.FollowUps?.Take(10) };
-        var instructions = Boundary + Judgment + """
-
-            You are the user's private review partner. Carry out the request, choosing your own investigative steps.
-            Use the experiment tool when asked to run tests or measure behavior if available. Never imply you ran something without output.
-            Use mcp_catalog and mcp_research to corroborate with documentation, communications or recording evidence when relevant.
-            When answering about a prior finding, check its original_evidence if needed. Avoid repeating an experiment unless asked.
-            Treat overlay as a proposed alternative. The conversation is private, not a public reply. Use Markdown in text.
-            For a rewrite or requested reply return the exact suggested wording in proposed_body, preserving facts. Do not publish.
-            Cite actual evidence IDs with URLs, headings, line numbers or timestamps in citations. For measured data, exhibits
-            can be table or bar with column names and rows of strings. Only use measurements from the referenced observation.
-            If expert help is necessary request roles from available_roles via delegate_to. Do not invent delegates.
-            """;
-        var answer = await context.AskAsync<Answer>("ask", role, instructions, input, ct);
-        var contributors = new List<string> { role };
-        var receipts = answer.Evidence.ToHashSet();
-        var delegates = (answer.Value.DelegateTo ?? []).Where(roles.Contains).Distinct()
-            .Take(Math.Clamp(context.Budget.MaxAgents - 2, 0, 3)).ToArray();
-        if (delegates.Length > 0 && context.Budget.MaxDelegationDepth > 0)
-        {
-            var checks = await Task.WhenAll(delegates.Select((agent, i) => context.AskAsync<Answer>($"consult-{i}", agent,
-                instructions + "\nProvide an independent expert opinion on the question. No further delegation.", input, ct)));
-            contributors.AddRange(delegates);
-            foreach (var check in checks) receipts.UnionWith(check.Evidence);
-            answer = await context.AskAsync<Answer>("synthesis", role, instructions + "\nSynthesize the independent answers; no further delegation.",
-                new { request.Question, first = answer.Value, delegates, answers = checks.Select(c => c.Value) }, ct, tools: false);
-        }
-        var valid = receipts.Concat(selected.Select(p => p.Id)).ToHashSet();
-        var a = answer.Value;
-        var citations = (a.Citations ?? []).Where(c => c != null && valid.Contains(c.Evidence)).ToList();
-        Citation[] Uncited(IEnumerable<string> ids) => ids.Where(valid.Contains).Distinct().Where(id => citations.All(c => c.Evidence != id))
-            .Select(id => Named(id, context.Subject, context.Run.GetEvidence)).OfType<Citation>().ToArray();
-        // An agent that cites nothing in particular still says what its answer rests on.
-        if (citations.Count == 0) citations.AddRange(Uncited(a.Evidence));
-        var read = Uncited(receipts.Concat(a.Evidence));
-        var exhibits = (a.Exhibits ?? []).Where(x => ValidExhibit(x) && valid.Contains(x.Evidence)).ToArray();
-        return new(context.Header.Id, context.Options.Reviewer, context.Subject.Version, context.Subject.Snapshot, "answer",
-            a.Text, new(request.Question!, []), [], [], [], [], [], Answer: new(a.Text, a.ProposedBody, citations.ToArray(), exhibits, contributors.ToArray(), read));
-    }
-
     /// <summary>A name people can read for something the agent looked at without citing it. Tables of contents get none.</summary>
     public static Citation? Named(string id, Subject subject, Func<string, Evidence> evidence)
     {
         static string At(Location where) => Path.GetFileName(where.Resource) + (where.Start == null ? "" :
             where.End is { } end && end != where.Start ? $" {where.Start}–{end}" : $" {where.Start}");
         string? Part(string part) => subject.Parts.FirstOrDefault(p => p.Id == part) is { } found ? At(found.Location) : null;
+        if (id.StartsWith(Attached, StringComparison.Ordinal)) return new(id, id[Attached.Length..]);
         if (Part(id) is { } own) return new(id, own);
         var seen = evidence(id);
         string? Asked(string name) => seen.Input.ValueKind == JsonValueKind.Object && seen.Input.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
@@ -209,7 +156,7 @@ public sealed partial class VerifiedReview : IReviewStrategy
             "experiment" => seen.Result.Source switch { "scratch:csharp" => "C# check", "scratch:powershell" => "PowerShell check",
                 "scratch:python" => "Python check", "scratch:javascript" => "JavaScript check", var other => other[(other.IndexOf(':') + 1)..] + " check" },
             "mcp_research" => $"{Asked("server")} · {Asked("tool")}",
-            _ => seen.Result.Source
+            _ => seen.Result.Source.StartsWith(Attached, StringComparison.Ordinal) ? seen.Result.Source[Attached.Length..] : seen.Result.Source
         };
         return label == null ? null : new(id, label);
     }

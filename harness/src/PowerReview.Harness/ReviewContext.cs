@@ -154,18 +154,19 @@ public sealed class ReviewContext : IDisposable
     /// assignment gives way with a <see cref="ReviewLimitException"/> instead of using it.</param>
     public Task<AgentResult<T>> AskAsync<T>(string id, string role, string instructions, object input,
         CancellationToken ct, bool tools = true, Func<T, bool>? validate = null, int? toolLimit = null,
-        int reserveAgents = 0, int reserveTools = 0, double reserveTime = 0)
+        int reserveAgents = 0, int reserveTools = 0, double reserveTime = 0, Company? company = null)
     {
         var settings = Settings(role);
         if (!_runtimes.TryGetValue(settings.Runtime, out var runtime))
             throw new InvalidOperationException($"Unknown runtime '{settings.Runtime}' for {role}.");
         string schema = ReviewJson.Schema<T>();
-        string payload = ReviewJson.Write(input);
+        string payload = company == null ? ReviewJson.Write(input) : ReviewJson.WriteReadable(input);
         if (payload.Length + instructions.Length + schema.Length > Budget.MaxInputChars)
             throw new ReviewLimitException($"Input limit: {payload.Length + instructions.Length + schema.Length} characters for '{id}', maximum {Budget.MaxInputChars}.");
         return CheckpointAsync(id, new { role, instructions, payload, schema, settings, tools }, async token =>
         {
             await _parallel.WaitAsync(token);
+            var seat = new Seat(_parallel);
             try
             {
                 int used = 0;
@@ -213,22 +214,27 @@ public sealed class ReviewContext : IDisposable
                             }
                             reads[evidence.Id] = evidence.Result.Private;
                             var result = evidence.Result;
-                            return ReviewJson.Write(new { evidence.Id, result = result with
-                            { Assets = result.Assets?.Select(a => a with { Data = null }).ToArray() } });
+                            var told = new { evidence.Id, result = result with { Assets = result.Assets?.Select(a => a with { Data = null }).ToArray() } };
+                            return company == null ? ReviewJson.Write(told) : ReviewJson.WriteReadable(told);
                         })).ToArray() : [];
+                    // Asking a colleague is no observation. It has its own record, and its own calls count.
+                    if (tools && !inputOnly && company?.Colleagues is { } colleagues)
+                        available = [.. available, .. colleagues.Select(c => new AgentTool(c.Name, c.Description, (args, callToken) =>
+                            seat.LendAsync(() => c.Call(args, callToken), timeout.Token)))];
                     var prompt = instructions + repair;
                     if (inputOnly) prompt += "\nThe previous attempt timed out. Use only the supplied input. Explicitly report missing evidence, " +
                         "do not count unexamined parts or confirm claims requiring external verification.";
                     if (available.Length > 0) prompt += $"\nYou have up to {remaining} individual tool calls, including parallel calls. Use the supplied inputs first.";
                     try
                     {
-                        var assignment = new AgentAssignment(id, role, settings, prompt, payload, schema, available) { Timeout = attemptLimit };
+                        var assignment = new AgentAssignment(id, role, settings, prompt, payload, schema, available)
+                            { Timeout = attemptLimit, Persona = company?.Persona, Images = company?.Images ?? [] };
                         var answer = await runtime.ExecuteAsync(assignment, timeout.Token);
                         Emit("response", id, answer.InputTokens, answer.OutputTokens);
                         var value = ReviewJson.ReadReply<T>(answer.Content);
                         if (validate != null && !validate(value)) throw new JsonException("Invalid assignment result.");
                         if (inputOnly) Emit("recovered_without_tools", id);
-                        return new AgentResult<T>(value, reads.Keys.Order().ToArray(), reads.Values.Any(v => v));
+                        return new AgentResult<T>(value, reads.Keys.Order().ToArray(), reads.Values.Any(v => v)) { WithoutTools = inputOnly };
                     }
                     catch (JsonException e) when (attempt >= Options.Retries) { throw new AgentOutputException($"Invalid JSON result from '{id}'.", e); }
                     catch (Exception e) when (!token.IsCancellationRequested && givesWay && timeout.IsCancellationRequested &&
@@ -257,8 +263,64 @@ public sealed class ReviewContext : IDisposable
                     }
                 }
             }
-            finally { _parallel.Release(); }
+            finally { await seat.DisposeAsync(); }
         }, ct);
+    }
+
+    /// <summary>The place an agent works at. While it waits for colleagues they can have it, so one place is enough for all of
+    /// them. Otherwise an agent would wait for somebody who waits for its place.</summary>
+    private sealed class Seat(SemaphoreSlim places) : IAsyncDisposable
+    {
+        private readonly SemaphoreSlim _door = new(1);
+        private readonly CancellationTokenSource _gone = new();
+        private int _waiting;
+        private bool _taken = true;
+
+        public async Task<string> LendAsync(Func<Task<string>> work, CancellationToken ct)
+        {
+            await _door.WaitAsync(ct);
+            try
+            {
+                if (_waiting++ == 0 && _taken)
+                {
+                    _taken = false;
+                    places.Release();
+                }
+            }
+            finally { _door.Release(); }
+            bool patient = true;
+            try { return await work(); }
+            // Whoever gave up waiting goes on right away, and gets a place as soon as there is one.
+            catch (OperationCanceledException) { patient = false; throw; }
+            finally
+            {
+                var back = ReturnAsync();
+                if (patient) await back;
+            }
+        }
+
+        private async Task ReturnAsync()
+        {
+            await _door.WaitAsync();
+            try
+            {
+                if (--_waiting > 0 || _taken) return;
+                await places.WaitAsync(_gone.Token);
+                _taken = true;
+            }
+            // It has left. Nobody needs the place any more.
+            catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException) { }
+            finally { _door.Release(); }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _gone.Cancel();
+            await _door.WaitAsync();
+            if (_taken) places.Release();
+            _taken = false;
+            _door.Release();
+        }
     }
 
     public async Task<Evidence> ObserveAsync(string role, string name, JsonElement input, CancellationToken ct, string? assignment = null, int reserveTools = 0)
@@ -275,9 +337,18 @@ public sealed class ReviewContext : IDisposable
             return Run.Has("evidence/" + id) ? Run.GetEvidence(id) :
                 throw new ReviewLimitException($"Tool call limit reached ({Budget.MaxTools} total, {reserveTools} reserved for later stages).");
         Emit("tool", name);
-        if (Run.Has("evidence/" + id)) return Run.GetEvidence(id);
+        // Somebody is watching a conversation, and wants to know which of its agents is doing what.
+        bool watched = Header.Request.Dialogue != null;
+        var who = assignment ?? role;
+        if (watched) Emit("using", $"{who}\t{name}");
+        Evidence Seen(Evidence evidence)
+        {
+            if (watched) Emit("used", $"{who}\t{evidence.Id}");
+            return evidence;
+        }
+        if (Run.Has("evidence/" + id)) return Seen(Run.GetEvidence(id));
         var task = _pending.GetOrAdd(id, _ => new(() => CaptureAsync(id, tool, input.Clone(), assignment ?? role, ct)));
-        try { return await task.Value.WaitAsync(ct); }
+        try { return Seen(await task.Value.WaitAsync(ct)); }
         finally
         {
             if (task.IsValueCreated && task.Value.IsCompleted) _pending.TryRemove(new(id, task));

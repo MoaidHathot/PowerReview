@@ -22,29 +22,32 @@ public sealed class ProcessRuntime(string executable, string[] arguments) : IAge
         var errors = ReadErrorsAsync();
         try
         {
-            await SendAsync(new
+            var message = new Dictionary<string, object?>
             {
-                assignment.Id, assignment.Role, assignment.Settings, assignment.Instructions,
-                input = ReviewJson.Read<JsonElement>(assignment.Input), output_schema = ReviewJson.Read<JsonElement>(assignment.OutputSchema),
-                tools = assignment.Tools.Select(t => new { t.Name, t.Description })
-            });
+                ["id"] = assignment.Id, ["role"] = assignment.Role, ["settings"] = assignment.Settings, ["instructions"] = assignment.Instructions,
+                ["input"] = ReviewJson.Read<JsonElement>(assignment.Input), ["output_schema"] = ReviewJson.Read<JsonElement>(assignment.OutputSchema),
+                ["tools"] = assignment.Tools.Select(t => new { t.Name, t.Description })
+            };
+            if (assignment.Persona != null) message["persona"] = assignment.Persona;
+            if (assignment.Images.Length > 0) message["images"] = assignment.Images;
+            await SendAsync(message);
             for (int turn = 0; turn < 256; turn++)
             {
                 var line = await process.StandardOutput.ReadLineAsync(ct) ?? throw new IOException("Agent closed without a result." + await LastWordsAsync());
                 if (line.Length > 2000000) throw new InvalidDataException("Agent response is too large.");
                 using var json = JsonDocument.Parse(line);
-                var message = json.RootElement;
-                if (message.TryGetProperty("result", out var answer))
+                var reply = json.RootElement;
+                if (reply.TryGetProperty("result", out var answer))
                 {
                     process.StandardInput.Close();
                     await process.WaitForExitAsync(ct);
                     if (process.ExitCode != 0) throw new IOException($"Agent exited with code {process.ExitCode}." + await LastWordsAsync());
-                    return new(answer.GetRawText(), message.TryGetProperty("input_tokens", out var i) ? i.GetInt64() : 0,
-                        message.TryGetProperty("output_tokens", out var o) ? o.GetInt64() : 0);
+                    return new(answer.GetRawText(), reply.TryGetProperty("input_tokens", out var i) ? i.GetInt64() : 0,
+                        reply.TryGetProperty("output_tokens", out var o) ? o.GetInt64() : 0);
                 }
-                var tool = assignment.Tools.SingleOrDefault(t => t.Name == message.Required("tool"));
+                var tool = assignment.Tools.SingleOrDefault(t => t.Name == reply.Required("tool"));
                 if (tool == null) throw new InvalidOperationException("Agent requested an unavailable capability.");
-                try { await SendAsync(new { evidence = ReviewJson.Read<JsonElement>(await tool.Call(message.GetProperty("arguments"), ct)) }); }
+                try { await SendAsync(new { evidence = ReviewJson.Read<JsonElement>(await tool.Call(reply.GetProperty("arguments"), ct)) }); }
                 catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
                 {
                     await SendAsync(new { error = e.GetType().Name });

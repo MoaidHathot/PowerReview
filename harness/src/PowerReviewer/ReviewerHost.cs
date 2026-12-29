@@ -81,7 +81,7 @@ public sealed class ReviewerHost : IAsyncDisposable
 
     public ReviewerHost(PowerReviewConfig platform, RunStore store, ReviewerProfile profile, ReviewRequest request,
         bool interactiveAgent = false, IEnumerable<Action<ReviewEvent>>? hooks = null, string? openCodeConfig = null,
-        bool legacyPlanning = false, ServiceTimeouts? timeouts = null)
+        bool legacyPlanning = false, ServiceTimeouts? timeouts = null, IEnumerable<Reference>? attached = null, AgentImage[]? images = null)
     {
         var services = timeouts ?? ServiceTimeouts.Default;
         services.Validate();
@@ -96,6 +96,7 @@ public sealed class ReviewerHost : IAsyncDisposable
                 providers.Add(Pr);
                 break;
             case "article": module = new ArticleModule(_http); break;
+            case "chat": module = new ChatModule(); break;
             default: throw new ArgumentException("Unknown module.");
         }
         if (!interactiveAgent && profile.Experiments is { } experiments)
@@ -120,8 +121,8 @@ public sealed class ReviewerHost : IAsyncDisposable
         (_copilot, var runtimes) = Runtimes(profile, services);
         var fingerprint = ConfigurationId(profile, interactiveAgent);
         var options = new HarnessOptions(profile.Reviewer ?? $"PowerReviewer/{request.Profile}", profile.Budget ?? new(),
-            profile.Agents ?? [], fingerprint, profile.Retries, ImplicitBudget: profile.Budget == null);
-        Harness = new(store, options, [new WithReferences(module, profile.References ?? [])], new VerifiedReview(profile.Strategy, legacyPlanning: legacyPlanning),
+            profile.Agents ?? [], fingerprint, profile.Retries, ImplicitBudget: profile.Budget == null) { Images = images ?? [] };
+        Harness = new(store, options, [new WithReferences(module, profile.References ?? [], attached)], new VerifiedReview(profile.Strategy, legacyPlanning: legacyPlanning),
             runtimes, providers, Pr, hooks);
     }
 

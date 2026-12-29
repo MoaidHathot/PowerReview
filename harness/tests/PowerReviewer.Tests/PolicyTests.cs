@@ -83,7 +83,9 @@ public sealed class PolicyTests : IDisposable
         // Finished steps are found by their exact question, and this is part of it. When it changes, every interrupted
         // review starts over. Only do that on purpose.
         string[] shapes = [ReviewJson.Schema<ReviewPlan>(), ReviewJson.Schema<Inspection>(), ReviewJson.Schema<Verification>(), ReviewJson.Schema<Links>(),
-            ReviewJson.Schema<FollowUpChecks>(), ReviewJson.Schema<ThreadChecks>(), ReviewJson.Schema<CitationRepairs>(), ReviewJson.Schema<Prose>(), ReviewJson.Schema<Fidelity>(), ReviewJson.Schema<Answer>()];
+            ReviewJson.Schema<FollowUpChecks>(), ReviewJson.Schema<ThreadChecks>(), ReviewJson.Schema<CitationRepairs>(), ReviewJson.Schema<Prose>(), ReviewJson.Schema<Fidelity>(), ReviewJson.Schema<AnswerUntil013>()];
         Assert.Equal("b660105e6d3f5291b6ac63c51269789a77258db2c85f9db10feaf0ff4782c85d", ReviewJson.Hash(shapes));
     }
+    // Conversations aren't resumed, so their format can change. It was part of this hash until 0.13, and stands in here for what it was then.
+    private sealed record AnswerUntil013(string Text, string[] Evidence, string? ProposedBody = null, Citation[]? Citations = null, ReviewExhibit[]? Exhibits = null, string[]? DelegateTo = null);
 }

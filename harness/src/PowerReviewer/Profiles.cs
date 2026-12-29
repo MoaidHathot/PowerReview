@@ -160,7 +160,15 @@ public sealed record ReviewerConfig(Dictionary<string, ReviewerProfile>? Profile
     }
 }
 
-internal sealed class WithReferences(IReviewModule module, ReferenceFile[] files) : IReviewModule
+/// <summary>A conversation about anything. There is nothing to review, only what the user brings along.</summary>
+internal sealed class ChatModule : IReviewModule
+{
+    public string Name => "chat";
+    public Task<Subject> CaptureAsync(ReviewTarget target, CancellationToken ct) => Task.FromResult(new Subject("chat", target.Snapshot ?? "chat", "Conversation",
+        "A conversation about anything. No pull request and no repository is attached.", [], [], new() { ["kind"] = "chat" }));
+}
+
+internal sealed class WithReferences(IReviewModule module, ReferenceFile[] files, IEnumerable<Reference>? attached = null) : IReviewModule
 {
     public string Name => module.Name;
     public async Task<Subject> CaptureAsync(ReviewTarget target, CancellationToken ct)
@@ -171,6 +179,13 @@ internal sealed class WithReferences(IReviewModule module, ReferenceFile[] files
         {
             if (new FileInfo(file.Path).Length > 1_000_000) throw new InvalidDataException("Reference too large: " + file.Name);
             all.Add(new(file.Name, "user:" + file.Name, await File.ReadAllTextAsync(file.Path, ct), file.Private));
+        }
+        // They are found by name, and two files can share one.
+        foreach (var item in attached ?? [])
+        {
+            var name = item.Name;
+            for (int n = 2; all.Any(r => r.Name == name); n++) name = $"{item.Name} ({n})";
+            all.Add(item with { Name = name, Source = VerifiedReview.Attached + name });
         }
         return subject with { References = all.ToArray() };
     }

@@ -8,7 +8,7 @@ public sealed record Defaults(string? Workspace = null, string[]? Projects = nul
     Dictionary<string, string>? Repositories = null, string? Theme = null, InboxRepositories? InboxRepositories = null,
     int? DiscussionSeconds = null, int? MetadataSeconds = null, CommentLayout? CommentLayout = null, bool? CurrentFileOnly = null,
     bool? ContinuousChanges = null, bool? LocalExperiments = null, InboxView? InboxView = null, CommentSort? CommentSort = null,
-    int? QuestionConcurrency = null, Writing? Writing = null);
+    int? QuestionConcurrency = null, Writing? Writing = null, ConversationDefaults? Conversations = null);
 public enum CommentLayout { Mixed, Sidebar, Inline, Floating, Markers }
 public enum CommentSort { Relevance, Severity, Place, Newest }
 
@@ -21,7 +21,16 @@ public sealed record InboxView(string Group = "repository", string Sort = "atten
 }
 public sealed record Preferences(string[] Projects, int Concurrency, int RefreshMinutes, string[] Connections, string Theme,
     InboxRepositories? InboxRepositories = null, int? DiscussionSeconds = null, int? MetadataSeconds = null, bool? LocalExperiments = null,
-    int? QuestionConcurrency = null, Writing? Writing = null);
+    int? QuestionConcurrency = null, Writing? Writing = null, ConversationDefaults? Conversations = null);
+
+/// <summary>How conversations with agents start. What is changed in one of them stays there.</summary>
+/// <param name="Layout">Where they open: docked beside the code, floating over it, or expanded over the whole review.</param>
+/// <param name="Team">Whoever answers may ask other agents.</param>
+/// <param name="Model">The model that answers. Without one, the model of the review profile.</param>
+public sealed record ConversationDefaults(string Layout = "docked", bool Team = true, string? Model = null, string? Effort = null)
+{
+    public ConversationDefaults Validated() => Layout is "docked" or "floating" or "expanded" ? this : throw new ArgumentException("Conversations open docked, floating or expanded.");
+}
 
 /// <summary>How Studio helps while somebody writes a comment.</summary>
 /// <param name="ApproveOnSave">What you save is ready to submit. Submitting stays a step of its own.</param>
@@ -88,8 +97,20 @@ public sealed class InboxRepositories
 public sealed record OpenTab(string Url, string Title, int? Number = null);
 public sealed record Visit(string? Source, int? Iteration, string At, bool Saved = false);
 public sealed record Document(string Address, string Path, string Title, string Version, string Updated);
+/// <summary>Something said in a conversation, and everything needed to understand later why it was said.</summary>
+/// <param name="Speaker">"You", or the name of an agent.</param>
+/// <param name="Role">Which agent it is. Names can change.</param>
+/// <param name="To">Whom you asked: an agent's role, or auto.</param>
+/// <param name="Mode">explore, investigate or challenge.</param>
+/// <param name="Shown">What the agent could see, by name.</param>
+/// <param name="Reply">The answer whose question to you this answers.</param>
+/// <param name="Resolved">What became of an agent's question to you: answered or dismissed.</param>
 public sealed record Message(string Id, string Speaker, string Text, DateTimeOffset At, string? Run = null,
-    ConversationAnswer? Answer = null, string? Source = null, Trial[]? Trials = null, bool CsharpRequested = false, string? Error = null);
+    ConversationAnswer? Answer = null, string? Source = null, Trial[]? Trials = null, bool CsharpRequested = false, string? Error = null,
+    string? Role = null, string? To = null, string? Mode = null, string[]? Shown = null, Attachment[]? Attachments = null, string? Model = null, string? Effort = null,
+    string? Version = null, double? Seconds = null, string? Reply = null, string? Resolved = null);
+/// <param name="Id">The hash of its content. The same picture is stored once, however often it is attached.</param>
+public sealed record Attachment(string Id, string Name, string Mime, long Size);
 /// <param name="Problem">Why the program never answered, or empty when it did. Null in conversations from before this was noted.</param>
 public sealed record Trial(string Evidence, string Recipe, bool? Succeeded, string? Problem = null);
 
@@ -157,7 +178,7 @@ public sealed class StudioFiles
         if (questions is < 1 or > 8) throw new ArgumentException("Choose 1–8 questions to answer at once.");
         return value with { InboxRepositories = value.InboxRepositories ?? Defaults.InboxRepositories ?? new(),
             DiscussionSeconds = discussion, MetadataSeconds = metadata, QuestionConcurrency = questions, LocalExperiments = value.LocalExperiments ?? Defaults.LocalExperiments ?? true,
-            Writing = (value.Writing ?? Defaults.Writing ?? new()).Validated() };
+            Writing = (value.Writing ?? Defaults.Writing ?? new()).Validated(), Conversations = (value.Conversations ?? Defaults.Conversations ?? new()).Validated() };
     }
 
     public Preferences Set(Preferences settings, Defaults? defaults = null)
@@ -172,11 +193,13 @@ public sealed class StudioFiles
                 LocalExperiments = settings.LocalExperiments ?? Settings.LocalExperiments,
                 DiscussionSeconds = settings.DiscussionSeconds ?? Settings.DiscussionSeconds,
                 MetadataSeconds = settings.MetadataSeconds ?? Settings.MetadataSeconds,
-                QuestionConcurrency = settings.QuestionConcurrency ?? Settings.QuestionConcurrency, Writing = settings.Writing ?? Settings.Writing });
+                QuestionConcurrency = settings.QuestionConcurrency ?? Settings.QuestionConcurrency, Writing = settings.Writing ?? Settings.Writing,
+                Conversations = settings.Conversations ?? Settings.Conversations });
             if (defaults != null) SaveConfig(defaults with { Projects = settings.Projects, Concurrency = settings.Concurrency,
                 RefreshMinutes = settings.RefreshMinutes, Connections = settings.Connections, Theme = settings.Theme,
                 InboxRepositories = settings.InboxRepositories, DiscussionSeconds = settings.DiscussionSeconds, MetadataSeconds = settings.MetadataSeconds,
-                LocalExperiments = settings.LocalExperiments, QuestionConcurrency = settings.QuestionConcurrency, Writing = settings.Writing, InboxView = InboxView with { Collapsed = null } });
+                LocalExperiments = settings.LocalExperiments, QuestionConcurrency = settings.QuestionConcurrency, Writing = settings.Writing,
+                Conversations = settings.Conversations, InboxView = InboxView with { Collapsed = null } });
             Write("preferences", settings);
             return Settings = settings;
         }
@@ -311,6 +334,9 @@ public sealed class StudioFiles
             File.Delete(FilePath("notes-" + ReviewJson.Hash(url)));
             File.Delete(FilePath(LayoutKey(url)));
             foreach (var file in Directory.EnumerateFiles(DirectoryPath, ChatPrefix(url) + "*.json")) File.Delete(file);
+            if (File.Exists(FilePath("unsent")))
+                Change<Dictionary<string, string>>("unsent", [], unsent =>
+                { foreach (var key in unsent.Keys.Where(k => k.StartsWith(ChatPrefix(url), StringComparison.Ordinal)).ToArray()) unsent.Remove(key); });
             if (File.Exists(FilePath("conversations")))
                 Change<Dictionary<string, Talk>>("conversations", [], talks =>
                 {
@@ -323,4 +349,39 @@ public sealed class StudioFiles
     public List<Message> Conversation(string url, string topic) => Read<List<Message>>(ChatKey(url, topic), []);
     internal bool HasConversations(string url) => Directory.EnumerateFiles(DirectoryPath, ChatPrefix(url) + "*.json").Any();
     public void Converse(string url, string topic, Action<List<Message>> change) => Change<List<Message>>(ChatKey(url, topic), [], change);
+
+    // Beside its conversation, so both go together.
+    private static string MemoryKey(string url, string topic) => ChatKey(url, topic) + "-memory";
+    internal string[] Memory(string url, string topic) => Read<string[]>(MemoryKey(url, topic), []);
+    internal void Remember(string url, string topic, string[] points)
+    {
+        if (points.Length > 0) Write(MemoryKey(url, topic), points);
+        else Remove(MemoryKey(url, topic));
+    }
+    /// <summary>What somebody typed and didn't send. It outlives the window.</summary>
+    internal string? Unsent(string url, string topic) => Read<Dictionary<string, string>>("unsent", []).GetValueOrDefault(ChatKey(url, topic));
+    internal void KeepUnsent(string url, string topic, string text)
+    {
+        lock (_gate)
+        {
+            if (string.IsNullOrWhiteSpace(text) && Unsent(url, topic) == null) return;
+            Change<Dictionary<string, string>>("unsent", [], unsent =>
+            {
+                if (string.IsNullOrWhiteSpace(text)) unsent.Remove(ChatKey(url, topic));
+                else unsent[ChatKey(url, topic)] = text.Length > 40000 ? text[..40000] : text;
+            });
+        }
+    }
+    internal void ForgetConversation(string url, string topic)
+    {
+        lock (_gate)
+        {
+            Remove(ChatKey(url, topic));
+            Remove(MemoryKey(url, topic));
+            KeepUnsent(url, topic, "");
+            Change<Dictionary<string, Talk>>("conversations", [], talks => talks.Remove(ChatKey(url, topic)));
+        }
+    }
+    /// <summary>The files of all conversations, for searching in them and for finding what they still use.</summary>
+    internal IEnumerable<string> ConversationFiles() => Directory.EnumerateFiles(DirectoryPath, "conversation-*.json");
 }

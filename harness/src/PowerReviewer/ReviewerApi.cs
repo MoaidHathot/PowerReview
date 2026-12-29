@@ -98,6 +98,10 @@ public sealed class ReviewerApi(PowerReviewConfig platform, ReviewerConfig confi
         if (request.Target.Module == "article") return ProfileFor(null,request.Profile,request.Target.Address);
         if (config.Bindings is not { Length: > 0 }) return config.Layer(new(),request.Profile);
         using var module = new PullRequestModule(platform);
+        // A conversation that doesn't look at the review still belongs to its repository, and follows the rules made for it.
+        if (request.Target.Module == "chat")
+            return UrlParser.Parse(request.Target.Address) != null && module.Reviews.GetSession(request.Target.Address)?.Session is { } about ? ProfileFor(about,request.Profile) :
+                config.Layer(new() { ["workspace"] = platform.Workspace, ["module"] = "chat" },request.Profile);
         return ProfileFor(module.Reviews.Session(request.Target.Address),request.Profile);
     }
 
