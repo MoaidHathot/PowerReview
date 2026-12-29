@@ -25,6 +25,7 @@ import {
   type Job,
   type Row,
   type SavedTab,
+  type Settings,
   type Setup,
   type View,
 } from './api'
@@ -506,6 +507,11 @@ function App() {
       title: job.assignment.title,
     }).catch(report)
   }
+  // Choices made while working are kept the way Preferences keeps them.
+  const prefer = (change: Partial<Settings>) =>
+    void api<Setup>('settings', { settings: { ...setup.settings, ...change } })
+      .then(setSetup)
+      .catch(report)
   const markSeen = (id: string) => api('review_seen', { id }).then(loadJobs).catch(report)
   const run = (list: QueueTarget[], parent?: string) => {
     retry(undefined)
@@ -650,11 +656,7 @@ function App() {
             repository={(name) => filterTo(pages.inbox, 'All', name)}
             modal={modal}
             theme={theme}
-            change={(next) =>
-              api<Setup>('settings', { settings: { ...setup.settings, theme: next } })
-                .then(setSetup)
-                .catch(report)
-            }
+            change={(theme) => prefer({ theme })}
           />
           <main className="dashboard">
             <header className="mast">
@@ -736,6 +738,7 @@ function App() {
                 close={() => close(t.key)}
                 run={run}
                 settings={() => modal('sources')}
+                prefer={prefer}
                 confirmed={changed}
                 observed={(v) => {
                   const pr = v.session.pull_request

@@ -8,7 +8,7 @@ public sealed record Defaults(string? Workspace = null, string[]? Projects = nul
     Dictionary<string, string>? Repositories = null, string? Theme = null, InboxRepositories? InboxRepositories = null,
     int? DiscussionSeconds = null, int? MetadataSeconds = null, CommentLayout? CommentLayout = null, bool? CurrentFileOnly = null,
     bool? ContinuousChanges = null, bool? LocalExperiments = null, InboxView? InboxView = null, CommentSort? CommentSort = null,
-    int? QuestionConcurrency = null);
+    int? QuestionConcurrency = null, Writing? Writing = null);
 public enum CommentLayout { Mixed, Sidebar, Inline, Floating, Markers }
 public enum CommentSort { Relevance, Severity, Place, Newest }
 
@@ -21,7 +21,11 @@ public sealed record InboxView(string Group = "repository", string Sort = "atten
 }
 public sealed record Preferences(string[] Projects, int Concurrency, int RefreshMinutes, string[] Connections, string Theme,
     InboxRepositories? InboxRepositories = null, int? DiscussionSeconds = null, int? MetadataSeconds = null, bool? LocalExperiments = null,
-    int? QuestionConcurrency = null);
+    int? QuestionConcurrency = null, Writing? Writing = null);
+
+/// <summary>How Studio helps while somebody writes a comment.</summary>
+/// <param name="ApproveOnSave">What you save is ready to submit. Submitting stays a step of its own.</param>
+public sealed record Writing(bool ApproveOnSave = false);
 
 // Studio's inbox is a view over shared PowerReview discovery and saved sessions.
 // Keys include the project and organization (or the full Azure Server collection).
@@ -142,7 +146,8 @@ public sealed class StudioFiles
         var questions = value.QuestionConcurrency ?? Defaults.QuestionConcurrency ?? 3;
         if (questions is < 1 or > 8) throw new ArgumentException("Choose 1–8 questions to answer at once.");
         return value with { InboxRepositories = value.InboxRepositories ?? Defaults.InboxRepositories ?? new(),
-            DiscussionSeconds = discussion, MetadataSeconds = metadata, QuestionConcurrency = questions, LocalExperiments = value.LocalExperiments ?? Defaults.LocalExperiments ?? true };
+            DiscussionSeconds = discussion, MetadataSeconds = metadata, QuestionConcurrency = questions, LocalExperiments = value.LocalExperiments ?? Defaults.LocalExperiments ?? true,
+            Writing = value.Writing ?? Defaults.Writing ?? new() };
     }
 
     public Preferences Set(Preferences settings, Defaults? defaults = null)
@@ -157,11 +162,11 @@ public sealed class StudioFiles
                 LocalExperiments = settings.LocalExperiments ?? Settings.LocalExperiments,
                 DiscussionSeconds = settings.DiscussionSeconds ?? Settings.DiscussionSeconds,
                 MetadataSeconds = settings.MetadataSeconds ?? Settings.MetadataSeconds,
-                QuestionConcurrency = settings.QuestionConcurrency ?? Settings.QuestionConcurrency });
+                QuestionConcurrency = settings.QuestionConcurrency ?? Settings.QuestionConcurrency, Writing = settings.Writing ?? Settings.Writing });
             if (defaults != null) SaveConfig(defaults with { Projects = settings.Projects, Concurrency = settings.Concurrency,
                 RefreshMinutes = settings.RefreshMinutes, Connections = settings.Connections, Theme = settings.Theme,
                 InboxRepositories = settings.InboxRepositories, DiscussionSeconds = settings.DiscussionSeconds, MetadataSeconds = settings.MetadataSeconds,
-                LocalExperiments = settings.LocalExperiments, QuestionConcurrency = settings.QuestionConcurrency, InboxView = InboxView with { Collapsed = null } });
+                LocalExperiments = settings.LocalExperiments, QuestionConcurrency = settings.QuestionConcurrency, Writing = settings.Writing, InboxView = InboxView with { Collapsed = null } });
             Write("preferences", settings);
             return Settings = settings;
         }

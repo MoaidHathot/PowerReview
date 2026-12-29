@@ -2183,9 +2183,26 @@ html[data-resizing] .editor-host {
   font-size: 13px;
   font-weight: 600;
 }
+.composer .footer {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.composer .footer :is(button, .check) {
+  white-space: nowrap;
+}
 .composer .footer button {
-  padding: 4px 10px;
+  flex: none;
+  padding: 4px 9px;
   font-size: 13px;
+}
+.composer .acts {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.approve-too {
+  gap: 6px;
+  font-size: 12.5px;
 }
 .mention-list {
   min-height: 58px;

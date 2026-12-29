@@ -198,7 +198,12 @@ public sealed partial class StudioDesk
                 case "reply": id = _drafts.CreateDraftReply(s.Id, request, rev).Id; break;
                 case "reanchor": _drafts.Reanchor(s.Id, id!, p.Required("file"), request.LineStart, request.LineEnd,
                     request.Side, rev, request.ColStart, request.ColEnd, p.Required("commit")); break;
-                case "edit": _drafts.EditDraft(s.Id, id!, request.Body!, expectedRevision: rev); break;
+                case "edit":
+                    // The core protects what was approved from being edited by accident. Here a person chose to.
+                    bool approved = s.DraftOperations.GetValueOrDefault(id!)?.Status == DraftStatus.Pending;
+                    if (approved) _drafts.UnapproveDraft(s.Id, id!, rev);
+                    _drafts.EditDraft(s.Id, id!, request.Body!, expectedRevision: approved ? null : rev);
+                    break;
                 case "delete": _drafts.DeleteDraft(s.Id, id!, expectedRevision: rev); break;
                 case "restore": _drafts.RestoreDraft(s.Id, id); break;
                 case "reanchor_many": _drafts.ReanchorDrafts(s.Id, Value<DraftMove[]>(p, "moves"), p.Required("commit"), rev); break;
@@ -213,7 +218,13 @@ public sealed partial class StudioDesk
                     id = _drafts.CreateDraftThreadStatusChange(s.Id, request, rev).Id; break;
                 default: throw new ArgumentException("Unknown draft action.");
             }
-            return new { id, view = View(url, false) };
+            // Only this window can ask for it, and only for what the user just wrote or chose. Agents go through the
+            // core, where nothing approves itself.
+            string? waits = null;
+            if (Flag(p, "approve") && action is "create" or "reply" or "edit" or "reaction" or "state" && !IsDocument(url))
+                try { _drafts.ApproveDraft(s.Id, id!); }
+                catch (SessionServiceException e) { waits = e.Message; } // Saved all the same.
+            return new { id, waits, view = View(url, false) };
         }
     }
 }

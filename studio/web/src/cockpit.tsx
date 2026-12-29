@@ -61,8 +61,10 @@ import {
   type Mode,
   type Place,
   type Run,
+  type Settings,
   type Setup,
   type View,
+  type WritingSettings,
 } from './api'
 import { About } from './about'
 import {
@@ -129,6 +131,7 @@ import {
 } from './triage'
 import { Empty, Loading, Modal } from './ui'
 import { everyone, heard, picky, Voices, type Facets } from './voices'
+import { Habits } from './writing'
 
 type Props = {
   url: string
@@ -146,6 +149,8 @@ type Props = {
   close: () => void
   run: (targets: QueueTarget[], previous?: string) => void
   settings: () => void
+  /** Keep a choice made while working, as Preferences would. */
+  prefer: (change: Partial<Settings>) => void
   /** Azure confirmed a new status for this pull request. */
   confirmed: (result: StateResult) => void
   /** What this review shows now, for its tab and the lists. */
@@ -192,6 +197,7 @@ export default function Cockpit({
   stamp,
   run,
   settings,
+  prefer,
   track,
   retry,
   markSeen,
@@ -1186,8 +1192,12 @@ export default function Cockpit({
   }
   const write: Write = async (action, args) => {
     try {
-      const result = await api('draft', { url, revision: s.revision, action, ...args })
+      // A like or a new status is a decision already. It follows how comments are saved.
+      const approve =
+        args.approve ?? (['state', 'reaction'].includes(action) && setup.settings.writing.approve_on_save)
+      const result = await api('draft', { url, revision: s.revision, action, ...args, approve })
       install(result.view)
+      if (result.waits) notify(`Saved as a draft. ${result.waits}`, true)
       if (['create', 'reply', 'state', 'reaction', 'reanchor', 'restore'].includes(action)) {
         // Stay in the list being worked on when it will show the new draft.
         if (panel !== 'Discuss' || ![attentionFilter, 'All', 'Drafts'].includes(filter)) {
@@ -1202,7 +1212,11 @@ export default function Cockpit({
         if (action === 'restore' || (action === 'create' && !args.file)) only(false)
         focus(result.id)
         if (action === 'state' || action === 'reaction')
-          notify('Saved as a draft. Approve and submit to apply on Azure.')
+          notify(
+            approve && !result.waits
+              ? 'Approved. Submit your review to apply it on Azure.'
+              : 'Saved as a draft. Approve and submit to apply on Azure.',
+          )
         requestAnimationFrame(() =>
           root.current
             ?.querySelector(`[data-comment="${CSS.escape(result.id)}"]`)
@@ -2247,411 +2261,421 @@ export default function Cockpit({
   )
 
   const asking = tally(talks)
+  const habits = useMemo(
+    () => ({
+      settings: setup.settings.writing,
+      change: (writing: Partial<WritingSettings>) =>
+        prefer({ writing: { ...setup.settings.writing, ...writing } }),
+    }),
+    [setup],
+  )
   return (
     <Mentions.Provider value={directory}>
       <AskedAbout.Provider value={asked}>
-        <main className="cockpit" ref={root}>
-          {head}
-          {warning && <div className="warning strip">{warning}</div>}
-          {error && (
-            <div className="warning strip" role="alert">
-              <TriangleAlert />
-              <span className="grow">This review can’t be updated right now. {error}</span>
-              <button className="text-btn" onClick={() => void load()}>
-                Try again
-              </button>
-              <button className="text-btn" onClick={close}>
-                Close
-              </button>
-            </div>
-          )}
-          {!local && (
-            <Since
-              changes={view.changes}
-              visit={openThread}
-              compare={showVersions}
-              open={() => selectPanel('Activity')}
-              seen={() => markChanges(view.changes!.seq).catch(report)}
-            />
-          )}
-          <div className={'workspace' + (!left ? ' no-left' : '') + (!right ? ' no-right' : '')}>
-            {left && (
-              <Explorer
-                document={doc}
-                total={files.length}
-                groups={grouped}
-                active={file}
-                choose={choose}
-                checkbox={checkbox}
-                counts={counts}
-                fresh={freshFiles}
-                unsaved={unsaved}
-                linked={hovered
-                  .map((id) => toDisplay.find((c) => c.id === id)?.file)
-                  .find((f) => f && f !== file)}
-                changed={changed}
-                checkpoints={s.review.checkpoints}
-                comparing={compare}
-                loading={compare && !historicalFiles}
-                query={text}
-                search={search}
-                filter={fileFilter}
-                filterBy={filterFiles}
-                done={done}
-                folded={collapsed}
-                fold={(dir) =>
-                  toggle((prev) => (prev.includes(dir) ? prev.filter((v) => v !== dir) : [...prev, dir]))
-                }
-                width={treeWidth}
-                resize={(treeWidth) => options({ treeWidth })}
-                hide={() => tree(false)}
+        <Habits.Provider value={habits}>
+          <main className="cockpit" ref={root}>
+            {head}
+            {warning && <div className="warning strip">{warning}</div>}
+            {error && (
+              <div className="warning strip" role="alert">
+                <TriangleAlert />
+                <span className="grow">This review can’t be updated right now. {error}</span>
+                <button className="text-btn" onClick={() => void load()}>
+                  Try again
+                </button>
+                <button className="text-btn" onClick={close}>
+                  Close
+                </button>
+              </div>
+            )}
+            {!local && (
+              <Since
+                changes={view.changes}
+                visit={openThread}
+                compare={showVersions}
+                open={() => selectPanel('Activity')}
+                seen={() => markChanges(view.changes!.seq).catch(report)}
               />
             )}
-            <section className="viewer">
-              <div className="viewer-bar">
-                {!left && (
-                  <button className="icon" title="Show files" onClick={() => tree(true)}>
-                    <PanelLeft />
-                  </button>
-                )}
-                {!doc && (
-                  <div className="segmented stream-toggle" role="group" aria-label="File navigation">
+            <div className={'workspace' + (!left ? ' no-left' : '') + (!right ? ' no-right' : '')}>
+              {left && (
+                <Explorer
+                  document={doc}
+                  total={files.length}
+                  groups={grouped}
+                  active={file}
+                  choose={choose}
+                  checkbox={checkbox}
+                  counts={counts}
+                  fresh={freshFiles}
+                  unsaved={unsaved}
+                  linked={hovered
+                    .map((id) => toDisplay.find((c) => c.id === id)?.file)
+                    .find((f) => f && f !== file)}
+                  changed={changed}
+                  checkpoints={s.review.checkpoints}
+                  comparing={compare}
+                  loading={compare && !historicalFiles}
+                  query={text}
+                  search={search}
+                  filter={fileFilter}
+                  filterBy={filterFiles}
+                  done={done}
+                  folded={collapsed}
+                  fold={(dir) =>
+                    toggle((prev) => (prev.includes(dir) ? prev.filter((v) => v !== dir) : [...prev, dir]))
+                  }
+                  width={treeWidth}
+                  resize={(treeWidth) => options({ treeWidth })}
+                  hide={() => tree(false)}
+                />
+              )}
+              <section className="viewer">
+                <div className="viewer-bar">
+                  {!left && (
+                    <button className="icon" title="Show files" onClick={() => tree(true)}>
+                      <PanelLeft />
+                    </button>
+                  )}
+                  {!doc && (
+                    <div className="segmented stream-toggle" role="group" aria-label="File navigation">
+                      <button
+                        aria-label="One file"
+                        aria-pressed={!continuous}
+                        disabled={creating}
+                        className={!continuous ? 'on' : ''}
+                        title="Focus on one file"
+                        onClick={() => changeFlow(false)}
+                      >
+                        <FileCode2 />
+                        <span>One file</span>
+                      </button>
+                      <button
+                        aria-label="All changes"
+                        aria-pressed={continuous}
+                        disabled={creating}
+                        className={continuous ? 'on' : ''}
+                        title="Scroll continuously through matching changes"
+                        onClick={() => changeFlow(true)}
+                      >
+                        <Files />
+                        <span>All changes</span>
+                      </button>
+                    </div>
+                  )}
+                  <b className="crop grow" title={file}>
+                    {continuous ? `${shownFiles.length} matching` : file ? fileName(file) : 'Changes'}
+                  </b>
+                  {!doc && !continuous && available && checkbox(file, true)}
+                  <div className="segmented" role="group" aria-label="How to show this file">
+                    {(Object.keys(modes) as Mode[])
+                      .filter((k) =>
+                        md && !continuous
+                          ? !doc || !['split', 'inline'].includes(k)
+                          : !['preview', 'both'].includes(k) && (!doc || k === 'code'),
+                      )
+                      .map((k) => {
+                        const [label, Icon] = modes[k]
+                        return (
+                          <button
+                            key={k}
+                            className={mode === k ? 'on' : ''}
+                            aria-pressed={mode === k}
+                            aria-label={label}
+                            title={label}
+                            onClick={() => {
+                              if (!creating) select(undefined)
+                              showInline(undefined)
+                              updateReader({ mode: k })
+                            }}
+                          >
+                            <Icon />
+                            <span>{label}</span>
+                          </button>
+                        )
+                      })}
+                  </div>
+                  <div className="button-group">
+                    {['split', 'inline'].includes(mode) && (
+                      <button
+                        title="Fold unchanged lines"
+                        aria-pressed={hidden}
+                        className="icon"
+                        onClick={() => updateReader({ hidden: !hidden })}
+                      >
+                        <ChevronsUpDown />
+                      </button>
+                    )}
                     <button
-                      aria-label="One file"
-                      aria-pressed={!continuous}
-                      disabled={creating}
-                      className={!continuous ? 'on' : ''}
-                      title="Focus on one file"
-                      onClick={() => changeFlow(false)}
+                      title="Wrap lines"
+                      aria-pressed={wrap}
+                      className="icon"
+                      onClick={() => updateReader({ wrap: !wrap })}
                     >
-                      <FileCode2 />
-                      <span>One file</span>
+                      <WrapText />
                     </button>
                     <button
-                      aria-label="All changes"
-                      aria-pressed={continuous}
-                      disabled={creating}
-                      className={continuous ? 'on' : ''}
-                      title="Scroll continuously through matching changes"
-                      onClick={() => changeFlow(true)}
+                      title="Find in file · Ctrl+F"
+                      className="icon"
+                      onClick={() => window.dispatchEvent(new Event('studio-find'))}
                     >
-                      <Files />
-                      <span>All changes</span>
+                      <Search />
+                    </button>
+                  </div>
+                  <button
+                    title="Toggle inspector"
+                    aria-pressed={right}
+                    className="icon"
+                    onClick={() => inspect(!right)}
+                  >
+                    <PanelRight />
+                  </button>
+                </div>
+                {!compare && !continuous && changed.has(file) && (
+                  <div className="history-strip rereview">
+                    <History />
+                    {previousReview
+                      ? `Changed since you reviewed v${previousReview}`
+                      : 'Updated since your last review'}
+                    {previousReview && previousReview < s.iteration.id && (
+                      <button className="text-btn" onClick={() => base(previousReview)}>
+                        Compare v{previousReview} → v{s.iteration.id}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {compare && (
+                  <div className="history-strip">
+                    <History /> {from ? `v${from}` : 'Base'} → v{to || s.iteration.id} · Historical comparison{' '}
+                    <button className="text-btn" onClick={() => showVersions(undefined, undefined)}>
+                      Return to latest
                     </button>
                   </div>
                 )}
-                <b className="crop grow" title={file}>
-                  {continuous ? `${shownFiles.length} matching` : file ? fileName(file) : 'Changes'}
-                </b>
-                {!doc && !continuous && available && checkbox(file, true)}
-                <div className="segmented" role="group" aria-label="How to show this file">
-                  {(Object.keys(modes) as Mode[])
-                    .filter((k) =>
-                      md && !continuous
-                        ? !doc || !['split', 'inline'].includes(k)
-                        : !['preview', 'both'].includes(k) && (!doc || k === 'code'),
-                    )
-                    .map((k) => {
-                      const [label, Icon] = modes[k]
-                      return (
-                        <button
-                          key={k}
-                          className={mode === k ? 'on' : ''}
-                          aria-pressed={mode === k}
-                          aria-label={label}
-                          title={label}
-                          onClick={() => {
-                            if (!creating) select(undefined)
-                            showInline(undefined)
-                            updateReader({ mode: k })
-                          }}
-                        >
-                          <Icon />
-                          <span>{label}</span>
-                        </button>
-                      )
-                    })}
-                </div>
-                <div className="button-group">
-                  {['split', 'inline'].includes(mode) && (
-                    <button
-                      title="Fold unchanged lines"
-                      aria-pressed={hidden}
-                      className="icon"
-                      onClick={() => updateReader({ hidden: !hidden })}
-                    >
-                      <ChevronsUpDown />
-                    </button>
-                  )}
-                  <button
-                    title="Wrap lines"
-                    aria-pressed={wrap}
-                    className="icon"
-                    onClick={() => updateReader({ wrap: !wrap })}
-                  >
-                    <WrapText />
-                  </button>
-                  <button
-                    title="Find in file · Ctrl+F"
-                    className="icon"
-                    onClick={() => window.dispatchEvent(new Event('studio-find'))}
-                  >
-                    <Search />
-                  </button>
-                </div>
-                <button
-                  title="Toggle inspector"
-                  aria-pressed={right}
-                  className="icon"
-                  onClick={() => inspect(!right)}
-                >
-                  <PanelRight />
-                </button>
-              </div>
-              {!compare && !continuous && changed.has(file) && (
-                <div className="history-strip rereview">
-                  <History />
-                  {previousReview
-                    ? `Changed since you reviewed v${previousReview}`
-                    : 'Updated since your last review'}
-                  {previousReview && previousReview < s.iteration.id && (
-                    <button className="text-btn" onClick={() => base(previousReview)}>
-                      Compare v{previousReview} → v{s.iteration.id}
-                    </button>
+                <div className="editor-host">
+                  {continuous ? (
+                    <ChangeStream
+                      key={presentation.comparison}
+                      url={url}
+                      from={from}
+                      to={to}
+                      files={shownFiles}
+                      active={file}
+                      request={streamTarget}
+                      jump={jump}
+                      counts={counts}
+                      locked={creating}
+                      activate={(path) => {
+                        if (!creating) choose(path, false)
+                      }}
+                      single={(path) => changeFlow(false, path)}
+                      checkbox={(path) => checkbox(path, true)}
+                      render={renderEditor}
+                    />
+                  ) : diffError ? (
+                    <Empty icon={TriangleAlert} title="Couldn't load file">
+                      {diffError}
+                    </Empty>
+                  ) : !file ? (
+                    <Empty icon={FileText} title="No file selected">
+                      Open a file from Changes.
+                    </Empty>
+                  ) : diff && diff.path === file ? (
+                    renderEditor(diff)
+                  ) : (
+                    <Loading text="Preparing comparison…" />
                   )}
                 </div>
-              )}
-              {compare && (
-                <div className="history-strip">
-                  <History /> {from ? `v${from}` : 'Base'} → v{to || s.iteration.id} · Historical comparison{' '}
-                  <button className="text-btn" onClick={() => showVersions(undefined, undefined)}>
-                    Return to latest
-                  </button>
-                </div>
-              )}
-              <div className="editor-host">
-                {continuous ? (
-                  <ChangeStream
-                    key={presentation.comparison}
-                    url={url}
-                    from={from}
-                    to={to}
-                    files={shownFiles}
-                    active={file}
-                    request={streamTarget}
-                    jump={jump}
-                    counts={counts}
-                    locked={creating}
-                    activate={(path) => {
-                      if (!creating) choose(path, false)
-                    }}
-                    single={(path) => changeFlow(false, path)}
-                    checkbox={(path) => checkbox(path, true)}
-                    render={renderEditor}
-                  />
-                ) : diffError ? (
-                  <Empty icon={TriangleAlert} title="Couldn't load file">
-                    {diffError}
-                  </Empty>
-                ) : !file ? (
-                  <Empty icon={FileText} title="No file selected">
-                    Open a file from Changes.
-                  </Empty>
-                ) : diff && diff.path === file ? (
-                  renderEditor(diff)
-                ) : (
-                  <Loading text="Preparing comparison…" />
-                )}
-              </div>
-              <div className="statusline">
-                <span className="crop">{file}</span>
-                <span className="grow" />
-                <Legend />
-                <span>{short(diff?.right.revision || '')}</span>
-                <span>
-                  {eligible.length !== inFile.length ? `${eligible.length} of ` : ''}
-                  {inFile.length} {inFile.length === 1 ? 'comment' : 'comments'}
-                </span>
-              </div>
-            </section>
-            {right && (
-              <aside className="inspector" style={{ width }}>
-                <Separator
-                  label="Resize inspector"
-                  side="right"
-                  min={300}
-                  max={() => window.innerWidth - (left ? 640 : 460)}
-                  resize={(width) => options({ width })}
-                  reset={() => options({ width: undefined })}
-                />
-                <div className="inspector-tabs" role="group" aria-label="Inspector">
-                  {panels
-                    .filter((n) => n !== 'Activity' || !local)
-                    .map((n) => {
-                      const [count, weight] = panelCount[n] ?? [0, '']
-                      return (
-                        <button
-                          className={!chat && panel === n ? 'selected' : ''}
-                          aria-pressed={!chat && panel === n}
-                          key={n}
-                          onClick={() => selectPanel(n)}
-                        >
-                          {n}
-                          {!!count && <span data-tone={weight}>{count}</span>}
-                        </button>
-                      )
-                    })}
+                <div className="statusline">
+                  <span className="crop">{file}</span>
                   <span className="grow" />
-                  <button
-                    title="Ask PowerReviewer"
-                    aria-label="Ask PowerReviewer"
-                    aria-pressed={!!chat}
-                    className={'ask' + (chat ? ' selected' : '')}
-                    onClick={() => talk({ topic: 'review', title })}
-                  >
-                    {asking.open ? <AiWorking size={16} /> : <Sparkles />}
-                    Ask
-                    {(asking.open > 0 || asking.news.length > 0) && (
-                      <span data-tone={asking.open ? 'ai' : 'need'}>{asking.open || asking.news.length}</span>
-                    )}
-                  </button>
+                  <Legend />
+                  <span>{short(diff?.right.revision || '')}</span>
+                  <span>
+                    {eligible.length !== inFile.length ? `${eligible.length} of ` : ''}
+                    {inFile.length} {inFile.length === 1 ? 'comment' : 'comments'}
+                  </span>
                 </div>
-                {chat ? (
-                  <Assistant
-                    key={chat.topic}
-                    chat={chat}
-                    url={url}
-                    setup={setup}
-                    close={() => ask(undefined)}
-                    write={write}
-                    view={view}
-                    proof={showProof}
-                    iteration={`${from || 'base'} to ${to || s.iteration.id}`}
-                    questions={questions}
-                    others={talks}
-                    name={nameTalk}
-                    converse={converse}
+              </section>
+              {right && (
+                <aside className="inspector" style={{ width }}>
+                  <Separator
+                    label="Resize inspector"
+                    side="right"
+                    min={300}
+                    max={() => window.innerWidth - (left ? 640 : 460)}
+                    resize={(width) => options({ width })}
+                    reset={() => options({ width: undefined })}
                   />
-                ) : panel === 'Details' ? (
-                  <About
-                    view={view}
-                    url={url}
-                    reviewers={reviewers}
-                    checks={checks || s.checks}
-                    checked={checked}
-                    write={write}
-                    connections={settings}
-                  />
-                ) : panel === 'Activity' ? (
-                  <ActivityFeed
-                    view={view}
-                    open={openThread}
-                    versions={showVersions}
-                    seen={() => markChanges(view.changes!.seq).catch(report)}
-                  />
-                ) : (
-                  <>
-                    {panel === 'Agent' && agent}
-                    {discuss}
-                  </>
-                )}
-              </aside>
+                  <div className="inspector-tabs" role="group" aria-label="Inspector">
+                    {panels
+                      .filter((n) => n !== 'Activity' || !local)
+                      .map((n) => {
+                        const [count, weight] = panelCount[n] ?? [0, '']
+                        return (
+                          <button
+                            className={!chat && panel === n ? 'selected' : ''}
+                            aria-pressed={!chat && panel === n}
+                            key={n}
+                            onClick={() => selectPanel(n)}
+                          >
+                            {n}
+                            {!!count && <span data-tone={weight}>{count}</span>}
+                          </button>
+                        )
+                      })}
+                    <span className="grow" />
+                    <button
+                      title="Ask PowerReviewer"
+                      aria-label="Ask PowerReviewer"
+                      aria-pressed={!!chat}
+                      className={'ask' + (chat ? ' selected' : '')}
+                      onClick={() => talk({ topic: 'review', title })}
+                    >
+                      {asking.open ? <AiWorking size={16} /> : <Sparkles />}
+                      Ask
+                      {(asking.open > 0 || asking.news.length > 0) && (
+                        <span data-tone={asking.open ? 'ai' : 'need'}>{asking.open || asking.news.length}</span>
+                      )}
+                    </button>
+                  </div>
+                  {chat ? (
+                    <Assistant
+                      key={chat.topic}
+                      chat={chat}
+                      url={url}
+                      setup={setup}
+                      close={() => ask(undefined)}
+                      write={write}
+                      view={view}
+                      proof={showProof}
+                      iteration={`${from || 'base'} to ${to || s.iteration.id}`}
+                      questions={questions}
+                      others={talks}
+                      name={nameTalk}
+                      converse={converse}
+                    />
+                  ) : panel === 'Details' ? (
+                    <About
+                      view={view}
+                      url={url}
+                      reviewers={reviewers}
+                      checks={checks || s.checks}
+                      checked={checked}
+                      write={write}
+                      connections={settings}
+                    />
+                  ) : panel === 'Activity' ? (
+                    <ActivityFeed
+                      view={view}
+                      open={openThread}
+                      versions={showVersions}
+                      seen={() => markChanges(view.changes!.seq).catch(report)}
+                    />
+                  ) : (
+                    <>
+                      {panel === 'Agent' && agent}
+                      {discuss}
+                    </>
+                  )}
+                </aside>
+              )}
+            </div>
+            <Leads
+              root={root}
+              fileName={fileName}
+              comments={hovered
+                .filter((id) => !floats[id] && !stack.includes(id) && !expandedIds.has(id))
+                .slice(0, 3)
+                .flatMap((id) => byId.get(id) ?? toDisplay.find((c) => c.id === id) ?? [])
+                .filter((c) => c.file && located(c))}
+            />
+            {!!stack.length && (
+              <FloatingStack
+                at={deck.stackPosition}
+                moved={(stackPosition) => update({ stackPosition })}
+                close={() => update({ stack: stacked.filter((id) => !visibleIds.has(id)) })}
+              >
+                {stack.map((id) => {
+                  const c = byId.get(id) ?? toDisplay.find((c) => c.id === id)
+                  return c && <Card key={id} comment={c} actions={actions} selected={chosen === id} detached />
+                })}
+              </FloatingStack>
             )}
-          </div>
-          <Leads
-            root={root}
-            fileName={fileName}
-            comments={hovered
-              .filter((id) => !floats[id] && !stack.includes(id) && !expandedIds.has(id))
-              .slice(0, 3)
-              .flatMap((id) => byId.get(id) ?? toDisplay.find((c) => c.id === id) ?? [])
-              .filter((c) => c.file && located(c))}
-          />
-          {!!stack.length && (
-            <FloatingStack
-              at={deck.stackPosition}
-              moved={(stackPosition) => update({ stackPosition })}
-              close={() => update({ stack: stacked.filter((id) => !visibleIds.has(id)) })}
-            >
-              {stack.map((id) => {
-                const c = byId.get(id) ?? toDisplay.find((c) => c.id === id)
-                return c && <Card key={id} comment={c} actions={actions} selected={chosen === id} detached />
-              })}
-            </FloatingStack>
-          )}
-          <Notes root={root} notes={shownNotes} pinned={pinned} lifted={lifted} go={navigate}>
-            {(c) => <Card comment={c} actions={actions} selected={chosen === c.id} detached note />}
-          </Notes>
-          {prActions.dialog}
-          {codeMenu && (
-            <Menu
-              anchor={codeMenu.at}
-              close={() => showCodeMenu(undefined)}
-              label="Code"
-              items={codeItems(codeMenu.anchor)}
-            />
-          )}
-          {proof && <ProofDialog item={proof} url={url} close={() => showProof(undefined)} />}
-          {grading && (
-            <Modal title="Rate this finding" close={() => grade(undefined)}>
-              <p>{grading.title}</p>
-              {[
-                'excellent',
-                'useful',
-                'valid_but_unnecessary',
-                'incorrect',
-                'duplicate',
-                'needs_investigation',
-              ].map((v) => (
-                <button
-                  className="choice"
-                  key={v}
-                  onClick={() =>
-                    api('rate', { url, id: grading.run, finding: grading.finding, rating: v })
-                      .then(() => {
-                        grade(undefined)
-                        notify('Rating saved')
-                        bump((n) => n + 1)
-                      })
-                      .catch(report)
-                  }
-                >
-                  {pretty(v)}
-                </button>
-              ))}
-            </Modal>
-          )}
-          {vote && (
-            <Confirm
-              title="Cast your review vote"
-              close={() => voting('')}
-              label="Send vote"
-              action={async () => {
-                install(await api('vote', { url, vote, revision: voteRevision }))
-                notify('Vote recorded')
-              }}
-            >
-              <p>Vote on #{pr.id}. This leaves unsubmitted drafts in your workspace.</p>
-              {Object.entries(votes).map(([id, [label, value]]) => (
-                <label className="choice" key={id}>
-                  <input type="radio" name="vote" checked={vote === id} onChange={() => voting(id)} />
-                  <VoteLabel vote={value} text={label} />
-                </label>
-              ))}
-            </Confirm>
-          )}
-          {preview && (
-            <Submission
-              url={url}
-              preview={preview}
-              revision={s.revision}
-              drafts={drafts}
-              write={write}
-              load={load}
-              close={() => submitPreview(undefined)}
-            />
-          )}
-        </main>
+            <Notes root={root} notes={shownNotes} pinned={pinned} lifted={lifted} go={navigate}>
+              {(c) => <Card comment={c} actions={actions} selected={chosen === c.id} detached note />}
+            </Notes>
+            {prActions.dialog}
+            {codeMenu && (
+              <Menu
+                anchor={codeMenu.at}
+                close={() => showCodeMenu(undefined)}
+                label="Code"
+                items={codeItems(codeMenu.anchor)}
+              />
+            )}
+            {proof && <ProofDialog item={proof} url={url} close={() => showProof(undefined)} />}
+            {grading && (
+              <Modal title="Rate this finding" close={() => grade(undefined)}>
+                <p>{grading.title}</p>
+                {[
+                  'excellent',
+                  'useful',
+                  'valid_but_unnecessary',
+                  'incorrect',
+                  'duplicate',
+                  'needs_investigation',
+                ].map((v) => (
+                  <button
+                    className="choice"
+                    key={v}
+                    onClick={() =>
+                      api('rate', { url, id: grading.run, finding: grading.finding, rating: v })
+                        .then(() => {
+                          grade(undefined)
+                          notify('Rating saved')
+                          bump((n) => n + 1)
+                        })
+                        .catch(report)
+                    }
+                  >
+                    {pretty(v)}
+                  </button>
+                ))}
+              </Modal>
+            )}
+            {vote && (
+              <Confirm
+                title="Cast your review vote"
+                close={() => voting('')}
+                label="Send vote"
+                action={async () => {
+                  install(await api('vote', { url, vote, revision: voteRevision }))
+                  notify('Vote recorded')
+                }}
+              >
+                <p>Vote on #{pr.id}. This leaves unsubmitted drafts in your workspace.</p>
+                {Object.entries(votes).map(([id, [label, value]]) => (
+                  <label className="choice" key={id}>
+                    <input type="radio" name="vote" checked={vote === id} onChange={() => voting(id)} />
+                    <VoteLabel vote={value} text={label} />
+                  </label>
+                ))}
+              </Confirm>
+            )}
+            {preview && (
+              <Submission
+                url={url}
+                preview={preview}
+                revision={s.revision}
+                drafts={drafts}
+                write={write}
+                load={load}
+                close={() => submitPreview(undefined)}
+              />
+            )}
+          </main>
+        </Habits.Provider>
       </AskedAbout.Provider>
     </Mentions.Provider>
   )

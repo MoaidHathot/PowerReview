@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AlarmClock,
   ArchiveX,
@@ -42,6 +42,7 @@ import { useCard, type CardMemory } from './notebook'
 import { TalkStrip, type Talk } from './questions'
 import { gravityOf, speakerOf, writerOf, type Speaker } from './speakers'
 import type { LaterCheck } from './triage'
+import { ApproveToo, Habits } from './writing'
 
 export function commentsFor(view: View, positions?: any[], destination?: number): Comment[] {
   const s = view.session,
@@ -163,6 +164,7 @@ export function Composer({
   memory,
   hint,
   focus = true,
+  approved = false,
 }: {
   hint?: string
   anchor?: Partial<Anchor>
@@ -178,18 +180,33 @@ export function Composer({
   memory?: CardMemory
   /** Only one copy of a card takes the cursor. */
   focus?: boolean
+  /** The draft being edited was approved already, and stays so. */
+  approved?: boolean
 }) {
   const [own] = useState<CardMemory>({})
   const note = memory ?? own
   const remember = useCard(note)
   const body = note.text ?? value
+  const habits = useContext(Habits)
+  const ready = !local && (note.approve ?? (approved || habits.settings.approve_on_save))
   const [busy, setBusy] = useState(false),
     [preview, see] = useState(false),
     [general, setGeneral] = useState(false)
   async function save() {
     if (!body.trim() || busy) return
+    if (id && body === value && ready === approved) return close()
     setBusy(true)
-    const ok = await write(id ? 'edit' : thread ? 'reply' : 'create', {
+    // The same words are not an edit. Only whether it may go out has changed.
+    const action = !id
+      ? thread
+        ? 'reply'
+        : 'create'
+      : body !== value
+        ? 'edit'
+        : ready
+          ? 'approve'
+          : 'unapprove'
+    const ok = await write(action, {
       ...(general ? {} : anchor),
       body,
       id,
@@ -197,6 +214,7 @@ export function Composer({
       parent,
       commit,
       from: base,
+      approve: ready,
     })
     setBusy(false)
     if (ok) close()
@@ -237,10 +255,22 @@ export function Composer({
         />
       )}
       <div className="footer">
-        <button onClick={close}>Cancel</button>
-        <button className="primary" disabled={!body.trim() || busy} onClick={save}>
-          {local ? 'Save note' : id ? 'Save edit' : 'Save draft'}
-        </button>
+        {!local && (
+          <ApproveToo
+            checked={ready}
+            change={(approve) => {
+              remember({ approve })
+              // An edit is about this one draft. A new comment says how you like to work.
+              if (!id) habits.change({ approve_on_save: approve })
+            }}
+          />
+        )}
+        <span className="acts">
+          <button onClick={close}>Cancel</button>
+          <button className="primary" disabled={!body.trim() || busy} onClick={save}>
+            {local ? 'Save note' : ready ? 'Save & approve' : id ? 'Save edit' : 'Save draft'}
+          </button>
+        </span>
       </div>
     </div>
   )
@@ -379,7 +409,12 @@ export function Card({
   const news = c.kind === 'thread' ? a.fresh.get(c.raw.id) : undefined
   const showReplies = a.replies[c.id] ?? (inline || selected || !!c.unread || !!news?.size)
   const set = (next: string) =>
-    remember({ mode: next, seat, text: next === memory.mode ? memory.text : undefined })
+    remember({
+      mode: next,
+      seat,
+      text: next === memory.mode ? memory.text : undefined,
+      approve: next === memory.mode ? memory.approve : undefined,
+    })
   const d = c.raw,
     draft = c.kind === 'draft',
     thread = c.kind === 'thread',
@@ -896,7 +931,14 @@ export function Card({
             </button>
           )}
           {mode === 'edit' && (
-            <Composer {...composer} value={c.body} id={c.id} close={() => set('')} local={local} />
+            <Composer
+              {...composer}
+              value={c.body}
+              id={c.id}
+              approved={ready}
+              close={() => set('')}
+              local={local}
+            />
           )}
           {mode === 'copy' && (
             <Composer
@@ -926,7 +968,7 @@ export function Card({
                 {ready ? 'Unapprove' : 'Approve'}
               </button>
             )}
-            {draft && !ready && d.body && (
+            {draft && d.body && !d.submission_in_progress && (
               <button className="small" title="Edit wording" onClick={() => set('edit')}>
                 <Pencil />
               </button>

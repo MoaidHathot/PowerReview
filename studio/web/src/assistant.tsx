@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowUp,
@@ -35,6 +35,7 @@ import { Face } from './people'
 import { TalkList, Timer, type Questions, type Talk } from './questions'
 import { speakerOf } from './speakers'
 import { Empty, Modal } from './ui'
+import { ApproveToo, Habits } from './writing'
 
 type Message = {
   id: string
@@ -233,11 +234,20 @@ export function Assistant({
   }
   const stop = (id: string) =>
     api<Conversation>('stop', { url, topic, id }).then(set).then(questions.refresh).catch(report)
+  /** A draft of one's own can take the new words. Anything else gets a comment or a reply. */
+  const own =
+    c?.kind === 'draft' &&
+    ['draft', 'pending'].includes(c.status) &&
+    c.raw.body &&
+    !c.raw.submission_in_progress
+  const habits = useContext(Habits)
+  const [choice, approveToo] = useState<boolean>(),
+    approve = !view.document && (choice ?? ((own && c.status === 'pending') || habits.settings.approve_on_save))
   async function apply() {
-    if (c?.kind === 'draft' && c.status === 'draft' && c.raw.body) {
-      if (await write('edit', { id: c.id, body: preview })) change(undefined)
+    if (own) {
+      if (await write('edit', { id: c.id, body: preview, approve })) change(undefined)
     } else if (c?.kind === 'thread') {
-      if (await write('reply', { thread: c.raw.id, parent: focusId, body: preview })) change(undefined)
+      if (await write('reply', { thread: c.raw.id, parent: focusId, body: preview, approve })) change(undefined)
     } else if (
       await write('create', {
         ...chat.anchor,
@@ -248,6 +258,7 @@ export function Assistant({
         body: preview,
         commit: chat.commit,
         from: chat.basis,
+        approve,
       })
     )
       change(undefined)
@@ -606,6 +617,16 @@ export function Assistant({
             <p className="warning">Based on private evidence. Keep this wording in your conversation.</p>
           )}
           <div className="footer">
+            {!view.document && (
+              <ApproveToo
+                checked={approve}
+                change={(on) => {
+                  approveToo(on)
+                  if (!own) habits.change({ approve_on_save: on })
+                }}
+              />
+            )}
+            <span className="grow" />
             <button onClick={() => change(undefined)}>Cancel</button>
             <button
               className="primary"
@@ -620,13 +641,17 @@ export function Assistant({
               }
             >
               <Check />
-              {c?.kind === 'draft' && c.status === 'draft'
-                ? 'Apply to draft'
+              {own
+                ? c.status === 'pending'
+                  ? 'Apply to comment'
+                  : 'Apply to draft'
                 : c?.kind === 'thread'
                   ? 'Draft reply'
                   : view.document
                     ? 'Keep note'
-                    : 'Save as draft'}
+                    : approve
+                      ? 'Save & approve'
+                      : 'Save as draft'}
             </button>
           </div>
         </Modal>

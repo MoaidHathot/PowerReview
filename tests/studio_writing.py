@@ -141,15 +141,124 @@ def copying(c):
     assert clipboard() == before, 'The clipboard of Windows was used'
 
 
+def approving(c):
+    """A comment can be ready to submit the moment it is saved. Only its writer decides that, and nothing is submitted."""
+    def draft(action, approve=None, **more):
+        view = c.desk.request('session', url=c.url)
+        flag = {} if approve is None else dict(approve=approve)
+        result = c.desk.request('draft', url=c.url, revision=view['session']['revision'], action=action, **flag, **more)
+        return result['id'], result.get('waits'), result['view']['session']['draft_operations'].get(result['id'])
+    line = dict(file='Checkout.cs', start=2, end=2, side='right')
+    plain, _, saved = draft('create', body='Plain', **line)
+    assert saved['status'] == 'draft'
+    ready, waits, saved = draft('create', True, body='Ready', **line)
+    assert (saved['status'], waits) == ('pending', None)
+    # An approved comment stays approved when its writer edits it, unless they say otherwise. Its history keeps both.
+    _, _, saved = draft('edit', True, id=ready, body='Ready, and clearer')
+    assert (saved['status'], saved['body'], saved['original_body'], len(saved['edits'])) == ('pending', 'Ready, and clearer', 'Ready', 1), saved
+    assert draft('edit', False, id=ready, body='Not yet')[2]['status'] == 'draft'
+    assert draft('reply', True, thread=12, body='Thanks')[2]['status'] == 'pending'
+    assert draft('state', True, thread=13, status='active')[2]['status'] == 'pending'
+    assert draft('reaction', True, thread=12, comment=2, reaction='unlike')[2]['status'] == 'pending'
+    # The code moved on. The words are saved, and the comment waits for its new place.
+    c.desk.close()
+    stored = c.cfg / 'sessions/azdo_example_team_commerce_4242.json'
+    session = json.loads(stored.read_text('utf-8'))
+    session['draft_operations'][plain]['outdated'] = True
+    stored.write_text(json.dumps(session), 'utf-8')
+    c.desk = Desk(c.env)
+    _, waits, saved = draft('edit', True, id=plain, body='Still about old lines')
+    assert (saved['status'], saved['body']) == ('draft', 'Still about old lines') and 'Re-anchor' in waits, (waits, saved)
+    for key in list(c.desk.request('session', url=c.url)['session']['draft_operations']):
+        if c.desk.request('session', url=c.url)['session']['draft_operations'][key]['status'] == 'pending':
+            draft('unapprove', id=key)
+        draft('delete', id=key)
+    assert not c.desk.request('init')['settings']['writing']['approve_on_save'], 'Approving stays a step of its own until somebody asks'
+
+    def scenario(page, click, screen):
+        def row(text):
+            return page.locator('.canvas .modified .view-line', has_text=text).first
+
+        def comment(text):
+            row(text).click()
+            page.keyboard.press('Control+Enter')
+            page.locator('.composer textarea').wait_for()
+            return page.locator('.composer')
+        page.locator('.subject', has_text='#4242').click()
+        row('stock2').wait_for()
+        everything(page)
+        box = comment('stock2')
+        approve = box.get_by_label('Approve right away')
+        assert not approve.is_checked() and box.get_by_role('button', name='Save draft').is_visible()
+        box.locator('textarea').fill('Why start at two?')
+        approve.check()
+        screen('approve-on-save')
+        box.get_by_role('button', name='Save & approve').click()
+        card = page.locator('.comments .comment.approved', has_text='Why start at two?')
+        card.wait_for()
+        assert page.get_by_role('button', name='Submit review 1').is_enabled()
+        # The choice stays, for replies and decisions as well.
+        thread = page.locator('.comments [data-comment="thread:12"]')
+        thread.get_by_role('button', name='Reply', exact=True).click()
+        assert thread.get_by_label('Approve right away').is_checked()
+        thread.locator('.composer textarea').fill('It can, now.')
+        thread.get_by_role('button', name='Save & approve').click()
+        page.locator('.comments .comment.approved', has_text='It can, now.').wait_for()
+        page.locator('.comments [data-comment="thread:13"]').get_by_label('Thread status').select_option('active')
+        page.locator('.toast', has_text='Approved. Submit your review to apply it on Azure.').wait_for()
+        page.get_by_role('button', name='Submit review 3').wait_for()
+        # Approved words can be edited where they stand.
+        card.get_by_title('Edit wording').click()
+        assert card.get_by_label('Approve right away').is_checked()
+        card.locator('textarea').fill('Why does it start at two?')
+        card.get_by_role('button', name='Save & approve').click()
+        card = page.locator('.comments .comment.approved', has_text='Why does it start at two?')
+        card.wait_for()
+        card.get_by_title('Edit wording').click()
+        card.get_by_label('Approve right away').uncheck()
+        card.get_by_role('button', name='Save edit').click()
+        page.get_by_role('button', name='Submit review 2').wait_for()
+        edited = page.locator('.comments .comment', has_text='Why does it start at two?')
+        assert 'approved' not in edited.get_attribute('class') and edited.get_by_role('button', name='Edited').is_visible()
+        assert comment('stock3').get_by_label('Approve right away').is_checked(), 'One edit says nothing about new comments'
+        page.locator('.composer').get_by_role('button', name='Cancel').click()
+        page.get_by_title('Settings', exact=True).click()
+        habit = page.get_by_label('Approve what I write as soon as I save it')
+        assert habit.is_checked()
+        habit.uncheck()
+        click('Save preferences')
+        page.locator('dialog').wait_for(state='detached')
+        assert not comment('stock3').get_by_label('Approve right away').is_checked()
+        page.locator('.composer').get_by_role('button', name='Cancel').click()
+        page.get_by_title('Close PR view').click()
+    if '--browser' in sys.argv:
+        browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
+        kept = {o['body']: o['status'] for o in c.desk.request('session', url=c.url)['session']['draft_operations'].values() if o.get('body')}
+        assert kept == {'Why does it start at two?': 'draft', 'It can, now.': 'pending'}, kept
+    # studio.json can set it for every new workspace, and old files without it still work.
+    c.configure(writing=dict(approve_on_save=True))
+    (c.root / 'PowerReview/studio/preferences.json').unlink()
+    c.restart()
+    assert c.desk.request('init')['settings']['writing']['approve_on_save'] is True
+    c.configure()
+    c.restart()
+
+
 class Case:
     """One disposable workspace: a pull request with removed lines, and a Markdown file."""
+    def configure(self, **more):
+        (self.cfg / 'studio.json').write_text(json.dumps(dict(refresh_minutes=0, connections=[], theme='dark', **more)))
+
+    def restart(self):
+        self.desk.close()
+        self.desk = Desk(self.env)
     def __init__(self, tmp):
         root = self.root = Path(tmp)
         cfg = self.cfg = root / 'PowerReview'
         cfg.mkdir()
         self.env = dict(os.environ, XDG_CONFIG_HOME=tmp, XDG_DATA_HOME=tmp, POWERREVIEW_WORKSPACE='default',
                         POWERREVIEW_STUDIO_CONFIG=str(cfg / 'studio.json'), STUDIO_TEST_OFFLINE='')
-        (cfg / 'studio.json').write_text(json.dumps(dict(refresh_minutes=0, connections=[], theme='dark')))
+        self.configure()
         (cfg / 'powerreview.json').write_text(json.dumps(dict(auth=dict(azdo=dict(method='pat', pat_env_var='STUDIO_TEST_OFFLINE')))))
 
         def git(*args):
@@ -176,7 +285,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=temp if temp.exists() else None, ignore_cleanup_errors=True) as tmp:
         case = Case(tmp)
         try:
-            for part in (copying,):
+            for part in (copying, approving):
                 if only and part.__name__ not in only or part in (copying,) and '--browser' not in sys.argv:
                     continue
                 part(case)
@@ -184,7 +293,7 @@ def main():
             assert case.desk.request('traffic')['requests'] == 0
         finally:
             case.desk.close()
-    print('Writing passed: copying code from every view.')
+    print('Writing passed: copying code from every view, and approving while saving.')
 
 
 if __name__ == '__main__':

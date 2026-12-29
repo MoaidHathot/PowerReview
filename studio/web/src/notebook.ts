@@ -4,6 +4,8 @@ import { subjectKey, type Anchor } from './api'
 export type CardMemory = {
   mode?: string
   text?: string
+  /** Chosen for this text alone. Without it, the usual choice applies. */
+  approve?: boolean
   /** Its whole text is on screen. */
   open?: boolean
   /** The copy of the card somebody is writing in. */

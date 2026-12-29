@@ -985,6 +985,18 @@ export function SettingsDialog({
             <label className="check">
               <input
                 type="checkbox"
+                checked={config.writing.approve_on_save}
+                onChange={(e) => edit({ writing: { ...config.writing, approve_on_save: e.target.checked } })}
+              />
+              Approve what I write as soon as I save it
+            </label>
+            <small>
+              Comments, replies, likes and status changes of your own then only wait for Submit review. The box
+              beside Save does the same while you write. What agents draft still waits for your approval.
+            </small>
+            <label className="check">
+              <input
+                type="checkbox"
                 checked={config.local_experiments !== false}
                 onChange={(e) => edit({ local_experiments: e.target.checked })}
               />

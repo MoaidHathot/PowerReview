@@ -111,7 +111,13 @@ export type Change = {
 export type Changes = { seq: number; seen: number; seen_at?: string; unseen: number; items: Change[] }
 export type SavedTab = { url: string; title: string; number?: number }
 
+/** How Studio helps while you write a comment. */
+export type WritingSettings = {
+  /** What you save is approved, so it only waits for Submit review. */
+  approve_on_save: boolean
+}
 export type Settings = {
+  writing: WritingSettings
   projects: string[]
   inbox_repositories: InboxRepositories
   concurrency: number
