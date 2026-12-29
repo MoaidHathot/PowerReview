@@ -31,6 +31,7 @@ import {
 } from './api'
 import { Modal } from './ui'
 import { ModelPicker } from './model-picker'
+import { ConversationPreferences } from './conversation-preferences'
 import { WritingPreferences } from './writing-preferences'
 import { RepositorySettings } from './inbox-repositories'
 import { layoutChoice, layouts, type LayoutChoice } from './layout'
@@ -761,6 +762,12 @@ export function SettingsDialog({
           Writing
         </button>
         <button
+          className={page === 'conversations' ? 'selected' : ''}
+          onClick={() => changePage('conversations')}
+        >
+          Conversations
+        </button>
+        <button
           className={page === 'repositories' ? 'selected' : ''}
           onClick={() => changePage('repositories')}
         >
@@ -779,6 +786,14 @@ export function SettingsDialog({
             setup={setup}
             value={config.writing}
             change={(writing) => set((v) => ({ ...v, writing: { ...v.writing, ...writing } }))}
+          />
+        ) : page === 'conversations' ? (
+          <ConversationPreferences
+            setup={setup}
+            value={config.conversations}
+            change={(conversations) =>
+              set((v) => ({ ...v, conversations: { ...v.conversations, ...conversations } }))
+            }
           />
         ) : page === 'repositories' ? (
           <RepositorySettings

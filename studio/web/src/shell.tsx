@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, FileText, Moon, Plus, Settings2, Sun, X } from './icons'
 import { ago, api, isDark, useLoad, type Job, type Row, type Setup } from './api'
-import { AiMark, AiWorking } from './glyphs'
+import { AiAsks, AiMark, AiWorking } from './glyphs'
 import { pages } from './inbox'
 import { Panel } from './menu'
 import { Face } from './people'
@@ -20,6 +20,8 @@ export type TabInfo = {
   /** Your questions about it that are being answered, and answers you haven't read. */
   asking?: number
   answers?: number
+  /** Agents in it that can't go on without you. */
+  needs?: number
   /** Whose pull request it is. A face is found faster than a title. */
   author?: { name: string; id?: string; org?: string }
 }
@@ -97,8 +99,13 @@ export function TitleBar({
                 )}
                 {t.state && t.state !== 'active' && Icon && <Icon />}
                 <b>{t.title}</b>
-                {!!t.asking && <AiWorking size={14} className="ai-text" />}
-                {!t.asking && !!t.answers && (
+                {!!t.needs && (
+                  <span className="news-count" title="An agent asks you something">
+                    <AiAsks size={15} />
+                  </span>
+                )}
+                {!t.needs && !!t.asking && <AiWorking size={14} className="ai-text" />}
+                {!t.needs && !t.asking && !!t.answers && (
                   <span className="news-count ai-text" title="New answers to your questions">
                     <AiMark size={13} />
                     {t.answers}
@@ -145,7 +152,16 @@ export function TitleBar({
   )
 }
 
-const nav = [pages.inbox, pages.mine, pages.saved, pages.history, pages.dismissed, pages.local, pages.runs]
+const nav = [
+  pages.inbox,
+  pages.mine,
+  pages.saved,
+  pages.history,
+  pages.dismissed,
+  pages.local,
+  pages.talks,
+  pages.runs,
+]
 
 export function Rail({
   setup,
@@ -333,9 +349,20 @@ const shortcuts: [string, [string, string][]][] = [
     [
       ['Alt+↓ / Alt+↑', 'Next or previous comment'],
       ['Ctrl+Enter', 'Comment on the selection or line'],
+      ['Ctrl+I', 'Ask about the selection, or go on with your last conversation'],
       ['Ctrl+C', 'Copy the selected lines. The right mouse button has more'],
       ['Ctrl+F', 'Find in file'],
       ['Esc', 'Close the panel or composer'],
+    ],
+  ],
+  [
+    'In a conversation',
+    [
+      ['Enter', 'Ask. Shift+Enter starts a new line'],
+      ['@', 'Choose who answers'],
+      ['Alt+1 … 6', 'Answer an agent with one of its suggestions'],
+      ['Ctrl+V', 'Attach a picture or a file from the clipboard'],
+      ['← ↑ → ↓', 'Move a floating one by its title. With Shift, change its size'],
     ],
   ],
   [
@@ -374,12 +401,13 @@ export function Shortcuts({ close }: { close: () => void }) {
   )
 }
 
-export const railCounts = (all: Row[], inbox: Row[], dismissed: number, running: number) => ({
+export const railCounts = (all: Row[], inbox: Row[], dismissed: number, running: number, waiting: number) => ({
   [pages.inbox]: inbox.length,
   [pages.mine]: all.filter(
     (r) => r.mine && stateOf(r.status) !== 'completed' && stateOf(r.status) !== 'abandoned',
   ).length,
   [pages.saved]: all.filter((r) => r.saved).length,
   [pages.dismissed]: dismissed,
+  [pages.talks]: waiting,
   [pages.runs]: running,
 })

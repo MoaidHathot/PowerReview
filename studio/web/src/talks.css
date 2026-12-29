@@ -1,0 +1,1603 @@
+/* A conversation reads like the history of a branch. Its line runs down behind the faces: you are round, agents are
+   square. Whoever was asked for help leaves the line and joins it again, and every sheet hangs from its speaker. */
+.assistant {
+  --paper: var(--well);
+  --rail: color-mix(in srgb, var(--edge) 82%, transparent);
+  --branch: color-mix(in srgb, var(--ai) 62%, var(--edge));
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container: talk / inline-size;
+}
+
+/* Its head: the place it is about, and what can be done with all of it */
+.talk-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+  padding: 2px 6px 2px 14px;
+}
+.talk-head > .grow {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.talk-name {
+  font-size: 15px;
+}
+.talk-head input.talk-name:not([type='checkbox']) {
+  flex: 1;
+  margin-left: -8px;
+  padding: 3px 7px;
+  font-weight: 600;
+}
+.talk-place {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--mute);
+  font-size: 13px;
+}
+.talk-head .icon {
+  flex: none;
+  padding: 5px;
+}
+.talk-head .icon svg {
+  width: 15px;
+  height: 15px;
+}
+.table-of {
+  display: flex;
+  flex: none;
+  gap: 3px;
+  margin-right: 12px;
+}
+
+.talk-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+.talk-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.conversation {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  box-shadow: inset 0 3px 6px -3px #0006;
+  min-width: 0;
+  padding: 14px 13px 18px 12px;
+  overflow: auto;
+  overflow-x: hidden;
+}
+
+/* The line */
+.turn,
+.handover,
+.lanes,
+.in-line {
+  position: relative;
+}
+:is(.turn, .handover, .lanes, .in-line)::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 13px;
+  width: 2px;
+  background: var(--rail);
+}
+.turn {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  padding-bottom: 17px;
+}
+.turn > .face {
+  z-index: 1;
+  box-shadow: 0 0 0 4px var(--paper);
+}
+/* It starts at the first face and ends at the last one. */
+.exchange:first-of-type > .turn:first-child::before {
+  top: 14px;
+}
+.turn[data-last]::before {
+  bottom: auto;
+  height: 14px;
+}
+.exchange:first-of-type > .turn[data-last]:first-child::before {
+  display: none;
+}
+
+/* What you said is written on the desk itself. An answer is a sheet, cut toward its speaker. */
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 13px 11px;
+  border: 1px solid var(--edge);
+  border-radius: 2px 10px 10px;
+  background: var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--stand);
+}
+.message.me {
+  gap: 2px;
+  padding: 4px 0 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.message .byline {
+  gap: 7px;
+}
+.message .byline small {
+  white-space: nowrap;
+}
+.to {
+  color: var(--mute);
+  font-size: 13px;
+}
+.to b {
+  color: var(--soft);
+}
+.way {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--soft);
+  font-size: 12px;
+  line-height: 18px;
+}
+.way svg {
+  width: 12px;
+  height: 12px;
+}
+.handover {
+  padding: 1px 0 16px 38px;
+  color: var(--mute);
+  font-size: 13px;
+}
+.handover::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: 9.5px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--edge);
+  background: var(--paper);
+  transform: rotate(45deg);
+}
+.exchange:first-of-type > .handover:first-child::before {
+  top: 9px;
+}
+
+/* A branch: other agents were asked. It leaves the line, passes their faces and joins again. */
+.lanes {
+  margin-top: -5px;
+  padding: 0 0 12px 53px;
+}
+.lanes::after {
+  content: '';
+  position: absolute;
+  top: -8px;
+  bottom: 5px;
+  left: 14px;
+  width: 22px;
+  border: 2px solid var(--branch);
+  border-left: 0;
+  border-radius: 0 14px 14px 0;
+}
+/* It hasn't come back yet. */
+.lanes[data-open]::after {
+  bottom: 14px;
+  border-bottom: 0;
+  border-bottom-right-radius: 0;
+  mask: linear-gradient(#000 60%, #0003);
+}
+.lane {
+  position: relative;
+  min-width: 0;
+}
+.lane + .lane {
+  margin-top: 2px;
+}
+.lane > :is(summary, .lane-head) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  margin-left: -28px;
+  padding-right: 4px;
+  list-style: none;
+}
+.lane > summary {
+  cursor: pointer;
+}
+.lane > summary::-webkit-details-marker {
+  display: none;
+}
+.lane > :is(summary, .lane-head) .face {
+  z-index: 1;
+  box-shadow: 0 0 0 3px var(--paper);
+}
+.lane b {
+  flex: none;
+  font-size: 13.5px;
+}
+.lane .crop {
+  flex: 1;
+  color: var(--mute);
+  font-size: 13px;
+}
+.lane > summary:hover .crop {
+  color: var(--ink);
+}
+.lane > summary > svg:last-child,
+.lane-head > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--mute);
+}
+.lane-head > svg {
+  color: var(--ok);
+}
+.lane[open] > summary > svg:last-child {
+  transform: rotate(180deg);
+}
+.lane[data-state='failed'] .crop {
+  color: var(--no);
+}
+.lane time {
+  color: var(--ai);
+  font-variant-numeric: tabular-nums;
+}
+.lane-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 1px 0 10px;
+  padding: 9px 12px 11px;
+  border: 1px solid var(--line);
+  border-radius: 2px 9px 9px;
+  background: var(--bg);
+}
+.lane-body > blockquote {
+  margin: 0;
+  color: var(--mute);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+/* What an agent has looked at so far */
+.beats {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.beats li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--soft);
+  font-size: 13px;
+}
+.beats li:last-child {
+  animation: beat 0.25s ease-out;
+}
+.beats svg {
+  width: 13px;
+  height: 13px;
+  color: var(--mute);
+}
+.lane .beats {
+  padding-bottom: 6px;
+}
+@keyframes beat {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+.message.pending {
+  position: relative;
+  overflow: hidden;
+  padding: 7px 8px 9px 13px;
+}
+.doing {
+  color: var(--soft);
+  font-size: 13.5px;
+}
+.message.pending time {
+  font-variant-numeric: tabular-nums;
+}
+.message.pending .small {
+  flex: none;
+  padding: 3px 8px;
+  font-size: 13px;
+}
+.message.pending .small svg {
+  width: 11px;
+  height: 11px;
+}
+.message > .text-btn {
+  align-self: flex-start;
+}
+.in-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: -8px;
+  padding: 0 2px 14px 38px;
+  color: var(--mute);
+  font-size: 13px;
+}
+.in-line::before {
+  background: repeating-linear-gradient(var(--rail) 0 4px, transparent 4px 8px);
+}
+.in-line svg {
+  width: 13px;
+  height: 13px;
+}
+.unanswered {
+  flex-direction: column;
+  align-items: flex-start;
+  margin: -5px 0 16px 38px;
+  line-height: 1.5;
+}
+.unanswered svg {
+  color: inherit;
+}
+.keep-reading {
+  display: block;
+  margin: -2px 2px 7px;
+}
+
+/* Under an answer: what it rests on, and what to do with it */
+.trial-receipt {
+  flex-wrap: wrap;
+  align-self: flex-start;
+  justify-content: flex-start;
+  padding: 4px 9px;
+  border-color: color-mix(in srgb, var(--ai) 45%, transparent);
+  color: var(--ai);
+  font-size: 13px;
+}
+.trial-receipt b {
+  color: var(--tone, var(--ai));
+}
+.trial-receipt span {
+  color: var(--mute);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cite-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.citation {
+  max-width: 100%;
+  padding: 3px 8px;
+  border-color: var(--line);
+  font-size: 12.5px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.citation svg {
+  width: 12px;
+  height: 12px;
+}
+.also-read summary {
+  color: var(--mute);
+  font-size: 13px;
+  cursor: pointer;
+}
+.also-read .cite-list {
+  margin-top: 6px;
+}
+.was-asked {
+  color: var(--need);
+}
+.message > .outline {
+  align-self: flex-start;
+}
+.wording-box {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 9px 12px;
+  border: 1px dashed var(--edge);
+  border-radius: 7px;
+}
+.message .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  margin: 1px -8px -7px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.message .acts button {
+  gap: 5px;
+  padding: 3px 8px;
+  color: var(--mute);
+  font-size: 12.5px;
+}
+.message .acts button:hover:not(:disabled) {
+  color: var(--ink);
+}
+.message .acts svg {
+  width: 13px;
+  height: 13px;
+}
+/* The usual two at the end need no words. */
+.message .acts button:nth-last-child(-n + 2) span {
+  display: none;
+}
+/* Earlier answers only offer them to whoever looks at them. */
+.turn:not([data-last]) .acts {
+  height: 0;
+  padding: 0;
+  overflow: hidden;
+  border-color: transparent;
+  opacity: 0;
+}
+.turn:is(:hover, :focus-within) .acts {
+  height: auto;
+  padding-top: 4px;
+  border-color: var(--line);
+  opacity: 1;
+}
+
+/* Pictures and files on the table */
+.attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.attached button {
+  max-width: 220px;
+  padding: 4px 9px;
+  border-color: var(--line);
+  background: var(--bg);
+  font-size: 12.5px;
+}
+.attached button[data-picture] {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  border-color: var(--edge);
+}
+.attached [data-picture] img {
+  display: block;
+  max-width: 200px;
+  object-fit: cover;
+}
+.attached [data-picture] .crop {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 1px 6px;
+  background: #000a;
+  color: #fff;
+  font-size: 11px;
+  opacity: 0;
+}
+.attached [data-picture]:is(:hover, :focus-visible) .crop {
+  opacity: 1;
+}
+.attached-picture {
+  display: block;
+  max-width: 100%;
+  max-height: 76vh;
+  margin: 0 auto;
+  border-radius: 6px;
+}
+
+/* The passage or comment it grew from, pinned at the root of the line */
+.chat-focus {
+  position: relative;
+  margin: 0 0 16px;
+  padding: 9px 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.chat-focus:has(+ .exchange)::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 12px;
+  width: 2px;
+  height: 17px;
+  background: var(--rail);
+}
+.chat-focus:has(> .code-lines) {
+  padding: 0;
+}
+.chat-focus > .code-lines {
+  max-height: 190px;
+  border: 0;
+  border-radius: 8px;
+}
+.chat-focus > span,
+.chat-focus > small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-focus > span {
+  color: var(--ink);
+  font-weight: 600;
+}
+.chat-focus .byline {
+  margin-top: 8px;
+  color: var(--ink);
+}
+.chat-focus blockquote {
+  max-height: 104px;
+  margin: 5px 0 0;
+  overflow: auto;
+  color: var(--soft);
+  font: 400 13px/1.5 var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.thread-context-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 13.5px;
+}
+.chat-focus .thread-opening {
+  margin-top: 5px;
+  color: var(--mute);
+  font-weight: 400;
+}
+.thread-transcript {
+  margin-top: 7px;
+}
+.thread-transcript summary {
+  cursor: pointer;
+}
+.thread-transcript :is(section, p) {
+  margin: 9px 0;
+}
+.thread-transcript button,
+.question-ideas button {
+  justify-content: flex-start;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  background: var(--raised), var(--lift);
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+}
+.thread-transcript [aria-pressed='true'],
+.question-ideas button:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.branched {
+  margin: -2px 0 10px;
+}
+
+/* Before anybody has said anything */
+.opening-line {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 10px 6px 4px;
+}
+.opening-line > h3 {
+  max-width: 15em;
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.22;
+}
+.opening-line > p {
+  max-width: 34em;
+  color: var(--soft);
+  font: 400 14.5px/1.55 var(--text);
+}
+.opening-line .watermark {
+  position: absolute;
+  top: -8px;
+  right: -14px;
+  width: 132px;
+  height: 132px;
+  color: var(--ink);
+  opacity: 0.06;
+  stroke-width: 1.4;
+  pointer-events: none;
+}
+.question-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.question-ideas small {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ask-home {
+  margin-top: 18px;
+}
+
+/* What everybody agreed on so far. The agents keep it, you correct it. */
+.memory h4,
+.material h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 7px;
+  color: var(--soft);
+}
+.memory h4 svg {
+  width: 13px;
+  height: 13px;
+  color: var(--mute);
+}
+.memory li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0 5px 2px;
+  border-top: 1px solid var(--line);
+  font: 400 13.5px/1.45 var(--text);
+}
+.memory li::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 7px;
+  border-radius: 1px;
+  background: var(--ai);
+}
+.memory li span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.memory li .icon {
+  flex: none;
+  padding: 3px;
+  opacity: 0;
+}
+.memory li:is(:hover, :focus-within) .icon {
+  opacity: 1;
+}
+.memory .icon svg {
+  width: 12px;
+  height: 12px;
+}
+.memory form {
+  margin-top: 7px;
+}
+.memory input:not([type='checkbox']) {
+  width: 100%;
+  padding: 5px 8px;
+  border-style: dashed;
+  background: none;
+  box-shadow: none;
+  font-size: 13px;
+}
+.memory input:not([type='checkbox']):focus {
+  border-style: solid;
+  background: var(--field);
+}
+.memory-fold {
+  margin: 0 0 16px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+}
+.memory-fold > summary {
+  color: var(--soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+.memory-fold[open] > summary {
+  margin-bottom: 8px;
+}
+.memory-fold h4 {
+  display: none;
+}
+.material {
+  display: grid;
+  flex: none;
+  align-content: start;
+  gap: 24px;
+  width: clamp(230px, 24cqw, 320px);
+  padding: 16px 16px 20px;
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+.material .citation {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  margin-bottom: 4px;
+}
+@container talk (max-width: 900px) {
+  .material {
+    display: none;
+  }
+}
+@container talk (min-width: 901px) {
+  :is([data-frame='expanded'], [data-frame='page']) .memory-fold {
+    display: none;
+  }
+}
+
+/* Where you speak: what the agents see above it, how and by whom it is answered below */
+.chat-compose {
+  flex: none;
+  padding: 10px 11px 11px;
+}
+.moved-on {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.ask-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--field);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, #000 12%, transparent);
+}
+.ask-box:focus-within {
+  border-color: var(--ink);
+}
+.ask-box[data-dragging] {
+  outline: 2px dashed var(--ai);
+  outline-offset: 2px;
+}
+.ask-box .prompt {
+  padding: 5px 11px 3px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.ask-box .writing > textarea {
+  min-height: 44px;
+  max-height: 34vh;
+}
+.sights {
+  display: flex;
+  gap: 4px;
+  padding: 7px 7px 0;
+}
+.sight {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised), var(--lift);
+  color: var(--soft);
+  font-size: 12.5px;
+}
+/* Pictures and files need their names, so they may take a second row. */
+.sights:has(.file) {
+  flex-wrap: wrap;
+}
+.sights:has(.file) .sight {
+  flex: none;
+  max-width: 100%;
+}
+.sight svg {
+  width: 13px;
+  height: 13px;
+  color: var(--mute);
+}
+.sight button {
+  margin-right: -5px;
+  padding: 3px;
+}
+.sight button svg {
+  width: 11px;
+  height: 11px;
+}
+/* Out of sight, but in reach. A dashed edge means "not there yet" everywhere. */
+.sight.ghost {
+  border-style: dashed;
+  background: none;
+  color: var(--mute);
+}
+.sight.ghost:hover {
+  border-color: var(--mute);
+  color: var(--ink);
+}
+.sight.file {
+  padding-left: 3px;
+}
+.sight.file img {
+  border-radius: 3px;
+}
+.ask-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 6px;
+}
+.ways-switch {
+  flex: none;
+}
+.ways-switch button {
+  height: 24px;
+  padding: 0 7px;
+  gap: 5px;
+}
+.ways-switch button:not(.on) span {
+  display: none;
+}
+.ways-switch svg {
+  width: 14px;
+  height: 14px;
+}
+.whom {
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 7px 0 4px;
+  color: var(--ink);
+}
+.whom > svg {
+  width: 12px;
+  height: 12px;
+  color: var(--mute);
+}
+.ask-controls .send {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 7px;
+}
+
+/* An agent asks you. Its question hangs from the answer, along a perforation. */
+.asks-you {
+  display: grid;
+  gap: 5px;
+  margin: 7px -13px -11px;
+  padding: 8px 9px 12px 13px;
+  border-top: 2px dashed color-mix(in srgb, var(--need) 60%, var(--lift));
+  border-radius: 0 0 9px 9px;
+  background: color-mix(in srgb, var(--need) 13%, var(--lift));
+}
+.ask-box[data-asked] {
+  border-color: var(--need);
+}
+.asks-you .byline b {
+  color: var(--need);
+}
+.asks-you p {
+  padding-right: 4px;
+  font: 400 14.5px/1.45 var(--text);
+}
+.asks-you[data-later] {
+  gap: 0;
+  padding-block: 5px 9px;
+  border-color: var(--line);
+  background: none;
+}
+.asks-you[data-later] b {
+  color: var(--soft);
+  font-weight: 400;
+}
+.asks-you[data-later] p {
+  overflow: hidden;
+  color: var(--mute);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asks-you .icon {
+  padding: 4px;
+}
+.asks-you .icon svg {
+  width: 13px;
+  height: 13px;
+}
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 3px;
+}
+.options button {
+  gap: 7px;
+  padding: 4px 11px 4px 5px;
+  border-color: color-mix(in srgb, var(--need) 45%, transparent);
+  background: var(--bg);
+  color: var(--ink);
+  text-align: left;
+}
+.options button:hover:not(:disabled) {
+  border-color: var(--need);
+}
+.options kbd {
+  padding: 0 5px;
+}
+
+/* Who answers */
+.who-panel {
+  width: min(392px, calc(100vw - 16px));
+  padding: 6px;
+}
+.who-list {
+  display: grid;
+  gap: 1px;
+  max-height: min(430px, 52vh);
+  overflow: auto;
+}
+.who-list button {
+  justify-content: flex-start;
+  gap: 11px;
+  width: 100%;
+  padding: 6px 9px;
+  color: var(--ink);
+  text-align: left;
+}
+.who-list button > span:not(.face) {
+  flex: 1;
+  min-width: 0;
+}
+.who-list :is(b, small) {
+  display: block;
+}
+.who-list button:first-child {
+  margin-bottom: 4px;
+}
+.who-list [aria-checked='true'] {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.who-more {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 9px 6px;
+  border-top: 1px solid var(--line);
+  font-size: 13.5px;
+}
+.who-more > label:not(.check) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.who-model > summary {
+  color: var(--soft);
+  cursor: pointer;
+}
+.who-model[open] > summary {
+  margin-bottom: 8px;
+}
+
+/* Tabs for conversations: smaller cousins of the ones in the title bar */
+.talk-tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  height: 40px;
+  padding: 0 5px 0 4px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--band) 55%, var(--bg));
+}
+.talk-tabs > button {
+  flex: none;
+  padding: 5px;
+}
+.talk-tabs > button svg {
+  width: 15px;
+  height: 15px;
+}
+.talk-strip-tabs {
+  display: flex;
+  flex: 1;
+  align-self: flex-end;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  height: 36px;
+  margin-bottom: -1px;
+  padding: 0 4px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+/* When it gets tight, the one in front keeps its name the longest. The others shrink to their faces. */
+.talk-tab {
+  position: relative;
+  display: flex;
+  flex: 0 1 158px;
+  align-items: center;
+  min-width: 34px;
+  height: 34px;
+  container-type: inline-size;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+}
+.talk-tab.on {
+  flex: 0 0.3 210px;
+  min-width: 96px;
+  border-color: var(--line);
+  background: var(--bg);
+  box-shadow: inset 0 1px 0 var(--shine);
+}
+.talk-tab:not(.on):hover {
+  background: var(--hover);
+}
+.talk-tab [role='tab'] {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 7px;
+  height: 100%;
+  padding: 0 3px 0 8px;
+  border: 0;
+  font-size: 13px;
+}
+.talk-tab [role='tab']:hover {
+  background: none;
+}
+.talk-tab.on [role='tab'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.talk-tab .face {
+  opacity: 0.75;
+}
+.talk-tab.on .face {
+  opacity: 1;
+}
+@container (max-width: 66px) {
+  .talk-tab:not(.on) :is(.crop, .tab-close) {
+    display: none;
+  }
+}
+.talk-tab .tab-close {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-right: 5px;
+  padding: 0;
+  border-radius: 5px;
+  opacity: 0;
+}
+.talk-tab .tab-close svg {
+  width: 11px;
+  height: 11px;
+}
+.talk-tab:is(:hover, .on) .tab-close,
+.talk-tab .tab-close:focus-visible {
+  opacity: 1;
+}
+.talk-tab[data-state='needs'] [role='tab'] {
+  color: var(--need);
+}
+.talk-tab:is([data-state='answered'], [data-state='working']):not(.on) [role='tab'] {
+  color: var(--ink);
+}
+.talk-tab[data-state='working']::after {
+  content: '';
+  position: absolute;
+  right: 6px;
+  bottom: 1px;
+  left: 6px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--ai), transparent) 0 / 45% 100% no-repeat;
+  animation: loading 1.9s linear infinite;
+}
+.need-text,
+.talk .need-text,
+.inspector-tabs .ask svg.ai-asks {
+  color: var(--need);
+}
+
+/* A conversation in a window of its own */
+.floating-talk {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  overflow-clip-margin: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 11px;
+  background: var(--bg);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--float);
+}
+.floating-talk .talk-head {
+  min-height: 40px;
+  padding: 3px 5px 3px 14px;
+  border-radius: 10px 10px 0 0;
+  background: var(--band);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.floating-talk .talk-head:active {
+  cursor: grabbing;
+}
+.floating-talk .talk-head .grow {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  line-height: 1.3;
+}
+.floating-talk .talk-name {
+  font-size: 14px;
+}
+.floating-talk .talk-place {
+  font-size: 12.5px;
+}
+.floating-talk .talk-place .text-btn {
+  padding: 0;
+  font-size: inherit;
+}
+.edge {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+.edge:is([data-edge='n'], [data-edge='s']) {
+  right: 10px;
+  left: 10px;
+  height: 7px;
+  cursor: ns-resize;
+}
+.edge:is([data-edge='e'], [data-edge='w']) {
+  top: 10px;
+  bottom: 10px;
+  width: 7px;
+  cursor: ew-resize;
+}
+.edge[data-edge*='n'] {
+  top: -4px;
+}
+.edge[data-edge*='s'] {
+  bottom: -4px;
+}
+.edge[data-edge$='e'] {
+  right: -4px;
+}
+.edge[data-edge$='w'] {
+  left: -4px;
+}
+.edge:is([data-edge='ne'], [data-edge='nw'], [data-edge='se'], [data-edge='sw']) {
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+}
+.edge:is([data-edge='ne'], [data-edge='sw']) {
+  cursor: nesw-resize;
+}
+
+/* The whole desk for conversations: the list, what is being said, and what is on the table */
+.workspace {
+  position: relative;
+}
+.talk-room {
+  display: grid;
+  grid-template-columns: clamp(250px, 23%, 340px) minmax(0, 1fr);
+  gap: 6px;
+  min-height: 0;
+}
+.workspace > .talk-room {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: var(--desk);
+}
+.workspace:has(> .talk-room) > :not(.talk-room) {
+  visibility: hidden;
+}
+.talk-room > :is(.talk-index, .assistant) {
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent),
+    var(--stand);
+}
+.talk-room .talk-head {
+  min-height: 50px;
+  padding: 4px 10px 4px 20px;
+}
+.talk-room .talk-name {
+  font-size: 17px;
+}
+/* Lines of text stay short enough to read, however wide the desk is. */
+.talk-room .conversation {
+  padding: 24px max(22px, calc((100% - 780px) / 2)) 26px;
+}
+.talk-room .chat-compose {
+  padding: 12px max(22px, calc((100% - 780px) / 2)) 16px;
+}
+/* A new conversation starts in the middle of the desk. It moves down once there is something to read. */
+.talk-room .talk-main:has(.opening-line) {
+  justify-content: center;
+  padding-bottom: 9vh;
+  background: var(--paper);
+}
+.talk-room .conversation:has(.opening-line) {
+  flex: 0 1 auto;
+  overflow: visible;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.talk-room .talk-main:has(.opening-line) .chat-compose {
+  padding-top: 4px;
+}
+.talk-room .opening-line > h3 {
+  font-size: 30px;
+}
+.talk-room .opening-line > p {
+  font-size: 15.5px;
+}
+.talk-room .watermark {
+  top: -66px;
+  right: -70px;
+  width: 280px;
+  height: 280px;
+}
+.talk-room .message .markdown {
+  font-size: 15px;
+}
+.talk-index {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.talk-index-head {
+  display: grid;
+  gap: 8px;
+  flex: none;
+  padding: 11px 11px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.talk-index .search input:not([type='checkbox']) {
+  width: 100%;
+}
+.talk-index .scroll {
+  padding: 4px 6px 14px;
+}
+.talk-index h4 {
+  padding: 13px 9px 4px;
+  color: var(--mute);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.talk-index h4 button {
+  margin: -3px -6px;
+  padding: 2px 5px;
+  gap: 4px;
+  color: inherit;
+  font-size: inherit;
+}
+.talk-index h4 svg {
+  width: 13px;
+  height: 13px;
+}
+.talk-index [data-group='Waiting for you'] h4 {
+  color: var(--need);
+}
+.talk-index p {
+  padding: 14px 10px;
+}
+.talk-index .talk {
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 9px;
+}
+.talk-index .talk > :is(svg, .face) {
+  margin-top: 1px;
+}
+.talks .pinned {
+  width: 12px;
+  height: 12px;
+  color: var(--mute);
+}
+.talks [data-state='needs'] .standing {
+  color: var(--need);
+  font-weight: 600;
+}
+.talks li[data-state='settled'] {
+  opacity: 0.7;
+}
+@media (max-width: 1050px) {
+  .talk-room {
+    grid-template-columns: 236px minmax(0, 1fr);
+  }
+}
+/* The page has a sheet around it already. */
+.of-page {
+  flex: 1;
+  margin: clamp(12px, 2vh, 20px) calc(-1 * clamp(14px, 1.6vw, 30px)) 0;
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+.of-page > :is(.talk-index, .assistant) {
+  border-radius: 0;
+  box-shadow: none;
+}
+.of-page > .talk-index {
+  border-right: 1px solid var(--line);
+}
+.of-page > .talk-index,
+.of-page > .assistant {
+  background: none;
+}
+.of-page .talk-head {
+  min-height: 46px;
+}
+.of-page .chat-compose {
+  padding-bottom: 18px;
+}
+
+/* On Home: who can't go on without you, and what came back */
+.waiting-for-you {
+  flex: none;
+  margin-top: clamp(10px, 1.6vh, 16px);
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--lift);
+  box-shadow:
+    inset 0 1px 0 var(--shine),
+    var(--rest);
+}
+.waiting-head {
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--ai) 11%, transparent);
+  color: var(--soft);
+  text-align: left;
+}
+.waiting-head b {
+  color: var(--ink);
+}
+.waiting-for-you[data-needs] {
+  border-color: color-mix(in srgb, var(--need) 55%, var(--edge));
+}
+.waiting-for-you[data-needs] .waiting-head {
+  background: color-mix(in srgb, var(--need) 15%, transparent);
+}
+.waiting-for-you[data-needs] .waiting-head b {
+  color: var(--need);
+}
+.waiting-for-you ul {
+  padding: 3px 4px 4px;
+}
+.waiting-for-you li + li {
+  border-top: 1px solid var(--line);
+}
+.waiting-for-you li.quiet {
+  padding: 6px 9px 4px;
+  font-size: 13px;
+}
+.waiting-for-you li button {
+  display: grid;
+  grid-template-columns: 18px minmax(120px, 290px) minmax(0, 1fr) minmax(0, 260px) 34px;
+  gap: 12px;
+  justify-items: start;
+  width: 100%;
+  padding: 6px 9px;
+  color: var(--ink);
+  text-align: left;
+}
+.waiting-for-you {
+  container-type: inline-size;
+}
+@container (max-width: 900px) {
+  .waiting-for-you li button {
+    grid-template-columns: 18px minmax(100px, 1fr) minmax(0, 1.5fr) 34px;
+  }
+  .waiting-for-you li small {
+    display: none;
+  }
+}
+.waiting-for-you li button > .crop {
+  width: 100%;
+}
+.waiting-for-you li time {
+  justify-self: end;
+}
+.waiting-for-you .standing {
+  color: var(--soft);
+}
+.waiting-for-you [data-state='needs'] .standing {
+  color: var(--need);
+}
+.waiting-for-you [data-state='answered'] .standing {
+  color: var(--ai);
+}
+.waiting-for-you [data-state='failed'] .standing {
+  color: var(--no);
+}
+
+/* The editor asks whatever is under the pointer for its class, and a drawing has none it understands. */
+.monaco-editor .pin * {
+  pointer-events: none;
+}
+/* A conversation about some lines: the note itself stands in the margin, quiet until there is news. */
+.chat {
+  --pin: var(--mute);
+}
+.chat:is([data-state='working'], [data-state='waiting'], [data-state='answered']) {
+  --pin: var(--ai);
+}
+.chat[data-state='needs'] {
+  --pin: var(--need);
+}
+.chat[data-state='failed'] {
+  --pin: var(--no);
+}
+:is(.monaco-editor .pin, .paper-pin, .annotation-index).chat {
+  --cut: var(--code);
+  background: none;
+  box-shadow: none;
+  color: var(--pin);
+}
+:is(.pin, .paper-pin, .annotation-index).chat:hover {
+  outline: none;
+  background: color-mix(in srgb, var(--pin) 22%, transparent);
+  color: var(--pin);
+}
+.monaco-editor .note-strip.chat:not(.focus-strip) {
+  border: 0;
+  background: none;
+}
+.monaco-editor .anchor-rail.chat {
+  border-left-style: dotted;
+}
+.file-talk {
+  display: inline-flex;
+  flex: none;
+}
+
+/* Preferences: where a conversation opens, drawn in a few strokes */
+.places {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0;
+  border: 0;
+}
+.places legend {
+  margin-bottom: 7px;
+}
+.places label {
+  position: relative;
+  display: grid;
+  gap: 1px;
+  padding: 9px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  cursor: pointer;
+}
+.places label:hover {
+  border-color: var(--mute);
+}
+.places label.on {
+  border-color: var(--ink);
+  background: var(--raised), var(--lift);
+  box-shadow: var(--rest);
+}
+.places input {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+}
+.places input:not(:checked) {
+  opacity: 0;
+}
+.sketch {
+  width: min(100%, 158px);
+  margin-bottom: 8px;
+}
+.sketch rect {
+  fill: color-mix(in srgb, var(--ink) 5%, transparent);
+  stroke: var(--edge);
+  stroke-width: 1.2;
+}
+.sketch rect.on {
+  fill: color-mix(in srgb, var(--ai) 38%, var(--bg));
+  stroke: var(--ai);
+}
+.sketch path {
+  stroke: var(--edge);
+  stroke-width: 1.6;
+}
+
+/* The arrow beside Ask */
+.ask-split {
+  display: inline-flex;
+}
+.ask-split button:first-child {
+  padding-right: 6px;
+  border-radius: 5px 0 0 5px;
+}
+.ask-split button:last-child {
+  padding-inline: 3px;
+  border-radius: 0 5px 5px 0;
+}
+.ask-split button:last-child svg {
+  width: 12px;
+  height: 12px;
+}
+.ask-split:hover button:last-child {
+  box-shadow: -1px 0 color-mix(in srgb, var(--bg) 26%, transparent);
+}
+
+.titlebar .queue-counter.needs {
+  border-color: color-mix(in srgb, var(--need) 60%, transparent);
+  color: var(--need);
+  font-weight: 600;
+}
+:root[data-theme='light'] .titlebar .queue-counter.needs {
+  border-color: #ff7fa9aa;
+  color: #ff7fa9;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .talk-tab[data-state='working']::after,
+  .beats li:last-child {
+    animation: none;
+  }
+}

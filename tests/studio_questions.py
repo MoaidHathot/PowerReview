@@ -343,7 +343,7 @@ def reading(c):
         # One conversation leads to the others.
         page.locator('.switcher').click()
         page.get_by_role('dialog', name='Conversations').locator('.talk', has_text='The whole review').click()
-        page.locator('.chat-focus', has_text='Check inventory').wait_for()
+        page.locator('.talk-place', has_text='The whole review').wait_for()
 
         # What a check was, in words, with its program and output.
         page.get_by_title('Back to discussions').click()
@@ -573,10 +573,14 @@ def passage(c):
         clipped = chip.locator('.signoff-text').evaluate("e=>{const b=e.closest('button').getBoundingClientRect(),r=e.getBoundingClientRect();return r.top<b.top||r.bottom>b.bottom}")
         assert not clipped, 'Both lines fit'
         screen('document-asking')
+        # The tab goes on with the last conversation. The other one has a tab beside it, and a new one shows both.
         page.get_by_label('Ask PowerReviewer').click()
+        page.locator('.talk-tab.on', has_text='and this one?').wait_for()
+        assert page.locator('.talk-tab').count() == 2
+        page.get_by_title('New conversation').click()
         home = page.locator('.ask-home')
         home.locator('.talk').nth(1).wait_for()
-        assert 'Notes.md L5' in home.inner_text() and 'Notes.md L6' in home.inner_text() and not page.locator('.switcher').count()
+        assert 'Notes.md L5' in home.inner_text() and 'Notes.md L6' in home.inner_text() and page.locator('.switcher').inner_text().strip() == '2'
         screen('ask-home')
         c.gate('second-reason')
         home.locator('[data-state=answered]', has_text='and this one?').wait_for(timeout=20000 * PATIENCE)
@@ -584,12 +588,11 @@ def passage(c):
         page.locator('.chat-focus blockquote', has_text='Second reason').wait_for()
         page.locator('.message', has_text='Answer second-reason').wait_for()
         # A question about everything belongs to the same place, and the others stay one click away.
-        page.get_by_title('Back to discussions').click()
-        page.get_by_label('Ask PowerReviewer').click()
+        page.locator('.talk-tab', has_text='New conversation').get_by_role('tab').click()
         page.locator('.prompt textarea').fill('Anything: about the whole document')
         page.locator('.prompt textarea').press('Enter')
         page.locator('.message', has_text='Noted.').wait_for(timeout=20000 * PATIENCE)
-        assert not home.count() and page.locator('.switcher').inner_text().strip() == '2 others'
+        assert not home.count() and page.locator('.switcher').inner_text().strip() == '3'
         c.gate('first-reason')
         chip.get_by_text('New answer', exact=True).wait_for(timeout=20000 * PATIENCE)
         chip.click()

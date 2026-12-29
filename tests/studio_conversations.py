@@ -117,7 +117,7 @@ def picture(width=320, height=180):
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
 
     def row(y):
-        return b'\0' + b''.join(bytes((40 + x // 4, 90 + y // 3, 150 if (x // 40 + y // 40) % 2 else 90)) for x in range(width))
+        return b'\0' + b''.join(bytes(((40 + x // 4) % 256, 90 + y // 3, 150 if (x // 40 + y // 40) % 2 else 90)) for x in range(width))
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>2I5B', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b''.join(map(row, range(height))))) + chunk(b'IEND', b'')
 
 
@@ -170,8 +170,7 @@ def team(c):
     """Agents ask each other. The user sees who was asked what, live and afterwards."""
     start = len(c.asked())
     c.ask('thread:13', order('Is it worth it?', read='Checkout.cs', gate='lead', consult=[['performance', order('What does it cost?', text='Two ms.', gate='perf', read='Checkout.cs')], ['Tests', order('Is it covered?', fail='No.')], ['nobody', 'Hello?']]))
-    row = c.until(lambda: (r := c.row('thread:13')) and r['team'] and r, 'a specialist at work')
-    assert row['team'] == ['Performance'] and row['step'] == 'Asking Performance', row
+    c.until(lambda: (r := c.row('thread:13')) and (r['team'], r['step']) == (['Performance'], 'Asking Performance'), lambda: f"a specialist at work: {c.row('thread:13')}")
     c.until(lambda: len(c.desk.request('conversation_working', url=c.url, topic='thread:13')['turns'][0]['lanes'][1]['beats']) == 1, 'what it read')
     lanes = c.talk('thread:13')['turns'][0]['lanes']
     assert [(l['name'], l['task'], l['ended']) for l in lanes] == [('PowerReviewer', None, None), ('Performance', lanes[1]['task'], None)] and lanes[1]['task'].startswith('What does it cost?')
@@ -323,6 +322,519 @@ def defaults(c):
     assert 'generalist' not in c.desk.request('review_setup', url=c.url)['agents']
 
 
+def soon(page, ready, what):
+    """Wait in a way that lets the page go on: it talks to this process."""
+    deadline = time.monotonic() + 20 * PATIENCE
+    while not (found := ready()):
+        assert time.monotonic() < deadline, what
+        page.wait_for_timeout(50)
+    return found
+
+
+def quiet(c):
+    """Whatever earlier parts left behind has been read and answered."""
+    for t in c.desk.request('conversations'):
+        t = t['talk']
+        c.desk.request('conversation_seen', url=t['url'], topic=t['topic'])
+        if t['asks']:
+            c.change(t['topic'], t['url'], dismiss=True)
+
+
+def enter(page):
+    page.locator('.subject', has_text='#4242').click()
+    page.locator('.modified .view-line').first.wait_for()
+    page.wait_for_timeout(400)
+
+
+def drag(page, first, last):
+    a, b = (page.locator('.modified .view-line').nth(n - 1).bounding_box() for n in (first, last))
+    page.mouse.move(a['x'] + 2, a['y'] + 10)
+    page.mouse.down()
+    page.mouse.move(b['x'] + 120, b['y'] + 10, steps=6)
+    page.mouse.up()
+    page.locator('.selection-menu').wait_for()
+
+
+class Panel:
+    """One conversation on screen, wherever it is."""
+    def __init__(self, page, frame='.inspector'):
+        self.page, self.at = page, page.locator(frame)
+        self.box = self.at.locator('.prompt textarea')
+
+    def ask(self, words, **orders):
+        self.box.fill(order(words, **orders) if orders else words)
+        self.box.press('Enter')
+        self.at.locator('.message.me', has_text=words).last.wait_for()
+        assert self.box.input_value() == ''
+
+    def hear(self, words):
+        self.at.locator('.message:not(.me, .pending)', has_text=words).last.wait_for(timeout=30000 * PATIENCE)
+
+    def mode(self, name=None):
+        radio = self.at.get_by_role('radio', name=name) if name else self.at.locator('.ways-switch [aria-checked=true]')
+        if name:
+            radio.click()
+        return radio.get_attribute('aria-label')
+
+    def whom(self):
+        button = self.at.get_by_label('Who should answer')
+        return button.inner_text().strip(), button.get_attribute('title')
+
+    def sights(self):
+        """What is in sight, and what could be."""
+        return [(s.inner_text().strip(), 'ghost' in s.get_attribute('class')) for s in self.at.locator('.sights .sight').all() if s.inner_text().strip()]
+
+
+def paste(area, name, mime, data):
+    area.evaluate("""(area,[name,mime,data])=>{const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0)),t=new DataTransfer();t.items.add(new File([bytes],name,{type:mime}));
+        area.dispatchEvent(new ClipboardEvent('paste',{clipboardData:t,bubbles:true,cancelable:true}))}""", [name, mime, base64.b64encode(data).decode()])
+
+
+def talking(c):
+    """Asking about code, switching who answers and how, and several conversations as tabs."""
+    quiet(c)
+    def scenario(page, click, screen):
+        enter(page)
+        p = Panel(page)
+        drag(page, 2, 4)
+        page.locator('.selection-menu').get_by_role('button', name='Ask', exact=True).click()
+        p.at.locator('.chat-focus .code-lines', has_text='stock2').wait_for()
+        assert p.mode() == 'Investigate' and p.whom() == ('Auto', 'PowerReviewer leads, and asks others when it helps')
+        assert p.sights() == [('#4242 + repository', False), ('L2–4', False)], p.sights()
+        # Exploring starts with an open mind: the review steps out of sight, and somebody else leads.
+        p.mode('Explore')
+        assert p.sights()[0] == ('#4242 + repository', True) and p.whom()[1].startswith('Generalist') and p.box.get_attribute('placeholder') == 'What if…'
+        p.mode('Investigate')
+        assert p.sights()[0] == ('#4242 + repository', False)
+        # Whoever decides that themselves isn't overruled.
+        p.at.locator('.sight', has_text='#4242').get_by_title('Take it out of sight').click()
+        p.mode('Explore')
+        p.mode('Investigate')
+        assert p.sights()[0] == ('#4242 + repository', True)
+        p.at.locator('.sight.ghost', has_text='#4242').click()
+        p.ask('What is this?')
+        p.hear('ask: What is this?')
+        assert p.at.locator('.talk-tab.on').inner_text().strip() == 'What is this?', 'Until somebody names it, the question does'
+        # @ chooses who answers and leaves no text. Another agent takes over, and later comes back.
+        p.box.press_sequentially('@perf')
+        page.get_by_role('listbox', name='Ask an agent').get_by_role('option', name='Performance').wait_for()
+        screen('talk-choose-agent')
+        p.box.press('Enter')
+        assert p.box.input_value() == '' and p.whom() == ('Performance', 'Performance answers')
+        p.ask('Costs?')
+        p.hear('performance: Costs?')
+        assert p.at.locator('.to').last.inner_text() == 'to Performance' and p.at.locator('.handover').last.inner_text() == 'Performance takes over'
+        p.at.locator('.turn[data-last]').get_by_role('button', name='Challenge').click()
+        p.hear('challenger: Challenge this.')
+        assert p.mode() == 'Challenge' and p.at.locator('.handover').last.inner_text() == 'Challenger takes the other side'
+        assert c.asked()[-1]['input']['conversation'][-1]['speaker'] == 'Performance'
+        p.box.press_sequentially('@powerr')
+        p.box.press('Enter')
+        p.mode('Investigate')
+        p.ask('Settled?', title='Reading stock')
+        p.hear('ask: Settled?')
+        assert p.at.locator('.handover').last.inner_text() == 'Back to PowerReviewer'
+        p.at.locator('.talk-tab.on', has_text='Reading stock').wait_for()
+        assert p.at.locator('.way').all_inner_texts() == ['Challenge', 'Investigate'], 'Only a change of mind is worth a word'
+
+        # A branch takes the beginning along and leaves everything else where it was.
+        first = p.at.locator('.turn.agent').first
+        first.hover()
+        first.get_by_title('Go on from here in a conversation of its own').click()
+        p.at.locator('.branched', has_text='Reading stock').wait_for()
+        assert p.at.locator('.message').count() == 2 and p.at.locator('.talk-tab').count() == 2
+        p.ask('Somewhere else')
+        p.hear('ask: Somewhere else')
+        # What was typed, attached and chosen waits in each tab.
+        p.box.fill('Half a thou')
+        paste(p.box, 'image.png', 'image/png', picture())
+        p.at.locator('.sight.file', has_text='Pasted picture').wait_for()
+        p.mode('Challenge')
+        p.at.locator('.talk-tab', has_text='Reading stock').first.get_by_role('tab').click()
+        p.at.locator('.message.me', has_text='Costs?').wait_for()
+        assert (p.box.input_value(), p.mode(), p.at.locator('.sight.file').count()) == ('', 'Investigate', 0), (p.box.input_value(), p.mode(), p.at.locator('.sight.file').count())
+        p.at.locator('.talk-tab', has_text='branch').get_by_role('tab').click()
+        p.at.locator('.branched').wait_for()
+        assert (p.box.input_value(), p.mode(), p.at.locator('.sight.file').count()) == ('Half a thou', 'Challenge', 1), (p.box.input_value(), p.mode(), p.at.locator('.sight.file').count())
+        screen('talk-tabs')
+        # A closed tab is only put away.
+        p.at.locator('.talk-tab.on .tab-close').click()
+        assert p.at.locator('.talk-tab').count() == 1
+        p.at.locator('.switcher').click()
+        page.get_by_role('dialog', name='Conversations').locator('.talk', has_text='branch').click()
+        assert p.box.input_value() == 'Half a thou'
+
+        # Name it, pin it, put it away, delete it.
+        more = p.at.get_by_title('More for this conversation')
+        more.click()
+        page.get_by_role('menuitem', name='Rename').click()
+        name = page.get_by_label('Name of this conversation')
+        name.fill('A side street')
+        name.press('Enter')
+        p.at.locator('.talk-tab.on', has_text='A side street').wait_for()
+        more.click()
+        page.get_by_role('menuitem', name='Settled. Put it away').click()
+        soon(page, lambda: any(t['settled'] and t['name'] == 'A side street' for t in c.desk.request('questions', urls=[c.url])), 'settled')
+        more.click()
+        page.get_by_role('menuitem', name='Delete…').click()
+        page.locator('dialog').get_by_role('button', name='Delete', exact=True).click()
+        p.at.locator('.talk-tab', has_text='A side street').wait_for(state='detached')
+        assert not any(t['name'] == 'A side street' for t in c.desk.request('questions', urls=[c.url]))
+
+        # The arrow beside Ask: an idea, something general, or this code for another conversation.
+        page.get_by_title('Back to discussions').click()
+
+        def also(item):
+            page.get_by_label('More ways to ask').click()
+            page.get_by_role('menuitem', name=item).click()
+        page.locator('.modified .pin.chat').wait_for()
+        also('Explore an idea')
+        assert p.mode() == 'Explore' and p.sights() == [('#4242 + repository', True), ('L2–4', False), ('Checkout.cs', True)], p.sights()
+        p.ask('A cache?')
+        p.hear('generalist: A cache?')
+        assert c.asked()[-1]['input']['brief'] is None and c.asked()[-1]['input']['materials'][0]['text'].startswith('var stock2')
+        p.at.get_by_role('button', name='Check against the PR').click()
+        p.hear('ask: Hold this against this pull request')
+        assert c.asked()[-1]['input']['brief'] and p.sights()[0] == ('#4242 + repository', False)
+        assert not p.at.locator('.turn[data-last]').get_by_role('button', name='Check against the PR').count()
+        page.get_by_title('Back to discussions').click()
+        also('Ask something general')
+        assert p.sights() == [('#4242 + repository', True), ('L2–4', True), ('Checkout.cs', True)] and p.whom()[1].startswith('Generalist')
+        p.ask('What is a stock?')
+        p.hear('generalist: What is a stock?')
+        page.get_by_title('Back to discussions').click()
+        also('Add to “What is a stock?”')
+        p.at.locator('.sight.file', has_text='Checkout.cs L2–4').wait_for()
+        p.ask('And this?')
+        p.hear('generalist: And this?')
+        assert 'var stock2 = 2;' in c.asked()[-1]['input']['materials'][0]['text'] and c.asked()[-1]['input']['materials'][0]['name'] == 'Checkout.cs L2–4'
+        # Ctrl+I asks about the selection from anywhere.
+        page.get_by_title('Back to discussions').click()
+        page.keyboard.press('Control+i')
+        p.at.locator('.message', has_text='Settled?').first.wait_for()
+        page.get_by_title('Close PR view').click()
+    browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
+
+
+def frames(c):
+    """The same conversation beside the code, over it, and on the whole desk."""
+    quiet(c)
+    def scenario(page, click, screen):
+        enter(page)
+        docked, window, desk = Panel(page), Panel(page, '.floating-talk'), Panel(page, '.talk-room')
+        page.get_by_label('Ask PowerReviewer').click()
+        docked.ask('Is it slow?', title='Speed')
+        docked.hear('ask: Is it slow?')
+        docked.box.fill('And if it')
+        docked.at.get_by_title('Float it over the code').click()
+        window.at.wait_for()
+        assert window.box.input_value() == 'And if it' and not page.locator('.inspector .talk-tabs').count() and page.locator('.comments').is_visible()
+        head, place = window.at.locator('.talk-head'), lambda: tuple(round(window.at.bounding_box()[k]) for k in ('x', 'y', 'width', 'height'))
+
+        def pull(x, y, dx, dy):
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + dx / 2, y + dy / 2)
+            page.mouse.move(x + dx, y + dy)
+            page.mouse.up()
+            page.wait_for_timeout(120)
+        x, y, w, h = place()
+        pull(x + 180, y + 14, -120, 30)
+        assert place() == (x - 120, y + 30, w, h), (place(), (x, y, w, h))
+        x, y, w, h = place()
+        pull(x + w - 1, y + h - 1, 60, -50)
+        assert place() == (x, y, w + 60, h - 50), place()
+        pull(x + 1, y + 200, 5000, 0)
+        assert place()[0] + place()[2] == x + w + 60 and place()[2] == 336, 'It stays wide enough to read, and its other edge stays put'
+        x, y, w, h = place()
+        head.focus()
+        page.keyboard.press('ArrowLeft')
+        page.keyboard.press('Shift+ArrowDown')
+        page.wait_for_timeout(100)
+        assert place() == (x - 24, y, w, h + 24), place()
+        screen('talk-floating')
+        # A second one. The one that is used lies on top.
+        page.locator('.comments [data-comment="thread:12"]').get_by_role('button', name='Ask about thread').click()
+        docked.at.get_by_title('Float it over the code').click()
+        windows = page.locator('.floating-talk')
+        assert windows.count() == 2
+        order_of = lambda: [int(w.evaluate('e=>getComputedStyle(e).zIndex')) for w in windows.all()]
+        titles = lambda: [w.get_attribute('aria-label') for w in sorted(windows.all(), key=lambda w: int(w.evaluate('e=>getComputedStyle(e).zIndex')))]
+        assert titles()[-1] != 'Speed' and len(set(order_of())) == 2
+        other = page.locator('.floating-talk:not([aria-label="Speed"])').bounding_box()
+        pull(other['x'] + 180, other['y'] + 14, -500, 260)
+        page.locator('.floating-talk[aria-label="Speed"] .talk-head').click(position=dict(x=20, y=12))
+        assert titles()[-1] == 'Speed'
+        page.locator('.floating-talk:not([aria-label="Speed"])').get_by_title('Put it away. You find it in the list').click()
+        # Leaving the review takes its windows along, and coming back brings them back.
+        page.locator('.home-tab button').click()
+        assert not windows.first.is_visible()
+        page.locator('.tab', has_text='Check inventory').get_by_role('tab').click()
+        window.at.wait_for()
+        assert windows.count() == 1 and window.box.input_value() == 'And if it', (windows.count(), window.box.input_value())
+
+        window.at.get_by_title('Give it the whole desk').click()
+        desk.at.wait_for()
+        assert desk.box.input_value() == 'And if it' and not windows.count() and not page.locator('.viewer').is_visible()
+        assert desk.at.locator('.talk-index .talk[aria-current]').inner_text().startswith('Speed')
+        # Whatever is opened meanwhile opens here as well.
+        desk.at.locator('.talk-index').get_by_role('button', name='New conversation').click()
+        desk.at.locator('.opening-line h3', has_text='A second pair of eyes.').wait_for()
+        desk.at.get_by_role('button', name='Where is the riskiest line?').click()
+        assert desk.box.input_value().startswith('Where is the riskiest part')
+        desk.ask('Whales are no fish')
+        desk.hear('ask: Whales are no fish')
+        search = desk.at.get_by_placeholder('Search what was said')
+        search.fill('whales')
+        desk.at.locator('.talk-index .asked-for', has_text='Whales').wait_for()
+        assert desk.at.locator('.talk-index .talk').count() == 1
+        search.fill('giraffes')
+        desk.at.get_by_text('Nobody said that. Yet.').wait_for()
+        search.fill('')
+        desk.at.locator('.talk-index .talk', has_text='Speed').click()
+        assert desk.box.input_value() == 'And if it'
+        screen('talk-desk')
+        desk.at.get_by_title('Float it over the code').click()
+        window.at.wait_for()
+        assert not desk.at.count() and page.locator('.viewer').is_visible() and window.box.input_value() == 'And if it'
+        window.at.get_by_title('Give it the whole desk').click()
+        desk.at.get_by_title('Back to the code').click()
+        assert page.locator('.viewer').is_visible() and not desk.at.count()
+        page.get_by_label('Ask PowerReviewer').click()
+        assert docked.box.input_value() == 'And if it' and docked.at.locator('.talk-tab.on', has_text='Speed').count()
+        docked.box.fill('')
+
+        # Somebody who prefers windows gets them right away.
+        page.get_by_title('Settings', exact=True).click()
+        page.locator('dialog').get_by_role('button', name='Conversations', exact=True).click()
+        page.locator('.places label', has_text='Over the code').click()
+        screen('talk-preferences')
+        click('Save preferences')
+        page.locator('dialog').wait_for(state='detached')
+        page.get_by_title('Back to discussions').click()
+        drag(page, 8, 9)
+        page.locator('.selection-menu').get_by_role('button', name='Ask', exact=True).click()
+        page.locator('.floating-talk .chat-focus', has_text='stock8').wait_for()
+        page.locator('.floating-talk').get_by_title('Put it away. You find it in the list').click()
+        c.desk.request('settings', settings=dict(c.desk.request('init')['settings'], conversations=dict(layout='docked', team=True)))
+        page.get_by_title('Close PR view').click()
+    browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
+
+
+def working(c):
+    """Who does what, while it happens and afterwards."""
+    quiet(c)
+    def scenario(page, click, screen):
+        enter(page)
+        p = Panel(page)
+        page.get_by_label('Ask PowerReviewer').click()
+        p.at.locator('.talk-tabs > [title="New conversation"]').click()
+        p.ask('Worth it?'
+, read='Checkout.cs', consult=[['performance', order('What does it cost?', text='Two **ms**.', gate='live', read='Checkout.cs')], ['tests', order('Covered?', fail='No.')]], text='Yes.')
+        open_ = p.at.locator('.lanes[data-open]')
+        open_.locator('.lane[data-state=working]', has_text='Performance').wait_for()
+        open_.locator('.beats li', has_text='Checkout.cs').wait_for()
+        p.at.locator('.message.pending .doing', has_text='Asking Performance').wait_for()
+        assert p.at.locator('.message.pending .beats li').count() == 1
+        screen('talk-team')
+        # A second question waits its turn, and can be taken back.
+        p.ask('And then?')
+        p.at.locator('.in-line', has_text='Next in line').get_by_role('button', name='Take it back').click()
+        p.at.locator('.in-line').wait_for(state='detached')
+        soon(page, lambda: p.box.input_value() == 'And then?', 'It can be changed and asked again')
+        assert not p.at.locator('.message', has_text='And then?').count()
+        p.box.fill('')
+        c.gate('live')
+        p.hear('Yes.')
+        lanes = p.at.locator('.lanes .lane')
+        assert lanes.count() == 2 and not open_.count() and lanes.nth(1).get_attribute('data-state') == 'failed'
+        lanes.first.locator('summary').click()
+        assert lanes.first.locator('.markdown strong').inner_text() == 'ms' and lanes.first.locator('.citation', has_text='Checkout.cs').is_visible()
+        lanes.first.locator('.citation').click()
+        page.locator('dialog .code-lines').first.wait_for()
+        page.keyboard.press('Escape')
+        page.locator('dialog[open]').wait_for(state='detached')
+        page.get_by_title('Close PR view').click()
+    browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
+
+
+def waiting(c):
+    """An agent that needs the user says so everywhere, until somebody deals with it."""
+    quiet(c)
+    ask = dict(question='How many orders a day?', why='It decides whether a cache pays off.', options=['Hundreds', 'Millions'])
+
+    def scenario(page, click, screen):
+        enter(page)
+        p = Panel(page)
+        drag(page, 11, 12)
+        page.locator('.selection-menu').get_by_role('button', name='Ask', exact=True).click()
+        p.ask('Do we need a cache?', ask_user=ask, title='Caching')
+        slip = p.at.locator('.asks-you')
+        slip.get_by_text('How many orders a day?').wait_for(timeout=30000 * PATIENCE)
+        assert p.box.get_attribute('placeholder') == 'Answer PowerReviewer, or go on with something else'
+        page.get_by_title('Back to discussions').click()
+        chip = page.locator('.asking[data-state=needs]')
+        chip.get_by_text('An agent asks you', exact=True).wait_for()
+        assert page.locator('.queue-counter.needs', has_text='An agent needs you').is_visible()
+        assert page.locator('.tab.on .ai-asks').is_visible() and page.locator('.file .ai-asks').is_visible() and page.locator('.inspector-tabs .ask .ai-asks').is_visible()
+        pin = page.locator('.modified .pin.chat[data-state=needs]')
+        pin.wait_for()
+        screen('talk-needs-review')
+        # On Home: in the sentence, in a box of its own that folds, and in the rail.
+        page.locator('.home-tab button').click()
+        page.locator('.brief button', has_text='1 agent needs you').wait_for()
+        box = page.get_by_role('region', name='Waiting for you')
+        assert 'How many orders a day?' in box.inner_text() and page.locator('.sidebar button', has_text='Conversations').locator('.led').is_visible()
+        screen('talk-needs-home')
+        box.locator('.waiting-head').click()
+        assert '1 question for you' in box.inner_text() and not box.locator('li').count()
+        assert 'waiting' in c.desk.request('init')['inbox_view']['collapsed']
+        box.locator('.waiting-head').click()
+        box.locator('li', has_text='Caching').get_by_role('button').click()
+        slip.wait_for()
+        # Later is a word it understands.
+        slip.get_by_role('button', name='Later').click()
+        slip.get_by_text('PowerReviewer still wants to know').wait_for()
+        chip.wait_for(state='detached')
+        page.locator('.queue-counter.needs').wait_for(state='detached')
+        slip.get_by_role('button', name='Show').click()
+        chip.wait_for()
+        # A suggestion is one key away.
+        p.box.press('Alt+2')
+        p.hear('ask: Millions')
+        assert p.at.locator('.message.me').last.inner_text().endswith('Millions') and not slip.count() and p.at.locator('.was-asked', has_text='How many orders a day?').is_visible()
+        chip.wait_for(state='detached')
+        assert c.asked()[-1]['input']['conversation'][-1]['text'].endswith('Asked the user: How many orders a day?')
+        # From the mark beside the line, and with words of one's own.
+        p.ask('Once more', ask_user=dict(question='Which region?'))
+        slip.get_by_text('Which region?').wait_for(timeout=30000 * PATIENCE)
+        page.get_by_title('Back to discussions').click()
+        page.locator('.modified .pin.chat[data-state=needs]').click()
+        slip.get_by_title('Never mind. The agent goes on without it').click()
+        slip.wait_for(state='detached')
+        p.at.locator('.was-asked', has_text='you let it go').wait_for()
+        page.get_by_title('Close PR view').click()
+        page.locator('.brief').wait_for()
+        assert not page.locator('.waiting-for-you[data-needs]').count()
+    browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
+
+
+FLOW = '```mermaid\nflowchart LR\n  A[Order] -->|now| B[(Stock)]\n  A --> C{Paid?}\n```'
+
+
+def desk(c):
+    """The page for conversations that belong to no review, with pictures, charts, diagrams and a memory."""
+    quiet(c)
+    def scenario(page, click, screen):
+        def there():
+            page.get_by_role('button', name='Conversations', exact=True).click()
+            page.locator('.of-page').wait_for()
+        there()
+        p = Panel(page, '.of-page')
+        p.at.locator('.opening-line h3', has_text='Nothing is decided yet.').wait_for()
+        assert p.sights() == [('Attach', True)] and p.whom()[1].startswith('Generalist')
+        # A starter leaves the part that only the user knows selected.
+        p.at.get_by_role('button', name='Weigh two designs').click()
+        page.wait_for_timeout(200)
+        page.keyboard.type('a queue and a cache.')
+        assert 'two designs: a queue and a cache. Which one' in p.box.input_value(), p.box.input_value()
+        p.box.fill('')
+        # Everything can be put on the table: from a file, the clipboard, or dropped.
+        with page.expect_file_chooser() as chooser:
+            p.at.get_by_label('Attach').click()
+        chooser.value.set_files([dict(name='plan.md', mimeType='text/markdown', buffer=b'# Plan\n\nShip on Friday.\n'), dict(name='big.png', mimeType='image/png', buffer=picture(3000, 200))])
+        p.at.locator('.sight.file', has_text='big.png').wait_for()
+        p.at.locator('.ask-box').evaluate("""box=>{const t=new DataTransfer();t.items.add(new File(['a,b\\n1,2\\n'],'orders.csv',{type:'text/csv'}));
+            for(const k of ['dragover','drop'])box.dispatchEvent(new DragEvent(k,{dataTransfer:t,bubbles:true,cancelable:true}))}""")
+        p.at.locator('.sight.file', has_text='orders.csv').wait_for()
+        p.at.locator('.sight.file', has_text='orders.csv').get_by_title('Remove orders.csv').click()
+        figures = [dict(kind='line', title='Load', columns=['Orders', 'ms'], rows=[['1', '2'], ['1000', '40'], ['100000', '900']], basis='estimated', note='Linear'),
+                   dict(kind='bar', title='Made up', columns=['Shop', 'min'], rows=[['A', '10'], ['B', '20']], basis='measured', evidence='nowhere'),
+                   dict(kind='table', title='Plain', columns=['Name', 'n'], rows=[['x', '1']], basis='illustrative')]
+        p.ask('When do we ship?', title='The plan', text='On **Friday**.\n\n' + FLOW, exhibits=figures, memory=['We ship on Friday.', 'Alex decides.'], citations=[dict(evidence='attached:plan.md', label='The plan')])
+        p.hear('On Friday.')
+        given = c.asked()[-1]
+        assert [i['name'] for i in given['images']] == ['big.png'] and [m['name'] for m in given['input']['materials']] == ['plan.md'], given['input']['materials']
+        size = p.at.locator('.message.me .attached img').evaluate('async i=>{await i.decode();return [i.naturalWidth,i.naturalHeight]}')
+        assert size == [2200, 147], size
+        p.at.locator('.message .drawing svg.diagram').wait_for()
+        assert [f.inner_text() for f in p.at.locator('.figure .basis').all()] == ['Estimated', 'Source missing', 'Example']
+        plot = p.at.locator('.plot svg').first
+        assert plot.evaluate('e=>Math.abs(e.getBoundingClientRect().width-e.viewBox.baseVal.width)<2'), 'Words in a chart keep their size'
+        p.at.locator('.figure', has_text='Load').get_by_role('button', name='Show numbers').click()
+        assert p.at.locator('.figure', has_text='Load').locator('td').count() == 6
+        screen('talk-page')
+        p.at.locator('.message').get_by_role('button', name='The plan').click()
+        page.locator('dialog', has_text='Ship on Friday.').wait_for()
+        page.keyboard.press('Escape')
+        page.locator('dialog[open]').wait_for(state='detached')
+        # What everybody agreed on can be corrected.
+        memory = p.at.locator('.material .memory')
+        memory.locator('li', has_text='Alex decides.').hover()
+        memory.locator('li', has_text='Alex decides.').get_by_title("That's not so").click()
+        memory.get_by_label('Something the agents should know').fill('Sam decides.')
+        memory.get_by_label('Something the agents should know').press('Enter')
+        memory.locator('li', has_text='Sam decides.').wait_for()
+        soon(page, lambda: [t for t in c.desk.request('questions', urls=[DESK]) if t['name'] == 'The plan'], 'the plan')
+        topic = next(t['topic'] for t in c.desk.request('questions', urls=[DESK]) if t['name'] == 'The plan')
+        assert c.talk(topic, DESK)['memory'] == ['We ship on Friday.', 'Sam decides.']
+        # Half a thought survives another page, and a restart.
+        p.box.fill('Not yet finished')
+        page.locator('.sidebar button', has_text='AI reviews').click()
+        there()
+        assert p.box.input_value() == 'Not yet finished' and p.at.locator('.talk-name', has_text='The plan').is_visible()
+        soon(page, lambda: c.talk(topic, DESK)['unsent'] == 'Not yet finished', 'unsent text on disk')
+        # A conversation of a review goes on in that review.
+        search = p.at.get_by_placeholder('Search what was said')
+        search.fill('cache')
+        p.at.locator('.talk-index .talk', has_text='Checkout.cs L11–12').click()
+        page.locator('.cockpit .inspector .message', has_text='Do we need a cache?').first.wait_for()
+        page.get_by_title('Close PR view').click()
+
+    def after(page, click, screen):
+        page.get_by_role('button', name='Conversations', exact=True).click()
+        page.locator('.talk-index .talk', has_text='The plan').click()
+        page.locator('.message:not(.me)', has_text='On Friday.').wait_for()
+        soon(page, lambda: page.locator('.prompt textarea').input_value() == 'Not yet finished', 'It is typed in again after a restart')
+    browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
+    c.restart()
+    browser(c.desk, c.url, None, CAPTURES, scenario=after)
+
+
+def moving_on(c):
+    """The code changes while a conversation rests. It says so, finds its passage again, and goes on."""
+    quiet(c)
+    def scenario(page, click, screen):
+        click('Local files')
+        page.locator('.pr-row', has_text='staged').locator('.subject').first.click()
+        page.locator('.modified .view-line').first.wait_for()
+        page.wait_for_timeout(400)
+        p = Panel(page)
+        drag(page, 20, 21)
+        page.locator('.selection-menu').get_by_role('button', name='Ask', exact=True).click()
+        p.ask('Is this right?')
+        p.hear('ask: Is this right?')
+        source = c.root / 'Checkout.cs'
+        source.write_text('// A new first line\n// and another\n' + source.read_text())
+        subprocess.run(['git', 'add', 'Checkout.cs'], cwd=c.root, env=c.env, check=True)
+        page.keyboard.press('F5')
+        note = p.at.locator('.moved-on.warning', has_text='The code moved on since you opened this.')
+        note.wait_for()
+        p.box.fill('And now?')
+        assert p.at.get_by_title('Send').is_disabled()
+        page.locator('.modified .view-line', has_text='A new first line').wait_for()
+        pin = page.locator('.modified .pin.chat')
+        soon(page, lambda: 'L22–23' in (pin.first.get_attribute('title') or ''), 'its mark moves along')
+        note.get_by_role('button', name='Go on with v2').click()
+        p.at.locator('.sight', has_text='L22–23').wait_for()
+        assert p.at.locator('.chat-focus .code-lines i').first.get_attribute('data-line') == '22' and not note.count()
+        p.box.press('Enter')
+        p.hear('ask: And now?')
+        assert c.asked()[-1]['input']['selection']['start'] == 22
+        page.get_by_title('Close PR view').click()
+    browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
+
+
 def main():
     CAPTURES.mkdir(parents=True, exist_ok=True)
     temp = Path(os.environ.get('LOCALAPPDATA', '')) / 'Temp/opencode'
@@ -348,22 +860,25 @@ def main():
         git('add', source.name)
         git('commit', '-m', 'initial')
         source.write_text(''.join(f'var stock{n} = {n}; // on hand\n' for n in range(1, 51)))
-        git('add', source.name)
+        notes = root / 'Notes.md'
+        notes.write_text('# Stock\n\nIt is read once per order.\n\n- First reason\n- Second reason\n')
+        git('add', source.name, notes.name)
         d = Desk(env)
         url = seed_azure(d.request('open', url=d.request('local', path=tmp, mode='staged'))['session'], cfg / 'sessions')
         d.close()
         only = [name for name in sys.argv[1:] if not name.startswith('-')]
         case = Case(root, env, work, url, cfg)
         try:
-            for part in (speakers, team, questions, memory, order_of_things, attachments, defaults):
-                if only and part.__name__ not in only:
+            server = (speakers, team, questions, memory, order_of_things, attachments, defaults)
+            for part in (*server, talking, frames, working, waiting, desk, moving_on):
+                if only and part.__name__ not in only or part not in server and '--browser' not in sys.argv:
                     continue
                 part(case)
                 print('  passed:', part.__name__, flush=True)
             assert case.desk.request('traffic')['requests'] == 0
         finally:
             case.desk.close()
-    print('Conversations passed: modes and speakers, teams, questions to the user, memory, branches and search, attachments and defaults.')
+    print('Conversations passed: modes and speakers, teams, questions to the user, memory, branches and search, attachments, defaults, and all of it on screen.')
 
 
 if __name__ == '__main__':

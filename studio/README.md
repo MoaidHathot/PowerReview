@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Preferences** show the running version. From a local checkout with the published 0.14.0 payload, close any previous Studio window and run:
+The title bar and **Preferences** show the running version. From a local checkout with the published 0.15.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.14.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.15.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -44,7 +44,7 @@ Every review opens in its own tab in the title bar, with its author's photo, and
 | Open a PR, file or Git comparison | **Ctrl+K** |
 | See every shortcut | **?** |
 
-The counter at the top right (**1 AI review running**) opens a list of AI reviews over whatever you're reading. **All AI reviews** opens the full page. A line under a tab shows the progress of its review.
+The counter at the top right (**1 AI review running**) opens a list of AI reviews and open questions over whatever you're reading. **All AI reviews** opens the full page. A line under a tab shows the progress of its review.
 
 ### Lists
 
@@ -131,7 +131,7 @@ Studio checks saved citations against the pinned source when an older assessment
 - **Find** with **Ctrl+F** or the magnifier. Select Source, Original or Rendered, use Enter/Shift+Enter to move through matches, and Esc to close. Rendered search works across inline formatting.
 - **My comments** includes your published comments and replies and personal drafts in any state. **My threads** is for threads you started. Use the external-link icon next to a published comment or reply to open its Azure discussion.
 - **Written on v4** means the source position is from another iteration and Studio cannot confirm a matching position here. It says nothing about the validity of the comment or the presence of unread replies. **Read it on v4** shows the original lines. **Fixed**, **Active**, and other thread statuses reflect the last Azure sync. Open the PowerReviewer disclosure on the card to see the latest matching assessment for the thread; **Thread changed** identifies an earlier exchange.
-- **Ask about thread** includes the opening concern, replies, current status and selected code version. Expand **Review context & choose focus** to inspect the transcript and focus one reply, or use **Ask about reply** directly. A long exchange may be abbreviated; the opening, focused message and newest reply take priority. Suggested questions fill the input for editing. Sending a question starts a private conversation, [answered in the background](#asking-questions).
+- **Ask about thread** includes the opening concern, replies, current status and selected code version. Expand **Review context & choose focus** to inspect the transcript and focus one reply, or use **Ask about reply** directly. A long exchange may be abbreviated; the opening, focused message and newest reply take priority. Suggested questions fill the input for editing. Sending a question starts a private conversation, [answered in the background](#talking-with-agents).
 - **Mention someone** by typing `@` and choosing a PR participant. For other people, type two or more characters and click **Search organization** (Azure DevOps Services, with directory read access). Use the arrow keys and Enter or Tab. A selected name is stored as Azure's `@<identity-id>` and displayed by name. Unresolved identities show their identifier on hover.
 - **Find the words a comment is about**: point at a card and a line runs from it to the text. If the text is out of view, the line ends in a marker that says whether it's above, below or in another file, and the file lights up in the list. Pointing at the text highlights its card in return.
 - **Read a thread in the text**: click its number to open the discussion right below its line, and click again to put it back in the panel. **Show in the text** on a card does the same. Raw and rendered text both show it, and what you type in one appears in the other. This works in every comment layout and leaves the panel as it is.
@@ -252,22 +252,48 @@ Open **Agent** to select a run, inspect findings and evidence, and rate individu
 
 **Evidence** shows each thing an agent looked at as what it is: code with line numbers, opened at the cited lines; changed lines as a diff; search results by file; documentation as text; tables, pictures and frames from recordings; other data as readable, foldable JSON; and [checks](#checks) with their program and output. **{ }** switches to the record behind it. A recording timestamp or page heading is shown when an exact deep link isn't available.
 
-### Asking questions
+### Talking with agents
 
-Use **Ask PowerReviewer**, **Ask** on a comment, or **Ask** on selected text. Each has a private conversation that is never posted to Azure. Try “Check this against the caller, then ask the tests specialist for an independent opinion” or “Rewrite this as a short question without dropping the failure case.” For a PowerReviewer finding or linked draft, **Original** uses its captured subject and originating role in a new assignment. External authors without a matching PowerReviewer run can be discussed with a configured agent. Preview a proposed rewrite and apply it explicitly.
+Ask about a line, a comment, the whole pull request, or something that has nothing to do with a review. Conversations are private. Nothing in them is ever posted to Azure.
+
+| To talk about | Use |
+| --- | --- |
+| Selected code or text | **Ask**, or **Ctrl+I**. The arrow beside it explores an idea, asks something general, or adds the code to a conversation you already have. |
+| A comment or a reply | **Ask** on its card |
+| The whole review | **Ask PowerReviewer** above the discussions, and **+** for another conversation |
+| Anything else | **Conversations** in the lists on the left |
+
+**How they think.** Choose it below your question. It can change from one question to the next.
+
+- **Explore** weighs options and says what each would cost. The review starts out of sight, so nobody goes looking for defects.
+- **Investigate** looks before it answers: it reads the code and its callers, and tests a claim if that settles it.
+- **Challenge** tries to prove wrong what was said so far. If it holds, you hear that as well.
+
+**Who answers.** With **Auto**, PowerReviewer leads when the review is in sight, the Generalist when it isn't, and the Challenger when you want to be challenged. The leader asks other agents when their speciality could change the answer: Researcher, Architect, Correctness, Performance, Compatibility, Tests, Editor, or one from your own profile. You see whom it asked, for what, and what each of them said. To ask one of them directly, click the name below your question or type **@**. That agent answers alone unless you check **May ask other agents**. Everybody knows who said what before, so you can switch at any time and come back. For a PowerReviewer finding or its draft, **Original** answers from the version and the role that raised it.
+
+**What they see.** The chips above your question show it, and the × takes something out of sight. Paste, drop or attach pictures and text files. They stay on the table for the rest of the conversation.
+
+**When an agent needs you,** its question hangs from the end of its answer. Click a suggestion, press **Alt+1** to **Alt+6**, or answer in your own words. Until then the first line on Home says so, and so do the review's tab, the title bar, the taskbar, the top of the review, the file and the line. **Later** keeps the question but stops the reminders, and × lets it go.
+
+**Where it is.** A conversation is docked beside the code, floats over it, or takes the whole desk. The buttons at its top move it, with everything you typed and attached. **Preferences → Conversations** decides where new ones open. A sign beside the line numbers marks code you have talked about.
 
 Answers are written in the background, so ask and keep reading.
 
 - **Ask several things at once.** Questions in one conversation wait in line, and each one knows the answers before it. Different conversations are answered at the same time, three by default. Change that with **Questions answered at once** in **Preferences → Workspace**.
-- **See where they stand.** The chip beside the AI status at the top sums up this review: what is being answered, what came back and what got no answer. The comment has the same in a strip across its top and as a dot on its number in the text. The review's tab and the counter in the title bar show it while you are somewhere else. Click any of them to open the conversation. Answers and failures stay marked until you have seen them, even after a restart.
-- **Change your mind.** **Stop** ends an answer, **Take it back** removes a question that is still waiting. A question without an answer keeps the reason and a **Try again** button.
-- **Rely on what you saw.** A question is about the code and the discussion as they were when you asked it, even if the pull request changes while it waits.
+- **See where they stand.** The chip beside the AI status at the top sums up this review: who needs you, what is being answered, what came back and what got no answer. The comment has the same in a strip across its top and as a dot on its number in the text. Answers and failures stay marked until you have seen them, even after a restart.
+- **Change your mind.** **Stop** ends an answer. **Take it back** removes a question that is still waiting and puts it back into the box. A question without an answer keeps the reason and a **Try again** button.
+- **Go from there.** Under an answer, **Challenge** gets the other side, **Check against the PR** holds an idea against the code, and the branch sign starts a second conversation from that point. If an agent proposes a wording, preview it and apply it yourself.
+- **Rely on what you saw.** A question is about the code and the discussion as they were when you asked it. If the pull request changes later, the conversation offers to go on with the new version and finds your lines again by their text.
 
-The **Ask** tab lists your conversations in a review until you start one about the review as a whole. From then on, find the others behind **others** at the top of any conversation. Keep Studio open until the answers are there. Closing it interrupts them, and the conversation says so.
+**Keeping track.** An agent gives each conversation a name, and you can change it. **What we know** is a short list the agents keep and read before they answer. Correct it, and they go by your version. The **…** menu pins a conversation, settles it, copies it as Markdown or deletes it. The search looks through everything that was said. Text you typed and didn't send is still there after a restart.
+
+**Pictures in answers.** Agents can answer with tables, charts and diagrams. A stamp on each chart says whether its numbers were **Measured**, **Estimated**, or an **Example**. If an agent calls something measured without a record of it, the stamp says **Source missing**. Flowcharts, sequence diagrams and state diagrams in `mermaid` blocks are also drawn in comments and documents. Other kinds are shown as text.
+
+Keep Studio open until the answers are there. Closing it interrupts them, and the conversation says so.
 
 ### Checks
 
-Agents can test a claim by writing a small program and running it when the result could change their conclusion. They choose the language closest to what is in question, from those installed here: C# (.NET SDK 10 or later), PowerShell, Python and JavaScript (Node.js). When you run a review, this is **Let agents test a claim by running a small program**. In a conversation, choose **Checks · Auto**, **Run a check** to require one for the next answer, or **Checks · Off**.
+Agents can test a claim by writing a small program and running it when the result could change their conclusion. They choose the language closest to what is in question, from those installed here: C# (.NET SDK 10 or later), PowerShell, Python and JavaScript (Node.js). When you run a review, this is **Let agents test a claim by running a small program**. In a conversation, **Checks** is behind the name of whoever answers: **When they help**, **Run one for the next answer**, or **None**.
 
 Every check has its own line under the answer, whether the agent mentions it or not. It opens the program, what it was meant to show and what it printed.
 
@@ -308,6 +334,10 @@ All `studio.json` fields can be set from **Preferences**. The **Startup & paths*
   - `completion`: offer names, files, labels and snippets while you type, `true` by default. `snippets` maps short names to texts: `{"tests": "Could you add a test for this?"}`.
   - `continuation`: `true` asks the AI how a sentence could go on whenever you pause. The default is `false`.
   - `model` and `effort`: what paraphrases and finishes sentences. Without them, it is the model of the review profile at its default reasoning.
+- `conversations`: how [conversations](#talking-with-agents) start. All fields are optional, and each conversation can differ.
+  - `layout`: `docked` beside the code (the default), `floating` over it, or `expanded` over the whole review.
+  - `team`: `true` lets whoever answers ask other agents. That is the default.
+  - `model` and `effort`: what answers. Without them, it is the model and the reasoning of the review profile.
 - `question_concurrency`: 1–8 questions answered at the same time, 3 by default. Questions in one conversation always follow each other.
 - `local_experiments`: `true` by default. Set to `false` to turn off [checks](#checks) and other local recipes for Studio reviews and Ask. The CLI reads `powerreviewer.json` independently.
 - `connections`: enabled research sources. Studio reads `mcp.servers` definitions from `PowerReview/connections.json` next to the other dotfiles, falling back to global `opencode/opencode.json` (or `.jsonc`). Explicit `open_code_config` or `POWERREVIEWER_OPENCODE_CONFIG` paths take precedence. OpenCode need not be installed or running. Studio supports `{env:NAME}` and does not load a PR checkout's connector configuration. A reviewer's `open_code_servers` can further limit the selection. `[]` disables imported tools.

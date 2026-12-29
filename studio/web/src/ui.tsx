@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { X, Search, LoaderCircle, TriangleAlert, Check, Minus, Square } from './icons'
 import { api, report, type ToastAction } from './api'
 import { AiMark } from './glyphs'
@@ -78,6 +78,22 @@ export function Empty({ icon: Icon, title, children }: { icon: any; title: strin
       <div>{children}</div>
     </div>
   )
+}
+/** The width something really has, for pictures that can't just be scaled: their words would shrink along. */
+export function useRoom<T extends HTMLElement>(otherwise: number) {
+  const ref = useRef<T>(null)
+  const [room, set] = useState(otherwise)
+  useLayoutEffect(() => {
+    const look = () => {
+      // Behind another tab there is no width at all.
+      if (ref.current?.clientWidth) set(ref.current.clientWidth)
+    }
+    look()
+    const observer = new ResizeObserver(look)
+    observer.observe(ref.current!)
+    return () => observer.disconnect()
+  }, [])
+  return [ref, room] as const
 }
 export function Loading({ text = 'Loading…' }: { text?: string }) {
   return (

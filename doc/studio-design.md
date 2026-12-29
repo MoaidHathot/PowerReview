@@ -51,3 +51,15 @@ Studio is the desktop client of PowerReview and PowerReviewer. The earlier CLI, 
 - A model that rewords tends to lose what it doesn't understand. People, links and blocks of code are taken out before it sees the text and put back afterwards. If one is missing, it is asked once more. What can't be checked with certainty, such as a lost "maybe", becomes a note and not an error. Rewording has no review behind it: no snapshot, no tools, no stored run.
 - An open dialog makes everything outside of it unreachable, including a menu that belongs to a field in the dialog. Such panels are now attached to the dialog.
 - React doesn't notice focus that moves while it updates the page. A closing menu hands its focus back at that moment, and React's own selection event then stayed silent in that box. The box listens to the browser's event instead.
+
+## 0.15 Conversations
+
+- The specialists a review can choose from are part of its identity: a finished step is found by the exact question, and the list is in it. The agents of conversations therefore live beside them. A test still pins the formats of all nine review steps, so an interrupted review continues after this update.
+- An agent that asks another one waits for it, and both need one of the few places for running agents. With a single place they would wait for each other forever. An agent now lends its place while it waits and takes it back afterwards. What a colleague finds out isn't lost if the call is cut short: the leader hears it in a second pass.
+- An agent's question to the user is a state of the conversation and not a message that can be missed. Reading it doesn't clear it. Only answering, dismissing or postponing it does.
+- Numbers persuade, so where they come from is part of the picture. "Measured" needs a record of the measurement in the same run. Otherwise the chart says that its source is missing.
+- JSON writes a Hebrew letter or a quotation mark as six characters. Conversations now reach the model as readable text, which leaves more room for what was said. Reviews keep the old way, because their finished steps are found by that text.
+- Studio draws flowcharts, sequences and state diagrams itself, without another dependency. Words on arrows get a layer of their own, so they can't cover each other. A diagram that is too wide for its place is laid out downwards. Whatever Studio can't read stays the text it is, and labels never become HTML.
+- How a conversation was left is kept outside of its frame: mode, agent, attachments and reading position. Docked, floating and expanded are three frames around the same thing, so moving it loses nothing.
+- Raising a floating window must not move it in the page. An element that is moved while the mouse button is down doesn't get the click, and the first click into a window behind another one did nothing. Only the stacking number changes now.
+- The code editor asks whatever is under the pointer for its class name as text. A drawing has none, and pointing at the new sign beside the line numbers threw an error. Signs inside the editor let the pointer through to their button.

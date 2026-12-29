@@ -37,12 +37,14 @@ def exercise(work, page, click, screen):
     panel.get_by_role('button',name='Reply 1').click()
     assert 'Confirm permissions too.' in panel.locator('blockquote').inner_text()
     panel.locator('summary').click()
-    page.get_by_label('Checks').select_option('test')
+    def checks(act):
+        page.get_by_label('Who should answer').click();value=act(page.get_by_label('Checks'));page.keyboard.press('Escape');return value
+    checks(lambda e:e.select_option('test'))
     page.locator('.prompt textarea').fill('Check discussion with a reply in focus')
     page.locator('.prompt textarea').press('Enter')
     page.get_by_text('Checked the reply and the original concern on v10',exact=True).wait_for(timeout=20000*PATIENCE)
     page.get_by_text('No check was recorded for this answer.',exact=True).wait_for()
-    assert page.get_by_label('Checks').input_value()=='auto'
+    assert checks(lambda e:e.input_value())=='auto'
     # A question that fails keeps its place: one copy on screen, one on disk, and one click asks it again.
     # Whatever was typed meanwhile stays in the box.
     box=page.locator('.prompt textarea');retry=page.locator('.unanswered');again=retry.get_by_role('button',name='Try again')

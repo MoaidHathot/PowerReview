@@ -103,7 +103,7 @@ def copying(c):
         assert copy() == 'Only these words', 'Text selected in the box comes first'
         page.locator('.composer').get_by_role('button', name='Cancel').click()
         pick()
-        page.locator('.selection-menu').get_by_role('button', name='Ask').click()
+        page.locator('.selection-menu').get_by_role('button', name='Ask', exact=True).click()
         page.locator('.prompt textarea').wait_for()
         assert copy() == three, 'While asking about them'
         page.get_by_title('Back to discussions').click()

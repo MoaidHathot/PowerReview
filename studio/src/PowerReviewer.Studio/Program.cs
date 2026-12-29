@@ -172,22 +172,27 @@ public sealed class Program : Window
             Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
     }
 
-    private void ShowAttention(int count)
+    /// <param name="needs">Agents that can't go on without the user. They come before anything that is merely finished.</param>
+    private void ShowAttention(int count, int needs)
     {
         var app = $"PowerReviewer Studio v{StudioDesk.Version}";
-        Title = count > 0 ? $"{count} AI ready · {app}" : app;
+        Title = needs > 0 ? $"{(needs == 1 ? "An agent needs you" : $"{needs} agents need you")} · {app}" : count > 0 ? $"{count} AI ready · {app}" : app;
         TaskbarItemInfo ??= new();
         TaskbarItemInfo.Description = Title;
-        if (count <= 0) { TaskbarItemInfo.Overlay = null; return; }
+        if (count <= 0 && needs <= 0) { TaskbarItemInfo.Overlay = null; return; }
         var badge = new DrawingGroup();
         using (var canvas = badge.Open())
         {
             // Citron means "the AI did it" everywhere in Studio.
             var ink = new SolidColorBrush(Color.FromRgb(20, 17, 12));
-            canvas.DrawEllipse(new SolidColorBrush(Color.FromRgb(243, 217, 91)), new Pen(ink, 1), new(8, 8), 7.5, 7.5);
-            var check = new Pen(ink, 2.2) { StartLineCap = PenLineCap.Square, EndLineCap = PenLineCap.Square };
-            canvas.DrawLine(check, new(4, 8), new(7, 11));
-            canvas.DrawLine(check, new(7, 11), new(12, 5));
+            canvas.DrawEllipse(new SolidColorBrush(needs > 0 ? Color.FromRgb(255, 143, 168) : Color.FromRgb(243, 217, 91)), new Pen(ink, 1), new(8, 8), 7.5, 7.5);
+            var pen = new Pen(ink, 2.2) { StartLineCap = PenLineCap.Square, EndLineCap = PenLineCap.Square };
+            if (needs > 0) canvas.DrawGeometry(null, pen, Geometry.Parse("M5.6,5.8 A2.5,2.4 0 1 1 9.4,7.7 Q8,8.5 8,9.6 M8,12 L8,12.1"));
+            else
+            {
+                canvas.DrawLine(pen, new(4, 8), new(7, 11));
+                canvas.DrawLine(pen, new(7, 11), new(12, 5));
+            }
         }
         TaskbarItemInfo.Overlay = new DrawingImage(badge);
     }
@@ -233,7 +238,7 @@ public sealed class Program : Window
                     data = folder.ShowDialog(this) == true ? folder.FolderName : null;
                     break;
                 case "external": OpenExternal(p.Required("url")); break;
-                case "attention": ShowAttention(p.GetProperty("count").GetInt32()); break;
+                case "attention": ShowAttention(p.GetProperty("count").GetInt32(), p.TryGetProperty("needs", out var needs) ? needs.GetInt32() : 0); break;
                 case "switch": Select(p.Required("workspace")); break;
                 case "path_leftovers": data = SearchPath.Leftovers(); break;
                 case "path_cleanup": data = await Task.Run(() => SearchPath.Clean(Data)); break;

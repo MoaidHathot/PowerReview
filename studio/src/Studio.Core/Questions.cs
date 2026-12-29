@@ -356,6 +356,7 @@ public sealed partial class StudioDesk
     // Conversations from before this list existed are found by what they can be about.
     private void IndexConversations(string url)
     {
+        if (IsDesk(url)) return;
         lock (_asking) if (!_indexed.Add(url)) return;
         try
         {

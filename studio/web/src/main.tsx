@@ -21,6 +21,7 @@ import {
   rows,
   subjectKey,
   type Changes,
+  type Chat,
   type Inbox as Feed,
   type Job,
   type Row,
@@ -32,10 +33,11 @@ import {
 import { OpenDialog, PathRepair, ReviewDialog, SettingsDialog, type QueueTarget } from './dialogs'
 import { Brief, pages, ReviewList, useSavedView } from './inbox'
 import { ProgressDialog, type OpenJob } from './progress'
-import { tally, useQuestions, type Talk } from './questions'
+import { deskUrl, tally, useQuestions, type Talk } from './questions'
 import { RunsPage, RunsTray, useRuns } from './runs'
 import { onWorkspace, Rail, railCounts, Shortcuts, TitleBar } from './shell'
 import { stateOf, type StateResult } from './status'
+import { WaitingForYou } from './talks'
 import { TextMenu } from './text-menu'
 import { Empty, Loading, Toast } from './ui'
 import './theme.css'
@@ -45,9 +47,12 @@ import './review.css'
 import './forms.css'
 import './writing.css'
 import './questions.css'
+import './talks.css'
+import './figures.css'
 import './evidence.css'
 
 const Cockpit = lazy(() => import('./cockpit'))
+const ConversationsPage = lazy(() => import('./talks-page'))
 // The host knows the appearance before the page can ask for its settings.
 const firstTheme = window.studioTheme ?? 'dark'
 document.documentElement.dataset.theme = firstTheme
@@ -239,9 +244,16 @@ function App() {
     void refresh(false)
   })
   const runs = useRuns(jobs, jobsKnown)
+  /** The conversation on the Conversations page. */
+  const [general, setGeneral] = useState<Chat>()
+  function converse(talk: Talk) {
+    if (talk.url !== deskUrl) return void open(talk.url, { title: talk.about, talk }).catch(report)
+    setGeneral({ topic: talk.topic, title: 'General' })
+    travel({ at: '', page: pages.talks })
+  }
   const questions = useQuestions(
     tabs.map((t) => t.url),
-    (talk) => open(talk.url, { title: talk.about, talk }).catch(report),
+    (talk) => converse(talk),
   )
 
   // One history for lists and reviews, so Back always means "where I was".
@@ -359,6 +371,7 @@ function App() {
         setFeed(empty)
         resetJobs()
         questions.reset()
+        setGeneral(undefined)
         // Emptying the strip here must not empty the saved tabs of the next workspace.
         saved.current = '[]'
         setTabs([])
@@ -472,10 +485,12 @@ function App() {
   const restricted = rules?.include != null || !!rules?.exclude?.length || !!rules?.policies
   const calling = (r: Row) => !!(r.unread || r.changes?.unseen || runs.ready(r.url))
   const inboxReady = inbox.filter((r) => runs.ready(r.url)).length,
-    answersReady = tally(questions.talks).answered.length
+    asked = tally(questions.talks),
+    answersReady = asked.answered.length,
+    needs = asked.needs.length
   useEffect(() => {
-    if (setup) api('attention', { count: inboxReady + answersReady }).catch(report)
-  }, [inboxReady, answersReady, setup?.workspace])
+    if (setup) api('attention', { count: inboxReady + answersReady, needs }).catch(report)
+  }, [inboxReady, answersReady, needs, setup?.workspace])
   const source =
     page === pages.mine
       ? all.filter((r) => r.mine)
@@ -487,7 +502,9 @@ function App() {
             ? all.filter((r) => r.local)
             : page === pages.history
               ? all.filter((r) => r.session)
-              : inbox
+              : page === pages.talks
+                ? []
+                : inbox
 
   if (error)
     return (
@@ -615,7 +632,11 @@ function App() {
         at={at}
         home={page}
         waiting={
-          page === pages.runs ? jobs.filter((j) => j.ready && !active(j)).length : source.filter(calling).length
+          page === pages.runs
+            ? jobs.filter((j) => j.ready && !active(j)).length
+            : page === pages.talks
+              ? needs + answersReady
+              : source.filter(calling).length
         }
         tabs={tabs.map((t) => ({
           key: t.key,
@@ -628,6 +649,7 @@ function App() {
           job: runs.running(t.url),
           asking: tally(questions.of(t.url)).open,
           answers: tally(questions.of(t.url)).answered.length,
+          needs: tally(questions.of(t.url)).needs.length,
           author: authorOf(t),
         }))}
         go={go}
@@ -640,7 +662,8 @@ function App() {
             actions={actions}
             all={() => navigate(pages.runs)}
             questions={questions}
-            converse={(talk) => open(talk.url, { title: talk.about, talk }).catch(report)}
+            converse={converse}
+            agents={setup.agents}
           />
         }
       />
@@ -650,8 +673,12 @@ function App() {
             setup={setup}
             page={page}
             go={navigate}
-            counts={railCounts(all, inbox, dismissed.size, running)}
-            news={{ [pages.inbox]: inbox.some(calling), [pages.mine]: all.some((r) => r.mine && calling(r)) }}
+            counts={railCounts(all, inbox, dismissed.size, running, needs + answersReady + asked.failed.length)}
+            news={{
+              [pages.inbox]: inbox.some(calling),
+              [pages.mine]: all.some((r) => r.mine && calling(r)),
+              [pages.talks]: needs > 0,
+            }}
             repositories={[...repositories]
               .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
               .slice(0, 12)}
@@ -668,11 +695,30 @@ function App() {
                   rows={source}
                   runs={runs}
                   page={page}
+                  talks={questions.talks}
                   filter={(name) => filterTo(page, name)}
                   tray={() => navigate(pages.runs)}
+                  conversations={() => navigate(pages.talks)}
                 />
               )}
             </header>
+            {![pages.runs, pages.talks].includes(page as any) && (
+              <WaitingForYou
+                talks={questions.talks}
+                agents={setup.agents}
+                folded={!!view.collapsed?.includes('waiting')}
+                fold={(folded) =>
+                  arrange({
+                    ...view,
+                    collapsed: [
+                      ...(view.collapsed ?? []).filter((k) => k !== 'waiting'),
+                      ...(folded ? ['waiting'] : []),
+                    ],
+                  })
+                }
+                open={converse}
+              />
+            )}
             {page === pages.runs ? (
               <RunsPage
                 jobs={jobs}
@@ -680,6 +726,17 @@ function App() {
                 max={setup.settings.concurrency}
                 settings={() => modal('settings')}
               />
+            ) : page === pages.talks ? (
+              <Suspense fallback={<Loading text="Opening your conversations…" />}>
+                <ConversationsPage
+                  setup={setup}
+                  questions={questions}
+                  chat={general}
+                  open={setGeneral}
+                  converse={converse}
+                  prefer={prefer}
+                />
+              </Suspense>
             ) : (
               <ReviewList
                 page={page}
@@ -752,6 +809,7 @@ function App() {
                     })
                   keepChanges(t.url, v.changes)
                 }}
+                everywhere={() => navigate(pages.talks)}
               />
             </Suspense>
           ) : (

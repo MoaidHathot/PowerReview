@@ -37,6 +37,7 @@ import { reportLabel } from './coverage'
 import { DiscardSessions } from './inbox-actions'
 import { Menu, type MenuItem, type Spot } from './menu'
 import { Face } from './people'
+import { tally, type Talk } from './questions'
 import { RunProgress, type Runs } from './runs'
 import { reviewersOf, SignOff, verdict } from './signoff'
 import { PrStatus, prStates, stateOf, type StateTarget, usePrActions, type StateResult } from './status'
@@ -50,6 +51,7 @@ export const pages = {
   saved: 'Saved',
   dismissed: 'Dismissed',
   local: 'Local files',
+  talks: 'Conversations',
   runs: 'AI reviews',
 } as const
 
@@ -818,16 +820,21 @@ export function Brief({
   rows,
   runs,
   page,
+  talks,
   filter,
   tray,
+  conversations,
 }: {
   rows: Row[]
   runs: Runs
   page: string
+  talks: Talk[]
   filter: (name: string) => void
   tray: () => void
+  conversations: () => void
 }) {
   const parts = useMemo(() => {
+    const { needs, answered } = tally(talks)
     const replies = rows.reduce((n, r) => n + r.unread, 0),
       pushed = rows.filter((r) => r.changed || r.changes?.items.some((c) => c.kind === 'pushed')).length,
       fresh = rows.filter((r) => r.fresh).length,
@@ -850,6 +857,12 @@ export function Brief({
             ).length
           : 0
     return [
+      needs.length && {
+        n: needs.length,
+        text: needs.length === 1 ? 'agent needs you' : 'agents need you',
+        tone: 'need',
+        go: 'talks',
+      },
       replies && {
         n: replies,
         text: replies === 1 ? 'reply to you' : 'replies to you',
@@ -868,6 +881,12 @@ export function Brief({
         tone: 'ai',
         go: 'AI ready',
       },
+      answered.length && {
+        n: answered.length,
+        text: answered.length === 1 ? 'new answer' : 'new answers',
+        tone: 'ai',
+        go: 'talks',
+      },
       pushed && {
         n: pushed,
         text: `${pushed === 1 ? 'PR has' : 'PRs have'} new commits`,
@@ -883,9 +902,17 @@ export function Brief({
         go: 'tray',
       },
     ].filter(Boolean) as { n: number; text: string; tone: string; go: string }[]
-  }, [rows, runs, page])
-  if (!rows.length)
-    return <p className="brief">{page === pages.inbox ? 'A clear desk. Enjoy it while it lasts.' : ''}</p>
+  }, [rows, runs, page, talks])
+  if (!rows.length && !parts.length)
+    return (
+      <p className="brief">
+        {page === pages.inbox
+          ? 'A clear desk. Enjoy it while it lasts.'
+          : page === pages.talks
+            ? 'Nobody waits for an answer. Ask something.'
+            : ''}
+      </p>
+    )
   if (!parts.length)
     return (
       <p className="brief">
@@ -904,7 +931,10 @@ export function Brief({
         <span key={p.text}>
           {i > 0 && (i === shown.length - 1 ? ' and ' : ', ')}
           {p.go ? (
-            <button data-tone={p.tone} onClick={() => (p.go === 'tray' ? tray() : filter(p.go))}>
+            <button
+              data-tone={p.tone}
+              onClick={() => (p.go === 'tray' ? tray() : p.go === 'talks' ? conversations() : filter(p.go))}
+            >
               <strong>{p.n}</strong> {p.text}
             </button>
           ) : (

@@ -13,6 +13,7 @@ import {
   ChevronRight,
   ChevronsUpDown,
   Columns2,
+  Compass,
   Copy,
   ExternalLink,
   FileText,
@@ -22,10 +23,13 @@ import {
   LayoutPanelLeft,
   Link,
   ListFilter,
+  MessageCircleQuestion,
   MessageSquare,
+  MessageSquarePlus,
   PanelLeft,
   PanelRight,
   PanelRightOpen,
+  Paperclip,
   PictureInPicture2,
   Plus,
   Quote,
@@ -78,7 +82,6 @@ import {
   type InlineThread,
   type Surface,
 } from './annotations'
-import { Assistant, talkName } from './assistant'
 import {
   attentionFilter,
   buckets,
@@ -91,7 +94,9 @@ import {
 import { ChangeStream } from './change-stream'
 import { ActivityFeed, plain, Since, unseen } from './changes'
 import { copyText, sayCopied, selecting } from './clipboard'
-import { AiWorking } from './glyphs'
+import { attachText } from './ask-box'
+import { Conversation } from './conversation'
+import { AiAsks, AiWorking } from './glyphs'
 import { AiStatus } from './coverage'
 import { Confirm, type QueueTarget } from './dialogs'
 import { Card, chatAbout, commentsFor, Composer, type CardActions, type Write } from './discussions'
@@ -108,7 +113,18 @@ import { FloatingStack, Notes } from './notes'
 import { Face } from './people'
 import { RunLimits, when } from './progress'
 import { Submission } from './publication'
-import { Asking, TalkSign, tally, type Questions, type Talk } from './questions'
+import {
+  anotherAbout,
+  Asking,
+  byUrgency,
+  placeOf,
+  standing,
+  TalkList,
+  TalkSign,
+  tally,
+  type Questions,
+  type Talk,
+} from './questions'
 import { Versions, type VersionMark } from './ruler'
 import type { Runs } from './runs'
 import { reviewersOf, SignOff, VoteLabel } from './signoff'
@@ -116,6 +132,16 @@ import { languageOf } from './snippets'
 import { writerOf } from './speakers'
 import { Separator } from './split'
 import { PrStatus, stateOf, usePrActions, type StateResult } from './status'
+import {
+  FloatingTalk,
+  FrameButtons,
+  TalkIndex,
+  talkName,
+  TalkTabs,
+  titleOf,
+  useShelf,
+  type Layout,
+} from './talks'
 import { ThreadDecisions } from './thread-decisions'
 import {
   arrangeComments,
@@ -156,6 +182,8 @@ type Props = {
   confirmed: (result: StateResult) => void
   /** What this review shows now, for its tab and the lists. */
   observed: (view: View) => void
+  /** The page with the conversations of all reviews. */
+  everywhere: () => void
 }
 const votes: Record<string, [string, number]> = {
   approve: ['Approve', 10],
@@ -183,6 +211,16 @@ const lastWords = (c: Comment) => {
   const said = [...(c.speakers?.values() ?? c.voices ?? [])]
   return said.length ? [said[0], said[said.length - 1]] : []
 }
+/** Where a passage is now, by its words. Words that occur twice, or hardly say anything, could be anywhere. */
+function relocate(source: string, at: Anchor): Anchor | undefined {
+  const text = source.replace(/\r\n?/g, '\n'),
+    sought = (at.text ?? '').replace(/\r\n?/g, '\n').replace(/\n$/, '')
+  if (sought.trim().length < 6) return
+  const first = text.indexOf(sought)
+  if (first < 0 || text.indexOf(sought, first + 1) >= 0) return
+  const start = text.slice(0, first).split('\n').length
+  return { ...at, start, end: start + sought.split('\n').length - 1, col_start: undefined, col_end: undefined }
+}
 const compareLines = (a: Comment, b: Comment) =>
   (a.start || 0) - (b.start || 0) || a.side.localeCompare(b.side) || a.id.localeCompare(b.id)
 
@@ -204,6 +242,7 @@ export default function Cockpit({
   markSeen,
   confirmed,
   observed,
+  everywhere,
 }: Props) {
   // Other open reviews keep their pages. Look things up here, not in the document.
   const root = useRef<HTMLElement>(null)
@@ -278,8 +317,21 @@ export default function Cockpit({
     const done = window.setTimeout(() => setCopied(0), 1500)
     return () => window.clearTimeout(done)
   }, [copied])
-  const [chat, ask] = useState<Chat>(),
-    [proof, showProof] = useState<Proof>(),
+  const shelf = useShelf(setup.settings.conversations.layout, (n) => {
+      // Over the code, where it was asked, and not over the comments beside it.
+      const code = root.current?.querySelector('.viewer')?.getBoundingClientRect(),
+        w = 440,
+        h = Math.min(620, window.innerHeight - 190)
+      return {
+        w,
+        h,
+        x: (code ? code.right : window.innerWidth) - w - 22 - (n % 5) * 34,
+        y: (code ? code.top + 52 : 170) + (n % 5) * 30,
+      }
+    }),
+    { chat } = shelf
+  const [asking, showAsking] = useState<{ at: Spot; anchor: Anchor }>()
+  const [proof, showProof] = useState<Proof>(),
     [busy, wait] = useState(false),
     [preview, submitPreview] = useState<any>(),
     [vote, voting] = useState('')
@@ -893,28 +945,110 @@ export default function Cockpit({
     }
     tab(name)
     inspect(true)
-    ask(undefined)
+    shelf.hide()
     // A comment being written in the code stays open beside any panel. One in
     // the panel itself is put away with it, and comes back with it.
     if (creating && !selection && !['Discuss', 'Agent'].includes(name)) leave()
     if (!creating && name === 'Discuss') resume(file)
   }
-  function talk(c: Chat) {
-    inspect(true)
-    ask({
-      ...c,
-      commit: historic ? history.find((i) => i.id === to)?.source_commit : s.iteration.source_commit,
-      basis: from,
-      destination: compare ? to || s.iteration.id : undefined,
-      historical: historic,
-    })
+  function talk(c: Chat, where?: Layout) {
+    present(
+      {
+        ...c,
+        commit: historic ? history.find((i) => i.id === to)?.source_commit : s.iteration.source_commit,
+        basis: from,
+        destination: compare ? to || s.iteration.id : undefined,
+        historical: historic,
+      },
+      where,
+    )
   }
-  const askAbout = (anchor: Anchor) =>
-    talk({
-      topic: `source:${anchor.file}:${from || 0}:${to || s.iteration.id}:${anchor.side}:${anchor.start}:${anchor.col_start ?? 0}:${anchor.end}:${anchor.col_end ?? 0}`,
-      title: 'Selected passage',
-      anchor,
-    })
+  function present(c: Chat, where?: Layout) {
+    if (shelf.show(c, where) === 'docked') inspect(true)
+  }
+  const passageTopic = (anchor: Anchor) =>
+    `source:${anchor.file}:${from || 0}:${to || s.iteration.id}:${anchor.side}:${anchor.start}:${anchor.col_start ?? 0}:${anchor.end}:${anchor.col_end ?? 0}`
+  const askAbout = (anchor: Anchor, more: Partial<Chat> = {}) =>
+    talk({ topic: passageTopic(anchor), title: 'Selected passage', anchor, ...more })
+  const newTalk = () => talk({ topic: anotherAbout('review'), title })
+  /** Back to where the talking stopped, or to the first question about this review. */
+  function openLast() {
+    const last = shelf.docked.find((c) => c.topic === shelf.front) ?? shelf.docked.at(-1)
+    if (last) present(last)
+    else talk({ topic: 'review', title })
+  }
+  /** One click asks about the code. Everything else you can do with it in a conversation is behind the arrow. */
+  function askItems(anchor: Anchor): (MenuItem | false | 'line')[] {
+    const topic = passageTopic(anchor),
+      exact = talks.some((t) => t.topic === topic) || shelf.chats.some((c) => c.topic === topic),
+      another = exact ? anotherAbout(topic) : topic,
+      overlapping = ({ topic, place }: Talk) =>
+        topic.startsWith('source:') &&
+        !!place?.anchor?.start &&
+        place.commit === s.iteration.source_commit &&
+        paths.resolve(place.anchor.file) === anchor.file &&
+        place.anchor.side === anchor.side &&
+        place.anchor.start <= anchor.end &&
+        anchor.start <= place.anchor.end,
+      here = talks
+        .filter((t) => t.topic !== topic && (placeOf(t.topic) === topic || overlapping(t)))
+        .sort(byUrgency),
+      others = talks
+        .filter((t) => t.topic !== topic && !here.includes(t) && !t.settled)
+        .sort((a, b) => b.at.localeCompare(a.at))
+        .slice(0, 4),
+      called = (t: Talk) => {
+        const name = t.name || t.question || nameTalk(t)
+        return name.length > 42 ? name.slice(0, 41).trimEnd() + '…' : name
+      }
+    return [
+      {
+        label: exact ? 'Go on about this code' : 'Ask about this code',
+        icon: Sparkles,
+        hint: 'Ctrl+I',
+        run: () => askAbout(anchor),
+      },
+      {
+        label: 'Explore an idea',
+        icon: Compass,
+        run: () => askAbout(anchor, { topic: another, mode: 'explore', sees: { review: false } }),
+      },
+      {
+        label: 'Ask something general',
+        icon: MessageCircleQuestion,
+        run: () =>
+          talk({
+            topic: anotherAbout('idea'),
+            title: 'A general question',
+            anchor,
+            sees: { review: false, place: false },
+          }),
+      },
+      exact && {
+        label: 'New conversation here',
+        icon: MessageSquarePlus,
+        run: () => askAbout(anchor, { topic: another }),
+      },
+      'line',
+      ...here.map((t) => ({ label: called(t), icon: Sparkles, run: () => converse(t) })),
+      'line',
+      ...others.map((t) => ({
+        label: `Add to “${called(t)}”`,
+        icon: Paperclip,
+        run: () => void addTo(t, anchor),
+      })),
+    ]
+  }
+  /** Put code in front of the agents of another conversation. It goes along with the next question there. */
+  async function addTo(t: Talk, anchor: Anchor) {
+    const place = [nameOf(anchor.file), lines(anchor)].filter(Boolean).join(' ')
+    try {
+      const code = await attachText(place, `${anchor.file} ${lines(anchor)}\n\n${anchor.text ?? ''}`)
+      converse(t, [code])
+    } catch (e) {
+      report(e)
+    }
+  }
   /** What the right mouse button offers for code: the choices beside a selection, and more ways to take it along. */
   function codeItems(anchor: Anchor): (MenuItem | false | 'line')[] {
     const where = lines(anchor),
@@ -953,24 +1087,26 @@ export default function Cockpit({
           hint: 'Ctrl+Enter',
           run: () => create(anchor),
         },
-      { label: `Ask about ${where}`, icon: Sparkles, run: () => askAbout(anchor) },
+      ...askItems(anchor),
     ]
   }
   const talks = useMemo(() => questions.of(url), [questions, url])
   const talksAbout = useMemo(() => {
     const about = new Map<string, Talk[]>()
     for (const t of talks) {
-      const [kind, id] = t.topic.split(':'),
-        key = kind === 'thread' ? `thread:${id}` : t.topic
+      const place = placeOf(t.topic),
+        [kind, id] = place.split(':'),
+        key = kind === 'thread' ? `thread:${id}` : place
       about.set(key, [...(about.get(key) ?? []), t])
     }
     return about
   }, [talks])
   const asked = useMemo(() => {
-    const states = new Map<string, 'working' | 'failed' | 'answered'>()
+    const states = new Map<string, 'needs' | 'working' | 'failed' | 'answered'>()
     for (const [id, list] of talksAbout) {
-      const { open, failed, answered } = tally(list)
-      if (open) states.set(id, 'working')
+      const { needs, open, failed, answered } = tally(list)
+      if (needs.length) states.set(id, 'needs')
+      else if (open) states.set(id, 'working')
       else if (failed.length) states.set(id, 'failed')
       else if (answered.length) states.set(id, 'answered')
     }
@@ -978,23 +1114,84 @@ export default function Cockpit({
   }, [talksAbout])
   /** What a conversation starts from, wherever its comment is now. */
   function chatOf(t: Talk): Chat {
-    if (t.topic === 'review') return { topic: 'review', title }
-    const [kind, id, reply] = t.topic.split(':'),
-      key = kind === 'thread' ? `thread:${id}` : t.topic
+    const place = placeOf(t.topic)
+    if (place === 'review') return { topic: t.topic, title }
+    const [kind, id, reply] = place.split(':'),
+      key = kind === 'thread' ? `thread:${id}` : place
     const c = comments.find((c) => c.id === key) ?? findings.find((c) => c.id === key)
-    if (c) return chatAbout(c, reply && c.raw.comments?.find((m: any) => m.id === Number(reply)))
+    if (c)
+      return {
+        ...chatAbout(c, reply && c.raw.comments?.find((m: any) => m.id === Number(reply))),
+        topic: t.topic,
+      }
     return { ...t.place, topic: t.topic, title: t.place?.title || t.title || 'Private conversation' }
   }
   const nameTalk = (t: Talk) => talkName(chatOf(t))
+  /** Lines the reader wants to see that belong to no comment. */
+  const [spot, shine] = useState<Comment>()
+  const passage = (topic: string, file: string, at: Anchor, title: string, status = 'read'): Comment => ({
+    id: topic,
+    kind: 'talk',
+    title,
+    status,
+    file,
+    side: at.side,
+    start: at.start,
+    end: at.end,
+    col_start: at.col_start,
+    col_end: at.col_end,
+    author: 'You',
+    body: '',
+    when: '',
+    raw: {},
+  })
+  const marked = useRef(new Map<string, { diff: Diff; talks: Talk[]; own: Comment[]; all: Comment[] }>())
+  /** What is marked beside the lines of a file: its comments, and the conversations about its lines. The code can have
+   * moved on since somebody asked, so a passage is looked up by its words, and left out if it can't be found. */
+  function marksIn(diff: Diff) {
+    const own = markers.get(diff.path) ?? emptyMarkers,
+      kept = marked.current.get(diff.path)
+    if (kept?.diff === diff && kept.talks === talks && kept.own === own) return kept.all
+    const passages = talks.flatMap((t) => {
+      const at = t.place?.anchor
+      if (!at?.start || t.settled || !t.topic.startsWith('source:') || paths.resolve(at.file) !== diff.path)
+        return []
+      const found =
+        t.place!.commit === s.iteration.source_commit && !compare
+          ? at
+          : relocate((at.side === 'left' ? diff.left : diff.right).text ?? '', at)
+      return found ? [passage(t.topic, diff.path, found, t.name || t.question || nameTalk(t), standing(t))] : []
+    })
+    const all = passages.length ? [...own, ...passages] : own
+    marked.current.set(diff.path, { diff, talks, own, all })
+    return all
+  }
+  /** Files with a conversation that has something to say. */
+  const talksIn = useMemo(() => {
+    const files = new Map<string, Talk[]>()
+    for (const t of tally(talks).news) {
+      const c = chatOf(t),
+        path = paths.resolve(c.comment?.file ?? c.anchor?.file)
+      if (path) files.set(path, [...(files.get(path) ?? []), t])
+    }
+    return files
+  }, [talks, comments, paths])
+  /** What the workspace starts with when nothing is open in it. */
+  const [nothingYet] = useState<Chat>(() => ({ topic: anotherAbout('review'), title }))
   /** Open a private conversation again. */
-  function converse(t: Talk) {
-    const next = chatOf(t),
+  function converse(t: Talk, bring?: Chat['bring']) {
+    const next = { ...chatOf(t), bring },
       { commit, version } = t.place ?? {}
     // A passage from another version is still about that version.
-    if (next.comment || t.topic === 'review' || !commit || commit === s.iteration.source_commit)
-      return talk(next)
-    inspect(true)
-    ask({ ...next, destination: next.destination ?? version, historical: true })
+    if (next.comment || !next.anchor || !commit || commit === s.iteration.source_commit) return talk(next)
+    present({ ...next, commit, destination: next.destination ?? version, historical: true })
+  }
+  /** The same by its topic, also right after it began. */
+  const conversing = (topic: string) => {
+    const known = questions.find(url, topic),
+      open = shelf.chats.find((c) => c.topic === topic)
+    if (known) converse(known)
+    else if (open) present(open)
   }
   useInputs(() => {
     if (conversation) converse(conversation.talk)
@@ -1080,6 +1277,18 @@ export default function Cockpit({
     )
   }
   useEffect(() => {
+    const ask = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'i') return
+      if (document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (selection) askAbout(selection)
+      else openLast()
+    }
+    window.addEventListener('keydown', ask, true)
+    return () => window.removeEventListener('keydown', ask, true)
+  })
+  useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
         !e.altKey ||
@@ -1127,6 +1336,8 @@ export default function Cockpit({
     group: string[] = [id],
     replace?: string,
   ) {
+    const talk = talks.find((t) => t.topic === id)
+    if (talk) return converse(talk)
     if (creating) return
     const c = inFile.find((c) => c.id === id)
     if (!c?.start) return
@@ -1207,7 +1418,12 @@ export default function Cockpit({
         if (panel !== 'Discuss' || ![attentionFilter, 'All', 'Drafts'].includes(filter)) {
           selectPanel('Discuss')
           filterBy(triage || panel !== 'Discuss' ? attentionFilter : 'All')
-        } else ask(undefined)
+        } else if (shelf.at === 'expanded')
+          notify(approve ? 'Saved and approved' : 'Saved as a draft', false, {
+            label: 'Show it',
+            run: () => shelf.hide(),
+          })
+        else shelf.hide()
         // What was just written is yours, so a filter on someone else would hide it.
         // A draft that only moved keeps its author and its place in the list.
         const moved = action === 'reanchor',
@@ -1479,7 +1695,7 @@ export default function Cockpit({
     if (!current?.start) {
       tab('Discuss')
       inspect(true)
-      ask(undefined)
+      shelf.hide()
     }
     if (!current?.file) only(false)
   }
@@ -1529,7 +1745,7 @@ export default function Cockpit({
   for (const expanded of onPage) {
     const inline = deck.inline?.[expanded.id]
     const surface = inline?.surface === 'preview' || mode === 'preview' ? 'preview' : 'source'
-    const same = eligible.filter(
+    const same = (diff?.path === file ? marksIn(diff) : eligible).filter(
       (c) => inline?.group?.includes(c.id) || (c.start === expanded.start && c.side === expanded.side),
     )
     threads.push({
@@ -1621,7 +1837,7 @@ export default function Cockpit({
           markSeen(id)
         }}
       />
-      <Asking talks={talks} open={converse} name={nameTalk} refresh={questions.refresh} />
+      <Asking talks={talks} open={converse} name={nameTalk} refresh={questions.refresh} agents={setup.agents} />
     </div>
   )
   function renderEditor(value: Diff, measure?: (size: StreamSize) => void) {
@@ -1638,7 +1854,7 @@ export default function Cockpit({
         mode={mode}
         split={panes.split}
         onSplit={(split) => options({ split })}
-        comments={markers.get(value.path) ?? emptyMarkers}
+        comments={marksIn(value)}
         selection={reading ? selection : undefined}
         onSelect={(anchor) => {
           if (!creating && reading) select(anchor)
@@ -1661,9 +1877,12 @@ export default function Cockpit({
         onHover={hover}
         hovered={hovered}
         threads={reading ? threads : []}
-        focus={reading ? focused : undefined}
-        jump={reading && !!jump && jump === focused?.id}
-        jumped={() => requestJump(undefined)}
+        focus={reading ? (spot ?? focused) : undefined}
+        jump={reading && (!!spot || (!!jump && jump === focused?.id))}
+        jumped={() => {
+          requestJump(undefined)
+          shine(undefined)
+        }}
         theme={setup.settings.theme}
         wrap={wrap}
         hidden={hidden}
@@ -1679,10 +1898,23 @@ export default function Cockpit({
                   {doc ? 'Note' : 'Comment'}
                 </button>
               )}
-              <button onClick={() => askAbout(selection)}>
-                <Sparkles />
-                Ask
-              </button>
+              <span className="ask-split">
+                <button title="Ask about these lines · Ctrl+I" onClick={() => askAbout(selection)}>
+                  <Sparkles />
+                  Ask
+                </button>
+                <button
+                  aria-label="More ways to ask"
+                  title="Explore an idea, ask something general, or add it to a conversation"
+                  aria-expanded={!!asking}
+                  onClick={(e) => {
+                    const box = e.currentTarget.getBoundingClientRect()
+                    showAsking({ at: { x: box.left - 60, y: box.bottom + 4 }, anchor: selection })
+                  }}
+                >
+                  <ChevronDown />
+                </button>
+              </span>
               <button
                 title="Copy · Ctrl+C"
                 aria-label="Copy"
@@ -2275,7 +2507,76 @@ export default function Cockpit({
     </div>
   )
 
-  const asking = tally(talks)
+  const talking = tally(talks)
+  const talkIn = (c: Chat, frame: Layout) => (
+    <Conversation
+      key={c.topic}
+      chat={c}
+      url={url}
+      setup={setup}
+      view={view}
+      write={write}
+      proof={showProof}
+      iteration={`${from || 'base'} to ${to || s.iteration.id}`}
+      questions={questions}
+      frame={frame}
+      place={talkName(c)}
+      tools={
+        <FrameButtons
+          frame={frame}
+          move={(to) => present(c, to)}
+          close={
+            frame === 'docked' ? undefined : frame === 'expanded' ? shelf.hide : () => shelf.close(c.topic)
+          }
+        />
+      }
+      go={whereIs(c)}
+      converse={conversing}
+      another={
+        ['review', 'idea'].includes(placeOf(c.topic))
+          ? undefined
+          : () =>
+              talk({ ...c, topic: anotherAbout(c.topic), bring: undefined, begin: undefined, mode: undefined })
+      }
+      gone={() => shelf.close(c.topic)}
+      idle={
+        frame === 'docked' &&
+        placeOf(c.topic) === 'review' &&
+        talks.length > 0 && (
+          <div className="ask-home">
+            <h3>Earlier in this review</h3>
+            <TalkList
+              talks={[...talks].sort(byUrgency).slice(0, 6)}
+              agents={setup.agents}
+              name={nameTalk}
+              open={converse}
+              refresh={questions.refresh}
+            />
+          </div>
+        )
+      }
+    />
+  )
+  /** How to get to the place a conversation is about. */
+  function whereIs(c: Chat): (() => void) | undefined {
+    const comment = c.comment && (comments.find((x) => x.id === c.comment!.id) ?? c.comment),
+      anchor = c.anchor
+    if (comment)
+      return () => {
+        if (shelf.at) shelf.hide()
+        if (comment.kind === 'finding') navigate(comment)
+        else visitComment(comment)
+      }
+    const path = anchor?.start && paths.resolve(anchor.file)
+    if (!path || c.historical) return
+    return () => {
+      if (shelf.at === 'expanded') present(c, 'docked')
+      choose(path)
+      if (anchor.side === 'left') updateReader({ mode: 'split' }, path)
+      if (!creating) select({ ...anchor, file: path })
+      shine(passage(c.topic, path, anchor, ''))
+    }
+  }
   const habits = useMemo(
     () => ({
       url,
@@ -2326,6 +2627,7 @@ export default function Cockpit({
                   counts={counts}
                   fresh={freshFiles}
                   unsaved={unsaved}
+                  talks={talksIn}
                   linked={hovered
                     .map((id) => toDisplay.find((c) => c.id === id)?.file)
                     .find((f) => f && f !== file)}
@@ -2547,31 +2849,42 @@ export default function Cockpit({
                       aria-label="Ask PowerReviewer"
                       aria-pressed={!!chat}
                       className={'ask' + (chat ? ' selected' : '')}
-                      onClick={() => talk({ topic: 'review', title })}
+                      onClick={openLast}
                     >
-                      {asking.open ? <AiWorking size={16} /> : <Sparkles />}
+                      {talking.needs.length ? (
+                        <AiAsks size={16} />
+                      ) : talking.open ? (
+                        <AiWorking size={16} />
+                      ) : (
+                        <Sparkles />
+                      )}
                       Ask
-                      {(asking.open > 0 || asking.news.length > 0) && (
-                        <span data-tone={asking.open ? 'ai' : 'need'}>{asking.open || asking.news.length}</span>
+                      {(talking.open > 0 || talking.news.length > 0) && (
+                        <span data-tone={talking.open && !talking.needs.length ? 'ai' : 'need'}>
+                          {talking.needs.length || talking.open || talking.news.length}
+                        </span>
                       )}
                     </button>
                   </div>
-                  {chat ? (
-                    <Assistant
-                      key={chat.topic}
-                      chat={chat}
-                      url={url}
-                      setup={setup}
-                      close={() => ask(undefined)}
-                      write={write}
-                      view={view}
-                      proof={showProof}
-                      iteration={`${from || 'base'} to ${to || s.iteration.id}`}
-                      questions={questions}
-                      others={talks}
-                      name={nameTalk}
-                      converse={converse}
-                    />
+                  {chat && shelf.at === 'docked' ? (
+                    <>
+                      <TalkTabs
+                        chats={shelf.docked}
+                        front={chat.topic}
+                        talks={talks}
+                        floating={shelf.floats.map((f) => f.topic)}
+                        agents={setup.agents}
+                        name={nameTalk}
+                        show={(c) => present(c, 'docked')}
+                        reopen={converse}
+                        close={shelf.close}
+                        hide={shelf.hide}
+                        start={newTalk}
+                        refresh={questions.refresh}
+                        everywhere={everywhere}
+                      />
+                      {talkIn(chat, 'docked')}
+                    </>
                   ) : panel === 'Details' ? (
                     <About
                       view={view}
@@ -2596,6 +2909,21 @@ export default function Cockpit({
                     </>
                   )}
                 </aside>
+              )}
+              {shelf.at === 'expanded' && (
+                <section className="talk-room" aria-label="Conversations">
+                  <TalkIndex
+                    talks={talks}
+                    url={url}
+                    agents={setup.agents}
+                    current={chat?.topic}
+                    name={nameTalk}
+                    open={converse}
+                    start={newTalk}
+                    refresh={questions.refresh}
+                  />
+                  {talkIn(chat ?? nothingYet, 'expanded')}
+                </section>
               )}
             </div>
             <Leads
@@ -2622,7 +2950,33 @@ export default function Cockpit({
             <Notes root={root} notes={shownNotes} pinned={pinned} lifted={lifted} go={navigate}>
               {(c) => <Card comment={c} actions={actions} selected={chosen === c.id} detached note />}
             </Notes>
+            {shelf.at !== 'expanded' &&
+              shelf.floats.map(({ topic, box, height }) => {
+                const c = shelf.chats.find((c) => c.topic === topic)
+                return (
+                  c && (
+                    <FloatingTalk
+                      key={topic}
+                      box={box}
+                      top={shelf.floats.filter((f) => f.height < height).length}
+                      label={titleOf(c, questions.find(url, topic))}
+                      raise={() => shelf.raise(topic)}
+                      moved={(box) => shelf.move(topic, box)}
+                    >
+                      {talkIn(c, 'floating')}
+                    </FloatingTalk>
+                  )
+                )
+              })}
             {prActions.dialog}
+            {asking && (
+              <Menu
+                anchor={asking.at}
+                close={() => showAsking(undefined)}
+                label="Ask"
+                items={askItems(asking.anchor)}
+              />
+            )}
             {codeMenu && (
               <Menu
                 anchor={codeMenu.at}

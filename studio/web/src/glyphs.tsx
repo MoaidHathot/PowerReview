@@ -40,6 +40,23 @@ export function AiWorking({ size = 24, className = '', ...props }: GlyphProps) {
   )
 }
 
+/** The same note with a question on it: an agent can't go on without you. */
+export function AiAsks({ size = 24, className = '', ...props }: GlyphProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      className={'glyph ai-asks ' + className}
+      aria-hidden="true"
+      {...props}
+    >
+      <path fill="currentColor" d="M3 3h13.2C20.5 3 23 5.5 23 9.3s-2.5 6.3-6.8 6.3h-5.1L3 22Z" />
+      <path className="stroke" d="M10.4 7.5a2.3 2.3 0 1 1 3.4 2.1c-.8.4-1.2.8-1.2 1.6M12.6 12.7v1.3" />
+    </svg>
+  )
+}
+
 const votePaths: Record<string, string> = {
   '10': 'm3 6.3 2.2 2.2L9.2 3.8',
   '5': 'm2.3 5.7 2 2 3.4-4M9.6 8.6v.1',

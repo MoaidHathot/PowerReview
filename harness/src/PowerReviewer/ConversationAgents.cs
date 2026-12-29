@@ -34,7 +34,9 @@ public static class ConversationAgents
     ];
 
     public static ConversationAgent? Find(string? role) => All.FirstOrDefault(a => a.Role == role);
-    public static string NameOf(string role) => Find(role)?.Name ?? (role.Length > 0 ? char.ToUpperInvariant(role[0]) + role[1..].Replace('-', ' ').Replace('_', ' ') : role);
+    /// <summary>What a review looks at itself. These passes have no name of their own: it is PowerReviewer who speaks.</summary>
+    private static bool IsPass(string role) => role is "whole" or "investigator" or "verifier" or "integrator" or "article" or "followup";
+    public static string NameOf(string role) => Find(role)?.Name ?? (IsPass(role) ? Find(PowerReviewer)!.Name : role.Length > 0 ? char.ToUpperInvariant(role[0]) + role[1..].Replace('-', ' ').Replace('_', ' ') : role);
 
     /// <summary>Who answers if the user leaves it to us.</summary>
     public static string Lead(string mode, bool review) => mode == "challenge" ? Challenger : review ? PowerReviewer : Generalist;

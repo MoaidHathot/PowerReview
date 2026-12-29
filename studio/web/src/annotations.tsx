@@ -2,6 +2,7 @@ import { createContext, useContext, useLayoutEffect, useRef, useState, type Reac
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 import type { Anchor, Comment } from './api'
 import { Bot, Cog, Info, UserRound, UserRoundCheck, Sparkles, CircleHelp } from './icons'
+import { AiAsks, AiMark, AiWorking } from './glyphs'
 import { Face } from './people'
 
 export type Surface = 'source' | 'preview'
@@ -101,10 +102,15 @@ export function AuthorFace({
   )
 }
 /** What your private conversations about each comment are doing, for its number in the text. */
-export const AskedAbout = createContext<Map<string, 'working' | 'failed' | 'answered'>>(new Map())
+export const AskedAbout = createContext<Map<string, 'needs' | 'working' | 'failed' | 'answered'>>(new Map())
 // Shape says who (round: a person, square: a machine), the number says which.
 export function Marker({ items }: { items: Comment[] }) {
   const asked = useContext(AskedAbout)
+  // Only a conversation is here: the note itself, with the sign for how it stands.
+  if (items[0].kind === 'talk') {
+    const Sign = { needs: AiAsks, working: AiWorking, waiting: AiWorking }[items[0].status] ?? AiMark
+    return <Sign size={18} />
+  }
   const state = items.map((c) => asked.get(c.id)).find(Boolean)
   return (
     <>
@@ -115,10 +121,12 @@ export function Marker({ items }: { items: Comment[] }) {
   )
 }
 export const tone = (c: Comment) => {
+  if (c.kind === 'talk') return 'chat'
   const kind = authorKind(c)
   return kind === 'reviewer' ? 'ai' : kind === 'person' ? 'discussion' : kind
 }
 export function annotationTitle(c: Comment) {
+  if (c.kind === 'talk') return `Your conversation · ${c.title} · ${lines(c)}`
   const kind =
     c.kind === 'finding'
       ? 'AI finding'
@@ -130,7 +138,10 @@ export function annotationTitle(c: Comment) {
   return `${c.ordinal ? `${c.ordinal} · ` : ''}${authorKinds[authorKind(c)][0]} · ${kind} · ${c.author} · ${lines(c)}${c.side === 'left' ? ' (original)' : ''}`
 }
 export function markerTitle(comments: Comment[]) {
-  return comments.map(annotationTitle).join('\n') + '\nClick to show or hide it in the text'
+  return (
+    comments.map(annotationTitle).join('\n') +
+    (comments[0].kind === 'talk' ? '\nClick to open it' : '\nClick to show or hide it in the text')
+  )
 }
 export const traceClass = (id: string) => `trace-${id.replace(/[^\w-]/g, '_')}`
 

@@ -509,6 +509,7 @@ export function Editor({
           button = document.createElement('button')
         button.className = `pin ${tone(first)}${first.place ? ' tentative' : ''} ${group.map((c) => traceClass(c.id)).join(' ')}`
         next.push({ node: button, group })
+        if (first.kind === 'talk') button.dataset.state = first.status
         button.title = markerTitle(group)
         button.setAttribute('aria-label', button.title)
         button.onmousedown = (e) => {
@@ -556,13 +557,16 @@ export function Editor({
               linesDecorationsClassName: `anchor-rail ${tone(c)}`,
               linesDecorationsTooltip: markerTitle([c]),
               className: `note-strip ${tone(c)}${active ? ' focus-strip' : ''}${a !== b ? ' multi' : ''}`,
-              overviewRuler: {
-                color:
-                  getComputedStyle(document.documentElement)
-                    .getPropertyValue(`--pin-${tone(c)}`)
-                    .trim() || '#7cc0f5',
-                position: monaco.editor.OverviewRulerLane.Full,
-              },
+              overviewRuler:
+                c.kind === 'talk'
+                  ? undefined
+                  : {
+                      color:
+                        getComputedStyle(document.documentElement)
+                          .getPropertyValue(`--pin-${tone(c)}`)
+                          .trim() || '#7cc0f5',
+                      position: monaco.editor.OverviewRulerLane.Full,
+                    },
             },
           }
         }),

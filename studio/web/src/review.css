@@ -923,6 +923,9 @@ html[data-resizing] .editor-host {
   background: color-mix(in srgb, var(--pin-you) 19%, transparent);
   text-decoration: underline 2px var(--pin-you);
 }
+::highlight(current-chat) {
+  background: color-mix(in srgb, var(--ai) 16%, transparent);
+}
 ::highlight(current-discussion),
 ::highlight(current-selection) {
   background: color-mix(in srgb, var(--pin-discussion) 30%, transparent);
@@ -2757,202 +2760,17 @@ html[data-resizing] .editor-host {
 }
 
 /* Ask */
-.assistant {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-.assistant > .section-heading {
-  flex: none;
-  padding: 7px 16px 5px 8px;
-}
-.assistant > .section-heading > svg {
-  display: none;
-}
-.chat-focus {
-  flex: none;
-  max-height: 37%;
-  margin: 0 11px 11px;
-  padding: 8px 12px;
-  overflow: auto;
-  border-radius: 8px;
-  background: var(--well);
-  box-shadow: var(--press);
-  color: var(--soft);
-  font-size: 13px;
-  line-height: 1.5;
-}
-.chat-focus > span,
-.chat-focus > small {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chat-focus > span {
-  color: var(--ink);
-  font-weight: 600;
-}
-.chat-focus .byline {
-  margin-top: 8px;
-  color: var(--ink);
-}
-.chat-focus blockquote {
-  max-height: 84px;
-  margin: 5px 0 0;
-  overflow: auto;
-  color: var(--soft);
-  font: 400 13px/1.5 var(--text);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-.thread-context-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ink);
-  font-size: 13.5px;
-}
-.chat-focus .thread-opening {
-  margin-top: 5px;
-  color: var(--mute);
-  font-weight: 400;
-}
-.thread-transcript {
-  margin-top: 7px;
-}
-.thread-transcript summary {
-  cursor: pointer;
-}
-.thread-transcript :is(section, p) {
-  margin: 9px 0;
-}
-.thread-transcript button,
-.question-ideas button {
-  background: var(--raised), var(--lift);
-  justify-content: flex-start;
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-  font-size: 13.5px;
-  font-weight: 400;
-  line-height: 1.4;
-  text-align: left;
-  white-space: normal;
-}
-.thread-transcript [aria-pressed='true'],
-.question-ideas button:hover {
-  border-color: var(--ink);
-  color: var(--ink);
-}
-.question-ideas {
-  display: grid;
-  gap: 6px;
-}
-.conversation {
-  flex: 1;
-  min-height: 0;
-  padding: 11px 11px 20px;
-  overflow: auto;
-  border-top: 1px solid var(--line);
-  background: var(--well);
-  box-shadow: inset 0 3px 6px -3px #0006;
-}
 .conversation .loading {
   justify-content: flex-start;
   height: 44px;
   padding: 0;
   color: var(--ai);
 }
-/* Answers are cards. Your own words sit to the right, on plainer paper. */
-.message {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  margin: 0 18px 10px 0;
-  padding: 10px 13px 12px;
-  border: 1px solid var(--edge);
-  border-radius: 9px;
-  background: var(--lift);
-  box-shadow:
-    inset 0 1px 0 var(--shine),
-    var(--stand);
-}
-.message.me {
-  margin: 0 0 10px 34px;
-  border-color: var(--line);
-  background: var(--bg);
-  box-shadow: none;
-}
-.unanswered {
-  flex-direction: column;
-  align-items: flex-start;
-  margin-left: 34px;
-  line-height: 1.5;
-}
-.unanswered svg {
-  color: inherit;
-}
-.trial-receipt {
-  justify-content: flex-start;
-  align-self: flex-start;
-  padding: 4px 9px;
-  border-color: color-mix(in srgb, var(--ai) 45%, transparent);
-  color: var(--ai);
-  font-size: 13px;
-}
-.cite-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.citation {
-  max-width: 100%;
-  padding: 3px 8px;
-  border-color: var(--line);
-  font-size: 12.5px;
-  text-align: left;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-.citation svg {
-  width: 12px;
-  height: 12px;
-}
-.chat-compose {
-  flex: none;
-  padding: 10px 11px;
-  border-top: 1px solid var(--line);
-}
-.chat-compose > small {
-  display: block;
-  margin-top: 6px;
-}
-.chat-controls {
-  display: flex;
-  gap: 4px;
-  margin-bottom: 6px;
-}
-.chat-controls select {
-  flex: 1;
-  min-width: 0;
-  padding: 4px 20px 4px 8px;
-  font-size: 13px;
-}
-.chat-controls + small {
-  margin: 0 0 6px;
-}
 .prompt {
   position: relative;
 }
 .prompt:focus-within {
   border-color: var(--ink);
-}
-.prompt > button {
-  position: absolute;
-  right: 6px;
-  bottom: 6px;
-  padding: 6px;
 }
 
 /* Written text: comments, documents, answers */

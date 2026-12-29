@@ -35,6 +35,7 @@ import {
   X,
 } from './icons'
 import { api, notify, report, type WritingSettings } from './api'
+import { AgentFace, type Agent } from './agents'
 import { AiWorking } from './glyphs'
 import { Mentions, type Person } from './mentions'
 import { Menu, Panel, type Spot } from './menu'
@@ -135,8 +136,8 @@ export function WritingBox({
   focus?: boolean
   /** Keys the box has no use for itself. */
   keys?: (e: KeyboardEvent<HTMLTextAreaElement>) => void
-  /** Offer people after an @. */
-  people?: boolean
+  /** Offer people after an @, or agents. Choosing an agent is a decision and leaves no text. */
+  people?: boolean | { list: Agent[]; pick: (role: string) => void }
   file?: string
   /** The code this is about. */
   near?: string
@@ -147,7 +148,8 @@ export function WritingBox({
   children?: (state: WritingState) => ReactNode
 }) {
   const desk = useContext(Habits),
-    directory = useContext(Mentions)
+    directory = useContext(Mentions),
+    crew = typeof people === 'object' ? people : undefined
   const ref = useRef<HTMLTextAreaElement>(null),
     layer = useRef<HTMLDivElement>(null)
   const [offer, propose] = useState<Offer>(),
@@ -193,7 +195,7 @@ export function WritingBox({
     setMoved(false)
     fail('')
     const before = text.slice(0, at),
-      who = people && directory && /(?:^|\s)@([^@\[\]<>\n]{0,80})$/.exec(before)
+      who = (crew || (people && directory)) && /(?:^|\s)@([^@\[\]<>\n]{0,80})$/.exec(before)
     if (who) return propose({ kind: 'people', typed: who[1], start: at - 1 - who[1].length, end: at, asked })
     const typed = /[\p{L}\p{N}_$]*$/u.exec(before)![0]
     // Whoever types inside a word isn't finishing it.
@@ -274,19 +276,25 @@ export function WritingBox({
         : [],
     [offer, desk, file, near],
   )
-  const persons =
+  const persons: Person[] =
     offer?.kind === 'people'
-      ? Array.from(directory?.people.values() ?? [])
+      ? (crew
+          ? crew.list.map((a) => ({ id: a.role, name: a.name, unique_name: a.good }))
+          : Array.from(directory?.people.values() ?? [])
+        )
           .filter((p) =>
             `${p.name} ${p.unique_name || ''}`.toLowerCase().includes(offer.typed.trim().toLowerCase()),
           )
-          .slice(0, 8)
+          .slice(0, crew ? 12 : 8)
       : []
   const count = offer?.kind === 'people' ? persons.length : words.length,
-    open = !!offer && (offer.kind === 'people' || count > 0)
+    open = !!offer && ((offer.kind === 'people' && !crew) || count > 0)
   function pick(index: number) {
     if (!offer) return
-    if (offer.kind === 'people') return put(tagOf(persons[index].id) + ' ', offer.start, offer.end)
+    if (offer.kind === 'people') {
+      put(crew ? '' : tagOf(persons[index].id) + ' ', offer.start, offer.end)
+      return crew?.pick(persons[index].id)
+    }
     const { kind, text } = words[index],
       rest = visible.slice(offer.end)
     // A name from the code looks like code, wherever it is written.
@@ -605,7 +613,7 @@ export function WritingBox({
           <Offers
             id={list}
             place={() => rectAt(offer.start)}
-            label={offer.kind === 'people' ? 'Mention someone' : 'Suggestions'}
+            label={offer.kind !== 'people' ? 'Suggestions' : crew ? 'Ask an agent' : 'Mention someone'}
           >
             {persons.map((p, i) => (
               <button
@@ -615,7 +623,7 @@ export function WritingBox({
                 aria-selected={cursor === i}
                 onClick={() => pick(i)}
               >
-                <AtSign />
+                {crew ? <AgentFace role={p.id} name={p.name} size={18} /> : <AtSign />}
                 <b className="crop">{p.name}</b>
                 <small className="crop">{p.unique_name || p.id.slice(0, 8)}</small>
               </button>
@@ -623,7 +631,7 @@ export function WritingBox({
             {words.map((c, i) => (
               <Offered key={c.label} id={`${list}${i}`} item={c} on={cursor === i} pick={() => pick(i)} />
             ))}
-            {offer.kind === 'people' && (
+            {offer.kind === 'people' && !crew && (
               <button
                 className="text-btn"
                 disabled={offer.typed.trim().length < 2 || searching}

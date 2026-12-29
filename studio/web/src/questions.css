@@ -10,6 +10,12 @@
 .face .ai-working {
   --cut: var(--ai);
 }
+/* The same note with a question on it. It waits for you, so it wears your colour. */
+.ai-asks .stroke {
+  fill: none;
+  stroke: var(--cut, var(--lift));
+  stroke-width: 2.1;
+}
 @keyframes write {
   from {
     stroke-dashoffset: 1;
@@ -81,7 +87,17 @@
 .asking[data-state='failed'] b {
   color: var(--no);
 }
-.asking:hover {
+.asking[data-state='needs'] {
+  --cut: color-mix(in srgb, var(--need) 16%, var(--lift));
+  background: color-mix(in srgb, var(--need) 16%, transparent);
+}
+.asking[data-state='needs'] b {
+  color: var(--need);
+}
+.asking[data-state='needs']:hover {
+  background: color-mix(in srgb, var(--need) 26%, transparent);
+}
+.asking:not([data-state='needs']):hover {
   background: color-mix(in srgb, var(--ai) 26%, transparent);
 }
 .asking time {
@@ -149,6 +165,17 @@
 .talk-strip[data-state='failed'] {
   background: color-mix(in srgb, var(--no) 16%, var(--lift));
 }
+.talk-strip[data-state='needs'] {
+  --cut: var(--need);
+  background: var(--need);
+  color: var(--on-colour);
+}
+.talk-strip[data-state='needs'] :is(b, .go, .need-text) {
+  color: var(--on-colour);
+}
+.talk-strip[data-state='needs']:hover {
+  background: color-mix(in srgb, var(--need) 86%, var(--ink));
+}
 .talk-strip[data-state='working']:hover {
   background: color-mix(in srgb, var(--ai) 24%, var(--lift));
 }
@@ -181,6 +208,9 @@
 }
 .asked[data-state='failed'] {
   background: var(--no);
+}
+.asked[data-state='needs'] {
+  background: var(--need);
 }
 @keyframes asked {
   50% {
@@ -236,8 +266,8 @@
   color: var(--ink);
   text-align: left;
 }
-.talk > svg {
-  width: 17px;
+.talk > svg:first-child {
+  width: 22px;
   height: 17px;
 }
 .talk :is(b, small, .asked-for) {
@@ -282,60 +312,11 @@
     var(--rest);
 }
 
-/* The conversation itself */
 .switcher {
-  gap: 6px;
-  font-size: 13px;
-}
-.switcher[data-news] {
-  color: var(--ai);
-}
-.message.pending {
-  position: relative;
-  overflow: hidden;
-  padding: 9px 10px 10px 12px;
-}
-.message.pending .byline b {
-  font-weight: 400;
-}
-.message.pending .small {
-  padding: 3px 8px;
-  font-size: 13px;
-}
-.message.pending .small svg {
-  width: 11px;
-  height: 11px;
-}
-.in-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: -5px 2px 10px 36px;
+  gap: 5px;
   color: var(--mute);
   font-size: 13px;
-}
-.in-line svg {
-  width: 13px;
-  height: 13px;
-}
-.trial-receipt {
-  flex-wrap: wrap;
-}
-.trial-receipt b {
-  color: var(--tone, var(--ai));
-}
-.trial-receipt span {
-  color: var(--mute);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.also-read summary {
-  color: var(--mute);
-  font-size: 13px;
-  cursor: pointer;
-}
-.also-read .cite-list {
-  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-reduced-motion: reduce) {

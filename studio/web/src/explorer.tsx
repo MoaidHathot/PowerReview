@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { ChevronDown, ChevronRight, PanelLeft, PenLine } from './icons'
 import { nameOf, pretty } from './api'
+import { TalkSign, type Talk } from './questions'
 import { Separator } from './split'
 
 export type FileRow = { path: string; change_type: string; original_path?: string }
@@ -16,6 +17,8 @@ type Props = {
   fresh: Set<string>
   /** Files with text that hasn't been saved as a draft. */
   unsaved: Set<string>
+  /** Conversations about each file that are being answered, or have something new. */
+  talks: Map<string, Talk[]>
   /** Where the comment under the pointer belongs, when that isn't the open file. */
   linked?: string
   changed: Set<string>
@@ -115,6 +118,11 @@ export function Explorer(p: Props) {
                           )}
                         </span>
                       </button>
+                      {p.talks.has(f.path) && (
+                        <span className="file-talk" title="A private conversation about this file has news">
+                          <TalkSign talks={p.talks.get(f.path)} />
+                        </span>
+                      )}
                       {p.unsaved.has(f.path) && (
                         <span className="unsaved" title="A comment you started here isn't saved">
                           <PenLine />

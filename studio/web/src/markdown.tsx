@@ -231,6 +231,17 @@ export function Markdown({
       RETURN_DOM_FRAGMENT: true,
     })
     if (!fragment) return ''
+    // Markdig marks a diagram for Mermaid's own script, which isn't here. As code it keeps its text, and Snippets draws it.
+    for (const el of fragment.querySelectorAll<HTMLElement>('div.mermaid, pre.mermaid')) {
+      const pre = document.createElement('pre'),
+        code = document.createElement('code')
+      code.className = 'language-mermaid'
+      code.textContent = el.textContent
+      for (const name of ['data-pr-start', 'data-pr-end'])
+        if (el.hasAttribute(name)) pre.setAttribute(name, el.getAttribute(name)!)
+      pre.append(code)
+      el.replaceWith(pre)
+    }
     if (discussion) {
       for (const el of fragment.querySelectorAll('[class]'))
         if (el.tagName !== 'CODE' || !/^language-[\w+#.-]+$/.test(el.className)) el.removeAttribute('class')
@@ -542,6 +553,7 @@ export function Markdown({
             title={markerTitle(t.items)}
             style={{ top: t.top }}
             data-marker={t.items[0].id}
+            data-state={t.items[0].kind === 'talk' ? t.items[0].status : undefined}
             aria-expanded={t.items.some((c) => threads?.some((open) => open.id === c.id))}
             className={`paper-pin ${tone(t.items[0])}${t.items[0].place ? ' tentative' : ''} ${t.items.map((c) => traceClass(c.id)).join(' ')}`}
             onMouseEnter={() => onHover?.(t.items.map((c) => c.id))}

@@ -319,7 +319,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 assert {i.get_attribute('data-line') for i in page.locator('.proof-card .cited i').all()}>={'6'},'The cited line is marked'
                 screen('evidence');page.get_by_title('Close dialog').click()
                 ask=machine.locator('.small.purple',has_text='Ask');assert ask.locator('.answers').inner_text()=='1';ask.click()
-                assert page.get_by_label('Responding agent').input_value()=='origin'
+                assert page.get_by_label('Who should answer').inner_text().strip()=='Original'
                 page.get_by_text('Responding as whole').wait_for()
                 page.locator('.inspector-tabs button',has_text='Agent').click()
                 page.get_by_text('Avoid the second pass',exact=True).wait_for()

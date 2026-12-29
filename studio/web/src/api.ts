@@ -128,8 +128,16 @@ export type WritingSettings = {
   model?: string | null
   effort?: string | null
 }
+export type ConversationSettings = {
+  layout: 'docked' | 'floating' | 'expanded'
+  /** Whoever answers may ask other agents. */
+  team: boolean
+  model?: string | null
+  effort?: string | null
+}
 export type Settings = {
   writing: WritingSettings
+  conversations: ConversationSettings
   projects: string[]
   inbox_repositories: InboxRepositories
   concurrency: number
@@ -160,6 +168,8 @@ export type Profile = {
   minimum_confidence: number
   project_tests: boolean
   experiment_roles: string[]
+  /** Who can test a claim in a conversation. */
+  talking_roles: string[]
   max_experiments: number
   /** Languages an agent can write a small check in, by name. */
   checks?: string[]
@@ -199,6 +209,8 @@ export type Setup = {
   inbox_view: InboxView
   tabs?: SavedTab[]
   settings: Settings
+  /** Who can answer in a conversation. */
+  agents: import('./agents').Agent[]
   /** What Windows can check spelling in here, and what is checked now. */
   spelling_languages: string[]
   spelling_active: string[]
@@ -449,7 +461,8 @@ export type Comment = {
   /** Its lines were found in this version. */
   place?: Pick<Place, 'same'>
   ordinal?: number
-  kind: 'thread' | 'draft' | 'finding'
+  /** A `talk` is a private conversation about some lines. Only the code shows it, no list counts it. */
+  kind: 'thread' | 'draft' | 'finding' | 'talk'
   body: string
   title?: string
   author: string
@@ -488,6 +501,12 @@ export type Chat = {
   /** The review and finding it is about, when its card isn't at hand. */
   run?: string
   finding?: string
+  /** How it begins, if that isn't the usual way. */
+  mode?: import('./agents').Thinking
+  sees?: Partial<import('./questions').Sees>
+  begin?: string
+  /** Something to look at that comes along. */
+  bring?: import('./ask-box').Attached[]
 }
 export type View = {
   session: any

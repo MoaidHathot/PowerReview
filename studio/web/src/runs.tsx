@@ -14,7 +14,8 @@ import {
 import { active, ago, api, pretty, readable, report, subjectKey, type Job } from './api'
 import { Panel } from './menu'
 import { Elapsed, JobLinks, jobTitle, when, type OpenJob } from './progress'
-import { AiWorking } from './glyphs'
+import { AiAsks, AiWorking } from './glyphs'
+import type { Agent } from './agents'
 import { TalkList, tally, type Questions, type Talk } from './questions'
 import { Empty } from './ui'
 
@@ -232,12 +233,14 @@ export function RunsTray({
   all,
   questions,
   converse,
+  agents,
 }: {
   jobs: Job[]
   actions: RunActions
   all: () => void
   questions: Questions
   converse: (talk: Talk) => void
+  agents: Agent[]
 }) {
   const owner = useRef<HTMLButtonElement>(null)
   const [open, set] = useState(false)
@@ -246,12 +249,16 @@ export function RunsTray({
     ready = jobs.filter((j) => j.ready && !active(j)).length
   const lead = working[0]?.progress,
     asked = tally(questions.talks),
+    needs = asked.needs.length,
     answered = asked.answered.length,
     failed = asked.failed.length
   const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`
-  // First what is going on, then what came of it.
-  const standing =
-    working.length && asked.open
+  // First who can't go on without the user, then what is going on, then what came of it.
+  const standing = needs
+    ? needs === 1
+      ? 'An agent needs you'
+      : `${needs} agents need you`
+    : working.length && asked.open
       ? `${count(working.length, 'AI review')} · ${count(asked.open, 'question')}`
       : working.length
         ? `${count(working.length, 'AI review')} running${working.length === 1 && lead?.planned ? ` · ${lead.completed} of ${lead.planned}` : ''}`
@@ -286,13 +293,19 @@ export function RunsTray({
         ref={owner}
         className={
           'queue-counter' +
-          (working.length || asked.open ? ' running' : ready || answered || failed ? ' ready' : '')
+          (needs
+            ? ' needs'
+            : working.length || asked.open
+              ? ' running'
+              : ready || answered || failed
+                ? ' ready'
+                : '')
         }
         aria-expanded={open}
         title="AI reviews and your questions"
         onClick={() => set(!open)}
       >
-        {working.length || asked.open ? <AiWorking size={16} /> : <Layers />}
+        {needs ? <AiAsks size={16} /> : working.length || asked.open ? <AiWorking size={16} /> : <Layers />}
         <span>{standing}</span>
       </button>
       {open && (
@@ -302,6 +315,7 @@ export function RunsTray({
               <h3>Your questions</h3>
               <TalkList
                 talks={asked.news}
+                agents={agents}
                 about
                 refresh={questions.refresh}
                 open={(t) => {

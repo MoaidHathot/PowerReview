@@ -4,6 +4,7 @@ import * as monaco from 'monaco-editor/editor/editor.api.js'
 import { Copy, Expand, GitCompare, Search, WrapText } from './icons'
 import { api, report, type Diff } from './api'
 import { copyText } from './clipboard'
+import { Diagram } from './diagram'
 import { Modal } from './ui'
 
 const extensions: Record<string, string> = {
@@ -327,22 +328,32 @@ export function Snippets({
   /** Shown instead of the language. */
   name?: string
 }) {
-  const [slots, set] = useState<{ host: HTMLElement; pre: HTMLElement }[]>([])
+  const [slots, set] = useState<{ host: HTMLElement; pre: HTMLElement; diagram?: string }[]>([])
   useLayoutEffect(() => {
     if (!root.current || !html) return
     const slots = Array.from(root.current.querySelectorAll<HTMLElement>('pre'))
       .filter((el) => !el.closest('.inline-thread') || el.closest('.markdown') === root.current)
       .map((pre) => {
-        const host = document.createElement('div')
-        host.className = 'snippet-head'
+        const host = document.createElement('div'),
+          code = pre.querySelector('code.language-mermaid')
+        host.className = code ? 'drawing-host' : 'snippet-head'
+        pre.classList.toggle('drawn', !!code)
         pre.before(host)
-        return { host, pre }
+        return { host, pre, diagram: code?.textContent ?? undefined }
       })
     set(slots)
     return () => slots.forEach((s) => s.host.remove())
   }, [root, html])
-  return slots.map(({ pre, host }, i) =>
-    createPortal(<SnippetBar pre={pre} path={file} target={target} name={name} />, host, String(i)),
+  return slots.map(({ pre, host, diagram }, i) =>
+    createPortal(
+      diagram === undefined ? (
+        <SnippetBar pre={pre} path={file} target={target} name={name} />
+      ) : (
+        <Diagram source={diagram} />
+      ),
+      host,
+      String(i),
+    ),
   )
 }
 
