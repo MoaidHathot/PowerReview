@@ -8,10 +8,12 @@ import {
   Bookmark,
   BookOpenText,
   Braces,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
   Columns2,
+  Copy,
   ExternalLink,
   FileText,
   Files,
@@ -26,6 +28,7 @@ import {
   PanelRightOpen,
   PictureInPicture2,
   Plus,
+  Quote,
   RefreshCw,
   RotateCcw,
   Search,
@@ -85,6 +88,7 @@ import {
 } from './attention'
 import { ChangeStream } from './change-stream'
 import { ActivityFeed, plain, Since, unseen } from './changes'
+import { copyText, sayCopied, selecting } from './clipboard'
 import { AiWorking } from './glyphs'
 import { AiStatus } from './coverage'
 import { Confirm, type QueueTarget } from './dialogs'
@@ -96,7 +100,7 @@ import { layoutChoice, layouts, useReviewLayout, type CommentLayout, type Layout
 import { Leads } from './leads'
 import { LiveState, useLiveReview } from './live-review'
 import { Mentions, useDirectory } from './mentions'
-import { Panel } from './menu'
+import { Menu, Panel, type MenuItem, type Spot } from './menu'
 import { blank, notebookFor, written } from './notebook'
 import { FloatingStack, Notes } from './notes'
 import { Face } from './people'
@@ -106,6 +110,7 @@ import { Asking, TalkSign, tally, type Questions, type Talk } from './questions'
 import { Versions, type VersionMark } from './ruler'
 import type { Runs } from './runs'
 import { reviewersOf, SignOff, VoteLabel } from './signoff'
+import { languageOf } from './snippets'
 import { writerOf } from './speakers'
 import { Separator } from './split'
 import { PrStatus, stateOf, usePrActions, type StateResult } from './status'
@@ -259,6 +264,13 @@ export default function Cockpit({
   const composing = useRef(blank(''))
   const lifted = useRef(new Set<string>())
   const [marking, setMarking] = useState('')
+  const [codeMenu, showCodeMenu] = useState<{ at: Spot; anchor: Anchor }>(),
+    [copied, setCopied] = useState(0)
+  useEffect(() => {
+    if (!copied) return
+    const done = window.setTimeout(() => setCopied(0), 1500)
+    return () => window.clearTimeout(done)
+  }, [copied])
   const [chat, ask] = useState<Chat>(),
     [proof, showProof] = useState<Proof>(),
     [busy, wait] = useState(false),
@@ -887,6 +899,53 @@ export default function Cockpit({
       historical: historic,
     })
   }
+  const askAbout = (anchor: Anchor) =>
+    talk({
+      topic: `source:${anchor.file}:${from || 0}:${to || s.iteration.id}:${anchor.side}:${anchor.start}:${anchor.col_start ?? 0}:${anchor.end}:${anchor.col_end ?? 0}`,
+      title: 'Selected passage',
+      anchor,
+    })
+  /** What the right mouse button offers for code: the choices beside a selection, and more ways to take it along. */
+  function codeItems(anchor: Anchor): (MenuItem | false | 'line')[] {
+    const where = lines(anchor),
+      removed = anchor.side === 'left' && mode === 'inline',
+      version = anchor.side === 'left' ? (from ? `v${from}` : 'before the change') : `v${to || s.iteration.id}`
+    return [
+      {
+        label: removed ? `Copy removed ${where}` : `Copy ${where}`,
+        icon: Copy,
+        hint: 'Ctrl+C',
+        run: () => {
+          // In rendered text and removed lines the browser knows best which part is selected.
+          const part = (anchor.origin === 'preview' || removed) && selecting()
+          if (!part || !document.execCommand('copy')) void copyText(anchor.text ?? '', `Copied ${where}`)
+        },
+      },
+      {
+        label: 'Copy with file and lines',
+        icon: Quote,
+        run: () =>
+          void copyText(
+            `\`${anchor.file}\` ${where}${s.iteration.id ? ` (${version})` : ''}\n\n\`\`\`${languageOf(anchor.file)}\n${anchor.text ?? ''}\n\`\`\`\n`,
+            `Copied ${where} with its place`,
+          ),
+      },
+      !local && {
+        label: 'Copy link',
+        icon: Link,
+        run: () => void copyText(sourceLink(url, anchor.file, anchor.start), 'Link copied'),
+      },
+      'line',
+      !historic &&
+        !creating && {
+          label: `${doc ? 'Note' : 'Comment'} on ${where}`,
+          icon: MessageSquare,
+          hint: 'Ctrl+Enter',
+          run: () => create(anchor),
+        },
+      { label: `Ask about ${where}`, icon: Sparkles, run: () => askAbout(anchor) },
+    ]
+  }
   const talks = useMemo(() => questions.of(url), [questions, url])
   const talksAbout = useMemo(() => {
     const about = new Map<string, Talk[]>()
@@ -1389,6 +1448,8 @@ export default function Cockpit({
   const md = isMarkdown(file)
   function create(current?: Anchor) {
     if (creating) return
+    // Old lines have a column of their own only side by side.
+    if (current?.side === 'left' && mode !== 'split' && !diff?.right.missing) updateReader({ mode: 'split' })
     // Text typed earlier in this file moves to the new place instead of being replaced.
     const earlier = notebook.files.get(file)?.text
     composing.current = blank(file, current, s.iteration.source_commit, presentation.comparison)
@@ -1562,6 +1623,12 @@ export default function Cockpit({
                 create(anchor)
               }
         }
+        onMenu={(at, anchor) => showCodeMenu({ at, anchor })}
+        onCopied={() => {
+          setCopied((n) => n + 1)
+          // Without the toolbar, nothing else would say that it worked.
+          if (!selection || creating) sayCopied()
+        }}
         onHover={hover}
         hovered={hovered}
         threads={reading ? threads : []}
@@ -1583,17 +1650,19 @@ export default function Cockpit({
                   {doc ? 'Note' : 'Comment'}
                 </button>
               )}
-              <button
-                onClick={() =>
-                  talk({
-                    topic: `source:${file}:${from || 0}:${to || s.iteration.id}:${selection.side}:${selection.start}:${selection.col_start}:${selection.end}:${selection.col_end}`,
-                    title: 'Selected passage',
-                    anchor: selection,
-                  })
-                }
-              >
+              <button onClick={() => askAbout(selection)}>
                 <Sparkles />
                 Ask
+              </button>
+              <button
+                title="Copy · Ctrl+C"
+                aria-label="Copy"
+                onClick={() => {
+                  void copyText(selection.text ?? '', '')
+                  setCopied((n) => n + 1)
+                }}
+              >
+                {copied ? <Check /> : <Copy />}
               </button>
               <button title="Clear selection" onClick={() => select(undefined)}>
                 <X />
@@ -2514,6 +2583,14 @@ export default function Cockpit({
             {(c) => <Card comment={c} actions={actions} selected={chosen === c.id} detached note />}
           </Notes>
           {prActions.dialog}
+          {codeMenu && (
+            <Menu
+              anchor={codeMenu.at}
+              close={() => showCodeMenu(undefined)}
+              label="Code"
+              items={codeItems(codeMenu.anchor)}
+            />
+          )}
           {proof && <ProofDialog item={proof} url={url} close={() => showProof(undefined)} />}
           {grading && (
             <Modal title="Rate this finding" close={() => grade(undefined)}>

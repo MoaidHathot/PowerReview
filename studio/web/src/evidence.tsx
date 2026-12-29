@@ -13,16 +13,11 @@ import {
   Package,
   Search,
 } from './icons'
-import { api, external, nameOf, notify, pretty, report, useLoad } from './api'
+import { api, external, nameOf, pretty, useLoad } from './api'
+import { copyText } from './clipboard'
 import { Markdown } from './markdown'
 import { EvidenceCode, languageOf, paintMatches, paintSyntax } from './snippets'
 import { Loading, Modal } from './ui'
-
-const copy = (text: string) =>
-  navigator.clipboard
-    .writeText(text)
-    .then(() => notify('Copied'))
-    .catch(report)
 
 /** Read JSON that was cut off by closing what was still open, and says whether that was needed. A tool can answer
  * twice, with data and then with text. Those become a list, or one when they say the same. */
@@ -715,7 +710,7 @@ export function EvidenceEntry({
             <button
               className="icon"
               title="Copy"
-              onClick={() => copy(raw && read ? JSON.stringify(data, null, 2) : content)}
+              onClick={() => copyText(raw && read ? JSON.stringify(data, null, 2) : content)}
             >
               <Copy />
             </button>

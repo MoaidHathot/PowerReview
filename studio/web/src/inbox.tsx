@@ -23,7 +23,6 @@ import {
   ago,
   api,
   external,
-  notify,
   pretty,
   report,
   useInputs,
@@ -33,6 +32,7 @@ import {
   type Row,
 } from './api'
 import { digest } from './changes'
+import { copyText } from './clipboard'
 import { reportLabel } from './coverage'
 import { DiscardSessions } from './inbox-actions'
 import { Menu, type MenuItem, type Spot } from './menu'
@@ -322,11 +322,7 @@ export function ReviewList(props: Props) {
     !r.local && {
       label: 'Copy link',
       icon: Copy,
-      run: () =>
-        void navigator.clipboard
-          .writeText(r.url)
-          .then(() => notify('Link copied'))
-          .catch(report),
+      run: () => void copyText(r.url, 'Link copied'),
     },
     'line',
     {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as monaco from 'monaco-editor/editor/editor.api.js'
 import { createPortal } from 'react-dom'
 import '../node_modules/monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css'
@@ -41,9 +41,11 @@ import {
   type Locate,
   type Surface,
 } from './annotations'
+import { selecting, withLineEnds } from './clipboard'
 import { useReadingPosition } from './reading-position'
 import { FileFind, centerStreamLine } from './file-find'
 import type { BookmarkPosition } from './layout'
+import type { Spot } from './menu'
 import { languageOf, showDiff } from './snippets'
 import { Separator } from './split'
 ;(globalThis as any).MonacoEnvironment = { getWorker: () => new Worker('./worker.js', { type: 'module' }) }
@@ -70,6 +72,10 @@ type Props = {
   onSelect: (s?: Anchor) => void
   onMarker: (id: string, surface: Surface, group: string[]) => void
   onCreate?: (anchor: Anchor) => void
+  /** The right mouse button on the selected lines, on another line, or on lines that were removed. */
+  onMenu: (at: Spot, anchor: Anchor) => void
+  /** Ctrl+C has put code on the clipboard. */
+  onCopied: () => void
   onHover: (ids: string[]) => void
   hovered: string[]
   threads: InlineThread[]
@@ -99,6 +105,8 @@ export function Editor({
   onSelect,
   onMarker,
   onCreate,
+  onMenu,
+  onCopied,
   onHover,
   hovered,
   threads,
@@ -120,9 +128,12 @@ export function Editor({
   const host = useRef<HTMLDivElement>(null),
     box = useRef<HTMLDivElement>(null),
     edit = useRef<Record<string, Pane>>({}),
-    latest = useRef({ comments, onMarker, onSelect, onCreate, onHover }),
+    compared = useRef<monaco.editor.IStandaloneDiffEditor>(undefined),
+    /** The code that was selected last. */
+    picked = useRef<{ pane: Pane; range: monaco.IRange }>(undefined),
+    latest = useRef({ comments, onMarker, onSelect, onCreate, onCopied, onHover, selection }),
     location = useRef<Locate>(() => undefined)
-  latest.current = { comments, onMarker, onSelect, onCreate, onHover }
+  latest.current = { comments, onMarker, onSelect, onCreate, onCopied, onHover, selection }
   const combined = mode === 'split' || mode === 'inline',
     code = mode !== 'preview'
   const [epoch, refresh] = useState(0)
@@ -159,6 +170,37 @@ export function Editor({
       window.removeEventListener('keydown', key, true)
     }
   }, [mode, active])
+  // Selected lines stay highlighted while somebody writes about them or clicks beside the code. The browser only
+  // copies where the cursor is, so Ctrl+C would do nothing just when it looks as if it should.
+  useEffect(() => {
+    if (!active) return
+    const copy = (e: ClipboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
+      if (e.defaultPrevented) {
+        if (host.current?.contains(e.target as Node)) latest.current.onCopied()
+        return
+      }
+      if (selecting()) return
+      const pane = picked.current?.pane,
+        range = pane?.getModel() && pane.getSelection()
+      const text =
+        range && !range.isEmpty() ? pane!.getModel()!.getValueInRange(range) : latest.current.selection?.text
+      if (!text) return
+      e.clipboardData?.setData('text/plain', withLineEnds(text))
+      e.preventDefault()
+      latest.current.onCopied()
+    }
+    window.addEventListener('copy', copy)
+    return () => window.removeEventListener('copy', copy)
+  }, [active])
+  // Putting a selection away takes its highlight along. What still looks selected is what gets copied.
+  useLayoutEffect(() => {
+    if (selection || !active || !picked.current) return
+    const { pane, range } = picked.current,
+      now = pane.getModel() && pane.getSelection()
+    picked.current = undefined
+    if (now && !now.isEmpty() && now.equalsRange(range)) pane.setPosition(now.getPosition())
+  }, [selection])
   const source = useMemo(() => text(diff.right.text), [diff.right.text])
   const originalSource = useMemo(() => text(diff.left.text), [diff.left.text])
   const raw = code ? (edit.current.right ?? edit.current.left) : undefined
@@ -249,6 +291,7 @@ export function Editor({
       })
       dispose = showDiff(d, left, right)
       comparison = d
+      compared.current = d
       edit.current = { left: d.getOriginalEditor(), right: d.getModifiedEditor() }
     } else {
       const original = diff.right.missing
@@ -262,22 +305,10 @@ export function Editor({
           fullLine(diff.path, side, line, pane.getModel()!.getLineContent(line), 'source'),
         )
       function selected(range: monaco.IRange, cursor: monaco.IPosition, create = false) {
-        const m = pane.getModel()!
-        const a = range.startLineNumber,
-          b = range.endLineNumber
-        const start = bytes(m.getLineContent(a).slice(0, range.startColumn - 1)) + 1
-        const end = bytes(m.getLineContent(b).slice(0, range.endColumn - 1)) + 1
-        const anchor: Anchor = {
-          file: diff.path,
-          start: a,
-          end: b,
-          side,
-          col_start: start,
-          col_end: end,
-          text: m.getValueInRange(range),
-          origin: 'source',
-        }
+        const anchor = passage(diff.path, side, pane, range),
+          first = range.startLineNumber
         if (create && latest.current.onCreate) return latest.current.onCreate(anchor)
+        picked.current = { pane, range }
         location.current = () => {
           const bounds = pane.getDomNode()?.getBoundingClientRect(),
             at = pane.getScrolledVisiblePosition(cursor)
@@ -286,7 +317,7 @@ export function Editor({
             x: bounds.left + at.left,
             top: bounds.top + at.top,
             bottom: bounds.top + at.top + at.height,
-            above: cursor.lineNumber === a && a !== b,
+            above: cursor.lineNumber === first && first !== range.endLineNumber,
           }
         }
         latest.current.onSelect(anchor)
@@ -457,6 +488,7 @@ export function Editor({
       cancelAnimationFrame(frame)
       listeners.forEach((listener) => listener.dispose())
       edit.current = {}
+      compared.current = picked.current = undefined
       dispose()
       right.dispose()
       left.dispose()
@@ -605,6 +637,41 @@ export function Editor({
     return () => highlighted.clear()
   }, [selection, epoch, mode])
   if (diff.right.binary || diff.left.binary) return <div className="empty">Binary file · No text preview</div>
+  /** What the right mouse button is about: the selection under it, or else its line. */
+  function under(node: Element, { x, y }: Spot): Anchor | undefined {
+    if (node.closest('.preview-pane'))
+      return selection?.origin === 'preview' && !document.getSelection()?.isCollapsed ? selection : undefined
+    const [side, pane] = Object.entries(edit.current).find(([, p]) => p.getDomNode()?.contains(node)) ?? []
+    const target = pane?.getTargetAtClientPoint(x, y),
+      { CONTENT_VIEW_ZONE, GUTTER_VIEW_ZONE, CONTENT_TEXT, CONTENT_EMPTY } = monaco.editor.MouseTargetType
+    if (!side || !pane || !target) return
+    if (target.type === CONTENT_VIEW_ZONE || target.type === GUTTER_VIEW_ZONE) {
+      // One column shows removed lines between the others. They belong to the old text.
+      const after = target.detail.afterLineNumber,
+        gone = compared.current
+          ?.getLineChanges()
+          ?.find(
+            (c) =>
+              c.originalEndLineNumber &&
+              c.modifiedStartLineNumber - (c.modifiedEndLineNumber ? 1 : 0) === after,
+          ),
+        old = edit.current.left?.getModel()
+      if (mode !== 'inline' || !gone || !old) return
+      const [a, b] = [gone.originalStartLineNumber, gone.originalEndLineNumber]
+      return passage(diff.path, 'left', edit.current.left, new monaco.Range(a, 1, b, old.getLineMaxColumn(b)))
+    }
+    const line = target.position?.lineNumber,
+      now = pane.getSelection()
+    if (!line) return
+    const inside =
+      target.type === CONTENT_TEXT || target.type === CONTENT_EMPTY
+        ? now?.containsPosition(target.position!)
+        : now && line >= now.startLineNumber && line <= now.endLineNumber
+    if (now && !now.isEmpty() && inside) return passage(diff.path, side, pane, now)
+    pane.focus()
+    pane.setPosition(target.position!)
+    return fullLine(diff.path, side, line, pane.getModel()!.getLineContent(line), 'source')
+  }
   return (
     <div
       ref={host}
@@ -612,6 +679,15 @@ export function Editor({
       style={
         mode === 'both' ? { gridTemplateColumns: `minmax(0, ${split}fr) minmax(0, ${1 - split}fr)` } : undefined
       }
+      onContextMenu={(e) => {
+        const node = e.target as Element,
+          at = { x: e.clientX, y: e.clientY }
+        if (node.closest('.inline-thread, .file-find, .selection-menu, .snippet-head')) return
+        const anchor = under(node, at)
+        if (!anchor) return
+        e.preventDefault()
+        onMenu(at, anchor)
+      }}
       onPointerDownCapture={(e) => {
         const node = e.target as Element
         if (!node.closest('.file-find'))
@@ -681,6 +757,22 @@ export function Editor({
       )}
     </div>
   )
+}
+
+/** The part of a file somebody picked, counted the way comments are: columns in bytes. */
+function passage(file: string, side: string, pane: Pane, range: monaco.IRange): Anchor {
+  const m = pane.getModel()!
+  const column = (line: number, at: number) => bytes(m.getLineContent(line).slice(0, at - 1)) + 1
+  return {
+    file,
+    side,
+    start: range.startLineNumber,
+    end: range.endLineNumber,
+    col_start: column(range.startLineNumber, range.startColumn),
+    col_end: column(range.endLineNumber, range.endColumn),
+    text: m.getValueInRange(range),
+    origin: 'source',
+  }
 }
 
 function glyph(button: HTMLButtonElement, id: string, line: () => number): monaco.editor.IGlyphMarginWidget {

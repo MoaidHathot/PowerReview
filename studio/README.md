@@ -143,6 +143,7 @@ Studio checks saved citations against the pinned source when an older assessment
 - **Resize anything** by dragging the divider between two panes: files, code, comments, and raw and rendered text. The arrow keys move a focused divider. Double-click to reset it.
 - **Resume reading**: pane sizes, visibility, layout and file scope are workspace choices. Studio also remembers selected files, reader modes, scroll positions, discussion placements, minimized cards and reply expansion by review and comparison. Discuss and individual Agent runs have separate arrangements. Layout files contain identifiers and display settings, not comment bodies, and do not change the review revision.
 - **Write at the source**: click the gutter **+** or the line number for a whole-line draft. Selecting text puts **Comment** and **Ask** by the selection. In the source editor, **Ctrl+Enter** opens a draft on the selection or current line. In the composer it saves the draft. **Esc** cancels. **Note** creates a private document annotation. A comment you started stays with its file while you read something else, and a pen marks the file. It is only in memory until you save it as a draft, so closing Studio discards it.
+- **Copy code**: select it and press **Ctrl+C**, or click the copy button beside the selection. It works as long as the lines are highlighted, also while you write a comment or a question about them. The right mouse button offers the same for the selection, for any other line and for removed lines, and can copy the code together with its file and lines, or a link to it in Azure DevOps.
 - **Markdown**: in **Raw + rendered**, scroll either pane to drive the other. The mapping follows source locations through headings, tables and wrapped lines. **Rendered** and **Raw** can also be read independently.
 - **Your review**: check **Reviewed** in the viewer or use the checkbox beside a file. The file filter offers **Unreviewed** and **Changed since review**. When a reviewed file changes, open the comparison link in the banner to compare it to the version you checked. Return to the latest comparison before marking it again. Personal checkpoints and agent coverage are separate.
 
@@ -320,6 +321,7 @@ python tests/studio_changes.py
 python tests/studio_policy.py --browser
 python tests/studio_triage.py
 python tests/studio_questions.py --browser
+python tests/studio_writing.py --browser
 pwsh -NoProfile -File tests/studio_publish.ps1
 pwsh -File studio/Publish.ps1 -SmokeTest
 ```

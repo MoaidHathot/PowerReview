@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { createPortal } from 'react-dom'
 import * as monaco from 'monaco-editor/editor/editor.api.js'
 import { Copy, Expand, GitCompare, Search, WrapText } from './icons'
-import { api, notify, report, type Diff } from './api'
+import { api, report, type Diff } from './api'
+import { copyText } from './clipboard'
 import { Modal } from './ui'
 
 const extensions: Record<string, string> = {
@@ -236,15 +237,7 @@ function Expanded({
 }
 function CopySnippet({ text }: { text: string }) {
   return (
-    <button
-      title="Copy code"
-      onClick={() =>
-        navigator.clipboard
-          .writeText(text)
-          .then(() => notify('Code copied'))
-          .catch(report)
-      }
-    >
+    <button title="Copy code" onClick={() => copyText(text, 'Code copied')}>
       <Copy />
       Copy
     </button>

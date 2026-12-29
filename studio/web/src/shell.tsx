@@ -333,6 +333,7 @@ const shortcuts: [string, [string, string][]][] = [
     [
       ['Alt+↓ / Alt+↑', 'Next or previous comment'],
       ['Ctrl+Enter', 'Comment on the selection or line'],
+      ['Ctrl+C', 'Copy the selected lines. The right mouse button has more'],
       ['Ctrl+F', 'Find in file'],
       ['Esc', 'Close the panel or composer'],
     ],
