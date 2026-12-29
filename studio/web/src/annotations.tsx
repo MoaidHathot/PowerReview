@@ -43,6 +43,16 @@ export const located = (c: Pick<Comment, 'start' | 'stale' | 'atOrigin' | 'place
   !!c.start && (!c.stale || !!c.atOrigin || !!c.place)
 export const lines = (c: Pick<Comment, 'start' | 'end'>) =>
   c.start ? `L${c.start}${c.end && c.end !== c.start ? `–${c.end}` : ''}` : ''
+/** Where a passage is now, by its words. Words that occur twice, or hardly say anything, could be anywhere. */
+export function relocate(source: string, at: Anchor): Anchor | undefined {
+  const text = source.replace(/\r\n?/g, '\n'),
+    sought = (at.text ?? '').replace(/\r\n?/g, '\n').replace(/\n$/, '')
+  if (sought.trim().length < 6) return
+  const first = text.indexOf(sought)
+  if (first < 0 || text.indexOf(sought, first + 1) >= 0) return
+  const start = text.slice(0, first).split('\n').length
+  return { ...at, start, end: start + sought.split('\n').length - 1, col_start: undefined, col_end: undefined }
+}
 export const authorKinds = {
   you: ['You', UserRoundCheck],
   person: ['Person', UserRound],

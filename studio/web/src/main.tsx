@@ -810,6 +810,7 @@ function App() {
                   keepChanges(t.url, v.changes)
                 }}
                 everywhere={() => navigate(pages.talks)}
+                front={() => void open(t.url, { title: t.title }).catch(report)}
               />
             </Suspense>
           ) : (

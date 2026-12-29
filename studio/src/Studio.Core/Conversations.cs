@@ -252,18 +252,21 @@ public sealed partial class StudioDesk
         if (p.TryGetProperty("unsent", out var text)) { _files.KeepUnsent(url, topic, text.GetString() ?? ""); return true; }
         if (p.TryGetProperty("memory", out _))
             _files.Remember(url, topic, [.. Value<string[]>(p, "memory").Select(m => m.Trim()).Where(m => m.Length > 0).Select(m => m.Length > 300 ? m[..300] : m).Distinct().Take(12)]);
-        var dismissed = Said("dismiss") == true;
+        // Whoever settles a conversation leaves its open question open. It is still there to read.
+        var dismissed = Said("dismiss") == true || Said("settled") == true;
         if (dismissed) _files.Converse(url, topic, messages =>
         {
             for (int i = 0; i < messages.Count; i++) if (messages[i] is { Answer.Inquiry: not null, Resolved: null }) messages[i] = messages[i] with { Resolved = "dismissed" };
         });
-        string? name = p.Optional("name")?.Trim();
+        string? name = p.Optional("name")?.Trim(), outcome = p.Optional("conclusion")?.Trim();
         if (name?.Length > 100) throw new ArgumentException("Choose a shorter name.");
+        if (outcome?.Length > 4000) throw new ArgumentException("Shorten what came of it.");
         Note(url, topic, talk => talk == null ? null : talk with
         {
             Name = name == null ? talk.Name : name.Length > 0 ? name : null, Named = name == null ? talk.Named : name.Length > 0,
             Pinned = Said("pinned") ?? talk.Pinned, Settled = Said("settled") ?? talk.Settled, Unseen = Said("settled") != true && talk.Unseen,
-            Asks = dismissed || Said("settled") == true ? null : talk.Asks, Later = Said("later") ?? talk.Later
+            Asks = dismissed ? null : talk.Asks, Later = Said("later") ?? talk.Later,
+            Conclusion = outcome == null ? talk.Conclusion : outcome.Length > 0 ? outcome : null, Concluded = outcome == null ? talk.Concluded : outcome.Length > 0 ? DateTimeOffset.UtcNow : null
         });
         return Conversation(url, topic);
     }
@@ -288,7 +291,7 @@ public sealed partial class StudioDesk
             return (from ?? new(url, topic, "", AboutOf(url), default)) with
             {
                 Topic = branch, From = topic, At = DateTimeOffset.UtcNow, Answers = shared.Count(m => m.Speaker != "You"), Unseen = false, Error = null, Open = false, Pinned = false, Settled = false, Named = false,
-                Asks = null, Later = false, Question = shared.LastOrDefault(m => m.Speaker == "You") is { } last ? Clip(last.Text, 200) : null, Name = from?.Name == null ? null : from.Name + " · branch"
+                Asks = null, Later = false, Conclusion = null, Concluded = null, Wrote = null, Question = shared.LastOrDefault(m => m.Speaker == "You") is { } last ? Clip(last.Text, 200) : null, Name = from?.Name == null ? null : from.Name + " · branch"
             };
         });
         return new { topic = branch };
@@ -303,7 +306,7 @@ public sealed partial class StudioDesk
         return all.Select(row =>
         {
             // The words can be spread over a conversation.
-            string[] texts = [.. _files.Conversation(row.Talk.Url, row.Talk.Topic).SelectMany(m => (m.Answer?.Team ?? []).Select(t => t.Text).Prepend(m.Text))];
+            string[] texts = [.. _files.Conversation(row.Talk.Url, row.Talk.Topic).SelectMany(m => (m.Answer?.Team ?? []).Select(t => t.Text).Prepend(m.Text)).Prepend(row.Talk.Conclusion ?? "")];
             var about = $"{row.Talk.Name} {row.Talk.Title} {row.Talk.About}";
             bool Has(string x, string word) => x.Contains(word, StringComparison.CurrentCultureIgnoreCase);
             if (!wanted.All(word => Has(about, word) || texts.Any(x => Has(x, word)))) return null;

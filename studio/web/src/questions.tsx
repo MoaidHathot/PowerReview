@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AgentFace, leadOf, whoIs, type Agent, type Thinking } from './agents'
 import { ago, api, notify, subjectKey, withdraw, type Chat } from './api'
 import { AiAsks, AiMark, AiWorking } from './glyphs'
-import { ChevronRight, CircleAlert, Clock, Pin, Square, X } from './icons'
+import { plain } from './changes'
+import { ChevronRight, CircleAlert, Clock, Flag, Pin, Square, X } from './icons'
 import { Panel } from './menu'
 import { clock } from './progress'
 
@@ -57,6 +58,11 @@ export type Talk = {
   later?: boolean
   /** Something typed here was never sent. */
   unsent?: boolean
+  /** What came of it, and when that was written down. */
+  conclusion?: string
+  concluded?: string
+  /** Comments that came out of it, by draft, with the answer each was written from. */
+  wrote?: { draft: string; message?: string }[]
   /** Who is helping with the answer right now. */
   team?: string[]
 }
@@ -369,6 +375,11 @@ export function TalkList({
                 <small className="crop">{[place, about && t.about].filter(Boolean).join(' · ')}</small>
                 {hit ? (
                   <span className="crop asked-for">{hit}</span>
+                ) : t.conclusion && !t.state && state !== 'needs' ? (
+                  <span className="asked-for concluded" title={plain(t.conclusion)}>
+                    <Flag />
+                    <span className="crop">{plain(t.conclusion)}</span>
+                  </span>
                 ) : (
                   state !== 'needs' &&
                   t.name &&

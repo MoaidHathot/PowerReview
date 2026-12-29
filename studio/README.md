@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Preferences** show the running version. From a local checkout with the published 0.15.0 payload, close any previous Studio window and run:
+The title bar and **Preferences** show the running version. From a local checkout with the published 0.16.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.15.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.16.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -282,14 +282,31 @@ Answers are written in the background, so ask and keep reading.
 - **Ask several things at once.** Questions in one conversation wait in line, and each one knows the answers before it. Different conversations are answered at the same time, three by default. Change that with **Questions answered at once** in **Preferences → Workspace**.
 - **See where they stand.** The chip beside the AI status at the top sums up this review: who needs you, what is being answered, what came back and what got no answer. The comment has the same in a strip across its top and as a dot on its number in the text. Answers and failures stay marked until you have seen them, even after a restart.
 - **Change your mind.** **Stop** ends an answer. **Take it back** removes a question that is still waiting and puts it back into the box. A question without an answer keeps the reason and a **Try again** button.
-- **Go from there.** Under an answer, **Challenge** gets the other side, **Check against the PR** holds an idea against the code, and the branch sign starts a second conversation from that point. If an agent proposes a wording, preview it and apply it yourself.
+- **Go from there.** Under an answer, **Draft comment** [turns it into a comment](#from-a-conversation-to-a-comment), **Challenge** gets the other side, **Check against the PR** holds an idea against the code, and the branch sign starts a second conversation from that point. If an agent proposes a wording, preview it and apply it yourself.
 - **Rely on what you saw.** A question is about the code and the discussion as they were when you asked it. If the pull request changes later, the conversation offers to go on with the new version and finds your lines again by their text.
 
 **Keeping track.** An agent gives each conversation a name, and you can change it. **What we know** is a short list the agents keep and read before they answer. Correct it, and they go by your version. The **…** menu pins a conversation, settles it, copies it as Markdown or deletes it. The search looks through everything that was said. Text you typed and didn't send is still there after a restart.
 
+**What came of it.** **… → Write down what came of it** keeps the result where the conversation ended and shows it in the lists, so you don't have to read it all again in a month. Write it yourself, or let an agent sum it up and correct it. If you go on later, new messages follow after it.
+
 **Pictures in answers.** Agents can answer with tables, charts and diagrams. A stamp on each chart says whether its numbers were **Measured**, **Estimated**, or an **Example**. If an agent calls something measured without a record of it, the stamp says **Source missing**. Flowcharts, sequence diagrams and state diagrams in `mermaid` blocks are also drawn in comments and documents. Other kinds are shown as text.
 
 Keep Studio open until the answers are there. Closing it interrupts them, and the conversation says so.
+
+#### From a conversation to a comment
+
+**Draft comment** under an answer has it written as a comment. Usually **Write it** is all you need. The text opens in the usual box at its place, you change it, and nothing is saved before you do that.
+
+- **Where it goes:** the lines you talked about, lines the answer names, the lines you have selected now, the file, or the whole pull request. In a discussion it can be a reply, and a draft can get a new wording.
+- **Form:** **What fits** asks if something is open, raises a concern if something breaks, and makes a suggestion if there is a better way. Or decide yourself. A suggestion for exactly these lines can be a block that the author applies with one click.
+- **Tone:** **My voice** learns from comments you wrote yourself, never from those an agent posted for you. **Short**, **Diplomatic** and **Direct** do what they say. Studio remembers the tone.
+- Select a part of the answer first, and the comment is only about that part. Add anything it should or shouldn't say in your own words.
+
+You sign it, so the writer gets no freedom with facts. It writes in your name and mentions neither the conversation nor an agent. A name, a number or a link that nobody mentioned, or a sentence that says you tested something, sends it back to write again. What it couldn't resolve is listed below the text, and so are sources that others may not be able to open. That is a safety net, not a guarantee: read it before you save it.
+
+If the pull request moved on meanwhile, Studio finds the lines by their text. **Check it against v5 first** lets the agents look at the new code before you write about it. You can go on typing while the text is being written. If you do, it waits until you ask for it.
+
+The comment and its conversation stay linked. **From “…”** on its card leads back to why you wrote it, also after it is published. Only you see that.
 
 ### Checks
 
@@ -333,7 +350,7 @@ All `studio.json` fields can be set from **Preferences**. The **Startup & paths*
   - `spelling`: underline typos, `true` by default. `languages` lists what to check, such as `["en-US", "he-IL"]`. Without it, Studio takes the language of Windows, English, and one for each other writing system Windows has a dictionary for. A word is fine if one of them knows it.
   - `completion`: offer names, files, labels and snippets while you type, `true` by default. `snippets` maps short names to texts: `{"tests": "Could you add a test for this?"}`.
   - `continuation`: `true` asks the AI how a sentence could go on whenever you pause. The default is `false`.
-  - `model` and `effort`: what paraphrases and finishes sentences. Without them, it is the model of the review profile at its default reasoning.
+  - `model` and `effort`: what paraphrases, finishes sentences and writes comments from conversations. Without them, it is the model of the review profile at its default reasoning.
 - `conversations`: how [conversations](#talking-with-agents) start. All fields are optional, and each conversation can differ.
   - `layout`: `docked` beside the code (the default), `floating` over it, or `expanded` over the whole review.
   - `team`: `true` lets whoever answers ask other agents. That is the default.

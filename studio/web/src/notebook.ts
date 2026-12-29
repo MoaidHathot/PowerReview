@@ -11,6 +11,9 @@ export type CardMemory = {
   /** The copy of the card somebody is writing in. */
   seat?: string
   turn?: number
+  /** The conversation it was written from, and what its author has to look at before others read it. */
+  from?: { topic: string; name: string; message?: string }
+  notes?: string[]
 }
 /** A comment somebody started and hasn't saved: where it points and what it says. */
 export type Unsaved = CardMemory & {
@@ -19,6 +22,8 @@ export type Unsaved = CardMemory & {
   anchor?: Anchor
   commit?: string
   comparison?: string
+  /** About everything, not about the file it waits in. */
+  general?: boolean
 }
 type Notebook = { cards: Map<string, CardMemory>; files: Map<string, Unsaved> }
 
@@ -48,11 +53,12 @@ const subscribe = (read: () => void) => {
   readers.add(read)
   return () => void readers.delete(read)
 }
+export function jot(memory: CardMemory, change: Partial<CardMemory>) {
+  Object.assign(memory, change)
+  memory.turn = (memory.turn ?? 0) + 1
+  readers.forEach((read) => read())
+}
 export function useCard(memory: CardMemory) {
   useSyncExternalStore(subscribe, () => memory.turn ?? 0)
-  return (change: Partial<CardMemory>) => {
-    Object.assign(memory, change)
-    memory.turn = (memory.turn ?? 0) + 1
-    readers.forEach((read) => read())
-  }
+  return (change: Partial<CardMemory>) => jot(memory, change)
 }

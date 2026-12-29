@@ -78,6 +78,7 @@ import {
   lines,
   Marker,
   located,
+  relocate,
   tone,
   type InlineThread,
   type Surface,
@@ -96,6 +97,17 @@ import { ActivityFeed, plain, Since, unseen } from './changes'
 import { copyText, sayCopied, selecting } from './clipboard'
 import { attachText } from './ask-box'
 import { Conversation } from './conversation'
+import {
+  beginPen,
+  dropPen,
+  followPen,
+  holdPen,
+  targetsFor,
+  usePens,
+  usual,
+  type Drafting,
+  type Pen,
+} from './drafting'
 import { AiAsks, AiWorking } from './glyphs'
 import { AiStatus } from './coverage'
 import { Confirm, type QueueTarget } from './dialogs'
@@ -108,7 +120,7 @@ import { Leads } from './leads'
 import { LiveState, useLiveReview } from './live-review'
 import { Mentions, useDirectory } from './mentions'
 import { Menu, Panel, type MenuItem, type Spot } from './menu'
-import { blank, notebookFor, written } from './notebook'
+import { blank, jot, notebookFor, written } from './notebook'
 import { FloatingStack, Notes } from './notes'
 import { Face } from './people'
 import { RunLimits, when } from './progress'
@@ -184,6 +196,8 @@ type Props = {
   observed: (view: View) => void
   /** The page with the conversations of all reviews. */
   everywhere: () => void
+  /** Bring this review to the front, wherever the reader is. */
+  front: () => void
 }
 const votes: Record<string, [string, number]> = {
   approve: ['Approve', 10],
@@ -211,15 +225,23 @@ const lastWords = (c: Comment) => {
   const said = [...(c.speakers?.values() ?? c.voices ?? [])]
   return said.length ? [said[0], said[said.length - 1]] : []
 }
-/** Where a passage is now, by its words. Words that occur twice, or hardly say anything, could be anywhere. */
-function relocate(source: string, at: Anchor): Anchor | undefined {
-  const text = source.replace(/\r\n?/g, '\n'),
-    sought = (at.text ?? '').replace(/\r\n?/g, '\n').replace(/\n$/, '')
-  if (sought.trim().length < 6) return
-  const first = text.indexOf(sought)
-  if (first < 0 || text.indexOf(sought, first + 1) >= 0) return
-  const start = text.slice(0, first).split('\n').length
-  return { ...at, start, end: start + sought.split('\n').length - 1, col_start: undefined, col_end: undefined }
+/** Files by their name now, or by the one they had before. */
+function pathsOf(files: any[]) {
+  const aliases = new Map<string, string>()
+  const order = new Map<string, number>()
+  for (const f of files) {
+    const old = normalized(f.original_path)
+    if (old) aliases.set(old, f.path)
+  }
+  // A new file at a previous name takes precedence over a rename alias.
+  for (const f of files) {
+    aliases.set(normalized(f.path)!, f.path)
+    order.set(f.path, order.size)
+  }
+  return {
+    resolve: (path?: string) => aliases.get(normalized(path) || ''),
+    index: (path?: string) => order.get(path || '') ?? Infinity,
+  }
 }
 const compareLines = (a: Comment, b: Comment) =>
   (a.start || 0) - (b.start || 0) || a.side.localeCompare(b.side) || a.id.localeCompare(b.id)
@@ -243,6 +265,7 @@ export default function Cockpit({
   confirmed,
   observed,
   everywhere,
+  front,
 }: Props) {
   // Other open reviews keep their pages. Look things up here, not in the document.
   const root = useRef<HTMLElement>(null)
@@ -369,23 +392,7 @@ export default function Cockpit({
   const attentionMode = discussionFilter === attentionFilter || Object.hasOwn(buckets, discussionFilter)
   const filter = panel !== 'Discuss' || (!triage && attentionMode) ? 'All' : discussionFilter
   const files: any[] = compare ? historicalFiles || [] : s.files || []
-  const paths = useMemo(() => {
-    const aliases = new Map<string, string>()
-    const order = new Map<string, number>()
-    for (const f of files) {
-      const old = normalized(f.original_path)
-      if (old) aliases.set(old, f.path)
-    }
-    // A new file at a previous name takes precedence over a rename alias.
-    for (const f of files) {
-      aliases.set(normalized(f.path)!, f.path)
-      order.set(f.path, order.size)
-    }
-    return {
-      resolve: (path?: string) => aliases.get(normalized(path) || ''),
-      index: (path?: string) => order.get(path || '') ?? Infinity,
-    }
-  }, [files])
+  const paths = useMemo(() => pathsOf(files), [files])
   const names = useMemo(() => shortNames(files.map((f) => f.path)), [files])
   const fileName = (path: string) => names.get(path) ?? nameOf(path)
   const selectedRun = chosenRun
@@ -1091,6 +1098,11 @@ export default function Cockpit({
     ]
   }
   const talks = useMemo(() => questions.of(url), [questions, url])
+  /** The conversation behind a comment, by the draft it was. */
+  const behind = useMemo(
+    () => new Map(talks.flatMap((t) => (t.wrote ?? []).map((w): [string, Talk] => [w.draft, t]))),
+    [talks],
+  )
   const talksAbout = useMemo(() => {
     const about = new Map<string, Talk[]>()
     for (const t of talks) {
@@ -1193,6 +1205,8 @@ export default function Cockpit({
     if (known) converse(known)
     else if (open) present(open)
   }
+  const goOn = useRef(conversing)
+  goOn.current = conversing
   useInputs(() => {
     if (conversation) converse(conversation.talk)
   }, [conversation])
@@ -1221,9 +1235,7 @@ export default function Cockpit({
         return
       }
       choose(target)
-      if (c.side === 'left')
-        updateReader(continuous ? { mode: 'split' } : { mode: 'split', hidden: false }, target)
-      else if (c.start && !continuous) updateReader({ hidden: false }, target)
+      if (c.start) uncover({ file: target, side: c.side } as Anchor)
       if (text && !target.toLowerCase().includes(text.toLowerCase())) search('')
       if (
         (fileFilter === 'Unreviewed' && reviewed.has(target)) ||
@@ -1412,13 +1424,14 @@ export default function Cockpit({
         args.approve ?? (['state', 'reaction'].includes(action) && setup.settings.writing.approve_on_save)
       const result = await api('draft', { url, revision: s.revision, action, ...args, approve })
       install(result.view)
+      if (args.conversation) void questions.refresh().catch(report)
       if (result.waits) notify(`Saved as a draft. ${result.waits}`, true)
       if (['create', 'reply', 'state', 'reaction', 'reanchor', 'restore'].includes(action)) {
         // Stay in the list being worked on when it will show the new draft.
         if (panel !== 'Discuss' || ![attentionFilter, 'All', 'Drafts'].includes(filter)) {
           selectPanel('Discuss')
           filterBy(triage || panel !== 'Discuss' ? attentionFilter : 'All')
-        } else if (shelf.at === 'expanded')
+        } else if (shelf.at === 'expanded' || (chat && args.conversation === chat.topic))
           notify(approve ? 'Saved and approved' : 'Saved as a draft', false, {
             label: 'Show it',
             run: () => shelf.hide(),
@@ -1592,6 +1605,7 @@ export default function Cockpit({
     focus: navigate,
     ask: talk,
     talks: talksAbout,
+    behind,
     converse,
     proof: (c) => proofFor(c).catch(report),
     detach,
@@ -1685,9 +1699,9 @@ export default function Cockpit({
     // Old lines have a column of their own only side by side.
     if (current?.side === 'left' && mode !== 'split' && !diff?.right.missing) updateReader({ mode: 'split' })
     // Text typed earlier in this file moves to the new place instead of being replaced.
-    const earlier = notebook.files.get(file)?.text
+    const { text, from: source, notes } = notebook.files.get(file) ?? {}
     composing.current = blank(file, current, s.iteration.source_commit, presentation.comparison)
-    composing.current.text = earlier
+    Object.assign(composing.current, { text, from: source, notes })
     notebook.files.set(file, composing.current)
     focus('')
     select(current)
@@ -2507,6 +2521,139 @@ export default function Cockpit({
     </div>
   )
 
+  const pens = usePens(url)
+  /** Open what was written from a conversation where it belongs, in the box every comment is written in. */
+  function lay({ topic, name, commit, wish, result }: Pen) {
+    const { to, text } = result!,
+      from = { topic, name, message: wish.message },
+      card = to.comment && comments.find((c) => c.id === to.comment!.id),
+      notes =
+        to.comment && !card
+          ? [
+              `${to.kind === 'reply' ? 'The discussion' : 'The draft'} is gone. This is a new comment.`,
+              ...result!.notes,
+            ]
+          : result!.notes,
+      joined = (begun?: string) => (begun?.trim() ? `${text}\n\n${begun.trim()}` : text)
+    if (card && (to.kind === 'reply' || to.kind === 'rewrite')) {
+      const memory = notebook.cards.get(card.id) ?? {},
+        mode = to.kind === 'rewrite' ? 'edit' : to.parent ? `reply:${to.parent}` : 'reply'
+      notebook.cards.set(card.id, memory)
+      jot(memory, {
+        mode,
+        seat: undefined,
+        text: joined(mode !== 'edit' && memory.mode === mode ? memory.text : ''),
+        notes,
+        from,
+      })
+      minimize(card.id, false)
+      if (to.parent) actions.setReplies(card.id, true)
+      return visitComment(card)
+    }
+    const path = paths.resolve(to.file) ?? file,
+      reading = continuous
+        ? mode
+        : (presentation.readerOf(path).mode ?? (isMarkdown(path) ? 'both' : doc ? 'code' : 'split'))
+    const at = to.kind === 'lines' &&
+      to.anchor && {
+        ...to.anchor,
+        file: path,
+        // It has to be in a pane that is on screen.
+        origin: reading === 'preview' ? 'preview' : reading === 'both' ? to.anchor.origin : ('source' as const),
+      }
+    const note = Object.assign(blank(path, at || undefined, commit, presentation.comparison), {
+      text: joined(notebook.files.get(path)?.text),
+      general: to.kind === 'review',
+      notes,
+      from,
+    })
+    notebook.files.set(path, note)
+    if (!at) {
+      tab('Discuss')
+      inspect(true)
+      shelf.hide()
+      if (note.general) only(false)
+    } else if (shelf.at === 'expanded') present(chat ?? nothingYet, 'docked')
+    // Its file opens whatever waits in it.
+    if (path === file) {
+      leave()
+      resume(path)
+    } else choose(path)
+    if (at) uncover(at as Anchor)
+    // A box in the text scrolls itself into view. Where all files scroll together, somebody has to go there.
+    if (at && continuous) shine(passage(topic, path, at as Anchor, ''))
+  }
+  const arriving = pens.find((p) => p.result && !p.held)
+  useEffect(() => {
+    if (!arriving) return
+    const typing = document.activeElement
+    // Nobody wants their next words to end up in another box.
+    if (
+      !arriving.wanted &&
+      ((creating && written(composing.current)) ||
+        (typing?.matches('textarea, input:not([type=checkbox], [type=radio])') &&
+          root.current?.contains(typing) &&
+          (typing as HTMLTextAreaElement).value.trim()))
+    )
+      return holdPen(arriving)
+    // A comment is about the latest version. This comes back here as soon as that is on screen.
+    if (compare && arriving.result!.to.kind !== 'reply') return showVersions(undefined, undefined)
+    if (arriving.commit !== s.iteration.source_commit && arriving.result!.to.kind === 'lines')
+      return void followPen(arriving, s.iteration.source_commit)
+    dropPen(arriving)
+    lay(arriving)
+  }, [arriving, compare])
+  const latestPaths = compare ? pathsOf(s.files || []) : paths
+  const draftingIn = (c: Chat): Drafting => ({
+    now: s.iteration.source_commit,
+    version: s.iteration.id || undefined,
+    document: doc,
+    pens: pens.filter((p) => p.topic === c.topic),
+    manner: { ...usual, ...panes.draft },
+    targets: (message, at) =>
+      targetsFor({
+        ...at,
+        comment: c.comment && (comments.find((x) => x.id === c.comment!.id) ?? c.comment),
+        aside: placeOf(c.topic) === 'idea',
+        message,
+        comments,
+        selection: compare && selection?.side === 'left' ? undefined : selection,
+        selectedOn: historic ? history.find((i) => i.id === to)?.source_commit : s.iteration.source_commit,
+        file: latestPaths.resolve(file) ?? s.files?.[0]?.path ?? '',
+        files: (s.files || []).map((f: any) => f.path),
+        resolve: latestPaths.resolve,
+        now: s.iteration.source_commit,
+        version: s.iteration.id || undefined,
+        document: doc,
+        remote: !local,
+      }),
+    begin: (wish, name) => {
+      const { voice, evidence } = wish
+      options({ draft: { voice, evidence } })
+      void beginPen(
+        {
+          url,
+          topic: c.topic,
+          name,
+          wish,
+          commit: s.iteration.source_commit,
+          restricted: c.comment?.private,
+          front,
+        },
+        { document: doc, remote: !local },
+      )
+    },
+    comment: (draft) => {
+      const found = comments.find((x) => x.id === draft || x.draftId === draft)
+      if (!found) return
+      const place = found.start ? lines(found) : found.file ? nameOf(found.file) : 'the whole review',
+        what = found.kind === 'draft' ? (found.raw.thread_id ? 'reply' : doc ? 'note' : 'comment') : 'comment'
+      return {
+        label: `Your ${what} on ${place}${doc ? '' : ` · ${found.kind === 'thread' ? pretty(found.status) : found.status === 'pending' ? 'Approved' : 'Draft'}`}`,
+        go: () => visitComment(found),
+      }
+    },
+  })
   const talking = tally(talks)
   const talkIn = (c: Chat, frame: Layout) => (
     <Conversation
@@ -2539,6 +2686,7 @@ export default function Cockpit({
               talk({ ...c, topic: anotherAbout(c.topic), bring: undefined, begin: undefined, mode: undefined })
       }
       gone={() => shelf.close(c.topic)}
+      drafting={draftingIn(c)}
       idle={
         frame === 'docked' &&
         placeOf(c.topic) === 'review' &&
@@ -2557,6 +2705,11 @@ export default function Cockpit({
       }
     />
   )
+  /** Lines can be folded away, or in a column that isn't there. */
+  function uncover({ file, side }: Anchor) {
+    if (side === 'left') updateReader(continuous ? { mode: 'split' } : { mode: 'split', hidden: false }, file)
+    else if (!continuous) updateReader({ hidden: false }, file)
+  }
   /** How to get to the place a conversation is about. */
   function whereIs(c: Chat): (() => void) | undefined {
     const comment = c.comment && (comments.find((x) => x.id === c.comment!.id) ?? c.comment),
@@ -2572,7 +2725,7 @@ export default function Cockpit({
     return () => {
       if (shelf.at === 'expanded') present(c, 'docked')
       choose(path)
-      if (anchor.side === 'left') updateReader({ mode: 'split' }, path)
+      uncover({ ...anchor, file: path })
       if (!creating) select({ ...anchor, file: path })
       shine(passage(c.topic, path, anchor, ''))
     }
@@ -2584,6 +2737,7 @@ export default function Cockpit({
       settings: setup.settings.writing,
       change: (writing: Partial<WritingSettings>) =>
         prefer({ writing: { ...setup.settings.writing, ...writing } }),
+      converse: (topic: string) => goOn.current(topic),
     }),
     [setup, s.files],
   )

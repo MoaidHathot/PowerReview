@@ -6,7 +6,7 @@ namespace PowerReviewer.Tests;
 /// <summary>Rewording keeps what the author meant, and whatever a model likes to break.</summary>
 public sealed class RewriterTests
 {
-    private sealed class Model(params string[] replies) : IAgentRuntime
+    internal sealed class Model(params string[] replies) : IAgentRuntime
     {
         public readonly List<AgentAssignment> Asked = [];
         public Task<AgentResponse> ExecuteAsync(AgentAssignment assignment, CancellationToken ct)
@@ -17,7 +17,7 @@ public sealed class RewriterTests
         }
         public JsonElement Input => ReviewJson.Read<JsonElement>(Asked[^1].Input);
     }
-    private static readonly ReviewerProfile Profile = new(Agents: new() { ["default"] = new(Model: "deep-thinker", Effort: "xhigh", Tools: ["source_read"]) });
+    internal static readonly ReviewerProfile Profile = new(Agents: new() { ["default"] = new(Model: "deep-thinker", Effort: "xhigh", Tools: ["source_read"]) });
     private static Task<Reworded> Reword(Model model, string text, string style = "voice", string? instruction = null, string? effort = null) =>
         new Rewriter(Profile, model).RewordAsync(text, style, instruction, new { file = "Checkout.cs" }, effort: effort);
 

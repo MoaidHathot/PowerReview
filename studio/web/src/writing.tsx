@@ -50,6 +50,8 @@ export const Habits = createContext<{
   url: string
   /** Every file in the review. */
   files: string[]
+  /** Back to a conversation of this review. */
+  converse?: (topic: string) => void
 }>({
   settings: { approve_on_save: false, spelling: false, completion: false, continuation: false },
   change: () => {},

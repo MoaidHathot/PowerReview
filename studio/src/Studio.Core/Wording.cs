@@ -19,21 +19,22 @@ public sealed partial class StudioDesk
     private Writer? _writer;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _rewording = [];
 
-    private Task<Reworded> RewordAsync(string url, string id, JsonElement p, CancellationToken ct) => WriteAsync(url, id, p, (desk, text, context, choice, stop) =>
-        desk.RewordAsync(text, p.Optional("style") ?? "voice", p.Optional("instruction"), context, choice.Model, choice.Effort, stop), ct);
-    private Task<string> ContinueAsync(string url, string id, JsonElement p, CancellationToken ct) => WriteAsync(url, id, p, (desk, text, context, choice, stop) =>
-        desk.ContinueAsync(text, context, choice.Model, choice.Effort, stop), ct);
+    private Task<Reworded> RewordAsync(string url, string id, JsonElement p, CancellationToken ct) => WriteAsync(url, id, (desk, choice, stop) =>
+        desk.RewordAsync(TextOf(p), p.Optional("style") ?? "voice", p.Optional("instruction"), ContextOf(p), choice.Model, choice.Effort, stop), ct);
+    private Task<string> ContinueAsync(string url, string id, JsonElement p, CancellationToken ct) => WriteAsync(url, id, (desk, choice, stop) =>
+        desk.ContinueAsync(TextOf(p), ContextOf(p), choice.Model, choice.Effort, stop), ct);
+    private static string TextOf(JsonElement p) => p.GetProperty("text").GetString() ?? "";
+    private static object? ContextOf(JsonElement p) => p.TryGetProperty("context", out var about) && about.ValueKind == JsonValueKind.Object ? about : null;
 
-    private async Task<T> WriteAsync<T>(string url, string id, JsonElement p, Func<Rewriter, string, object?, Writing, CancellationToken, Task<T>> write, CancellationToken ct)
+    private async Task<T> WriteAsync<T>(string url, string id, Func<Rewriter, Writing, CancellationToken, Task<T>> write, CancellationToken ct)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (!_rewording.TryAdd(id, stop)) throw new ArgumentException("An AI is working on this text already.");
         Writer? writer = null;
         try
         {
-            writer = Borrow(Preview(url, null).Profile);
-            object? context = p.TryGetProperty("context", out var about) && about.ValueKind == JsonValueKind.Object ? about : null;
-            return await write(writer.Desk, p.GetProperty("text").GetString() ?? "", context, Settings.Writing!, stop.Token);
+            writer = Borrow(Preview(IsDesk(url) ? null : url, null).Profile);
+            return await write(writer.Desk, Settings.Writing!, stop.Token);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw new OperationCanceledException("Stopped."); }
         finally

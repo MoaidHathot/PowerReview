@@ -29,6 +29,8 @@ def script(text):
 def agent():
     job = json.loads(input())
     data, work = job['input'], Path(os.environ['TALK_WORK'])
+    if job['id'] == 'compose':
+        return write(job, data, work)
     task = (data.get('assignment') or {}).get('task')
     words, orders = script((task or data['question']).split('\n')[0])
     with (work / 'asked.jsonl').open('a', encoding='utf-8') as log:
@@ -54,6 +56,22 @@ def agent():
         answer['text'] += ' ' + ' | '.join(t['evidence'].get('text') or 'problem: ' + str(t['evidence'].get('problem')) if 'evidence' in t else 'error: ' + t['error'] for t in told)
     answer.update({k: orders[k] for k in ('ask_user', 'memory', 'title', 'proposed_body', 'exhibits', 'citations') if k in orders})
     print(json.dumps(dict(result=answer)), flush=True)
+
+
+def write(job, data, work):
+    """The writing assistant. What it writes is no part of what it was given: it checks its text against that."""
+    pen = work / 'pen.json'
+    orders = json.loads(pen.read_text('utf-8')) if pen.exists() else {}
+    with (work / 'written.jsonl').open('a', encoding='utf-8') as log:
+        print(json.dumps(dict(instructions=job['instructions'], model=job['settings']['model'], effort=job['settings'].get('effort'), tools=len(job['tools']), input=data)), file=log)
+    if gate := orders.get('gate'):
+        deadline = time.monotonic() + 60 * PATIENCE
+        while not (work / gate).exists():
+            assert time.monotonic() < deadline, gate
+            time.sleep(.03)
+    if orders.get('fail'):
+        raise SystemExit(orders['fail'])
+    print(json.dumps(dict(result=dict(text=orders.get('text') or 'About: ' + data['point'], notes=orders.get('notes')))), flush=True)
 
 
 def order(words, **orders):
@@ -96,6 +114,20 @@ class Case:
 
     def asked(self, start=0):
         return [json.loads(line) for line in (self.work / 'asked.jsonl').read_text('utf-8').splitlines()][start:]
+
+    def pen(self, **orders):
+        """What the writing assistant will say from now on."""
+        (self.work / 'pen.json').write_text(json.dumps(orders), 'utf-8')
+
+    def compose(self, topic, url=None, says=None, **more):
+        """Have something written from a conversation. Returns what came back, and what the model was given."""
+        self.pen(**(says or {}))
+        self.count = getattr(self, 'count', 0) + 1
+        reply = self.desk.request('compose', url=url or self.url, topic=topic, id=f'pen{self.count}', **more)
+        return reply, self.written()[-1]
+
+    def written(self):
+        return [json.loads(line) for line in (self.work / 'written.jsonl').read_text('utf-8').splitlines()]
 
     def restart(self):
         self.desk.close()
@@ -322,6 +354,95 @@ def defaults(c):
     assert 'generalist' not in c.desk.request('review_setup', url=c.url)['agents']
 
 
+def drafting(c):
+    """A comment, a reply or a conclusion is written from what was said, for the user to change. It knows how they write."""
+    topic = 'source:Checkout.cs:0:1:right:16:0:18:0'
+    first = c.say(topic, order('Is it released?', text='No. `stock17` stays for 15 minutes.'), text='var stock16 = 16;', title='Checkout.cs L16–18')
+    last = c.say(topic, order('Sure?', text='Yes. Nobody calls `Release`.', memory=['It stays for 15 minutes.'], read='Checkout.cs'))
+    place = dict(file='Checkout.cs', start=16, end=18, code='var stock16 = 16; // on hand\nvar stock17 = 17; // on hand\nvar stock18 = 18; // on hand', before='var stock15 = 15; // on hand', after='var stock19 = 19; // on hand')
+    text, given = c.compose(topic, place=place, suggest=True, says=dict(text='Who releases `stock17`? It stays for 15 minutes.', notes=['Nobody ran it.']))
+    assert (text['text'], text['notes'], text['model']) == ('Who releases `stock17`? It stays for 15 minutes.', ['Nobody ran it.'], 'gpt-6.3-astra'), text
+    data = given['input']
+    assert data['point'] == 'Yes. Nobody calls `Release`.' and [t['speaker'] for t in data['conversation']] == ['You', 'PowerReviewer'] * 2, data
+    assert data['place']['lines'] == '16–18' and data['place']['code_before'] == 'var stock15 = 15; // on hand' and data['subject'] == 'Check inventory before checkout' and data['known'] == ['It stays for 15 minutes.']
+    assert given['tools'] == 0 and given['effort'] is None and 'one ```suggestion block' in given['instructions']
+    # An earlier answer can be the point, and then nobody has said anything after it.
+    text, given = c.compose(topic, message=first['id'], point='for 15 minutes', approach='question', voice='short', evidence=False, says=dict(text='Is 15 minutes on purpose?'))
+    assert given['input']['point'] == 'for 15 minutes' and len(given['input']['conversation']) == 2 and 'at most 30 words' in given['instructions'] and 'Ask. One question' in given['instructions'] and given['input']['place'] is None
+    # What nobody said is written again, and named if it stays.
+    before = len(c.written())
+    text, given = c.compose(topic, says=dict(text='Call `ReleaseAll` within 99 seconds.'))
+    assert len(c.written()) == before + 2 and [n.split(' is ')[0] for n in text['notes']] == ['`ReleaseAll`', 'The number 99'], text
+    # How the user writes: their own words here and in other recent reviews, never those of an agent under their name.
+    path = c.cfg / 'sessions/azdo_example_team_commerce_4243.json'
+    other = json.loads(path.read_text('utf-8'))
+    def item(cid, who, body):
+        return dict(id=cid, thread_id=70 + cid, author=dict(name=who, id='me' if who == 'You' else who.lower()), body=body, created_at=f'2026-10-0{cid}T10:00:00Z', updated_at='2026-10-09T10:00:00Z')
+    bodies = [('You', 'nit: this reads better as a pattern, @<11111111-1122-3344-5566-778899001122>'), ('You', 'Could we stop as soon as one is found?\n\n```csharp\nbreak;\n```'), ('You', '<!-- powerreview-agent: Bot -->\nThis should be a pattern match instead.'),
+              ('Dana', 'I would rather keep the loop as it is, for now.'), ('You', 'Done.'), ('You', 'An agent wrote this one, and it was posted for me.')]
+    other['threads']['items'] = [dict(id=70 + n, status='Active', comments=[item(n, *b)]) for n, b in enumerate(bodies, 1)]
+    other['draft_operations'] = dict(posted=dict(operation_type='Comment', status='Submitted', author='Ai', body=bodies[5][1], published_thread_id=76, created_at='2026-10-06T10:00:00Z', updated_at='2026-10-06T10:00:00Z'))
+    path.write_text(json.dumps(other), 'utf-8')
+    samples = c.compose(topic)[1]['input']['samples']
+    assert samples == ['Could we stop as soon as one is found?\n\n[code]', 'nit: this reads better as a pattern, @someone'], samples
+    # A reply knows the discussion, and which message it is for.
+    c.say('thread:12~0000000d', 'Who is right?')
+    reply, given = c.compose('thread:12~0000000d', thread=12, kind='reply', focus=1, says=dict(text='Not as discussed.'))
+    assert [(r['author'], r.get('you', False), r.get('answer', False)) for r in given['input']['discussion']] == [('You', True, True), ('Alex Chen', False, False)], given['input']['discussion']
+    assert 'reply in discussion' in given['instructions'] and reply['notes'] == []
+    assert 'no longer available' in c.refused('compose', url=c.url, topic='thread:12~0000000d', id='x', thread=99, kind='reply')
+    # What others can't open is worth a word, unless only the user will read it.
+    c.say(topic, order('Which way?', ask_user=dict(question='Left or right?')))
+    assert c.row(topic)['asks'] == 'Left or right?'
+    note = c.desk.request('attach', name='secret plan.md', data=base64.b64encode(b'# Plan\n\nShip on Friday.\n').decode())
+    c.say(topic + '~0000000e', order('When?', text='On Friday.', citations=[dict(evidence='attached:secret plan.md', label='The plan')]), attachments=[note])
+    assert '“The plan”' in c.compose(topic + '~0000000e', says=dict(text='Friday?'))[0]['notes'][0]
+    # A conclusion is about all of it, the user's last word included, and it is theirs to change.
+    said, given = c.compose(topic + '~0000000e', kind='conclusion')
+    assert said['notes'] == [] and 'weeks later' in given['instructions'] and given['input']['samples'] is None
+    c.change(topic, conclusion=' Nobody releases it. We ask Alex. ', settled=True)
+    row = c.row(topic)
+    assert row['conclusion'] == 'Nobody releases it. We ask Alex.' and row['settled'] and row['concluded'] and not row['asks']
+    assert c.talk(topic)['messages'][-1]['resolved'] == 'dismissed', 'A settled conversation asks nothing any more'
+    assert [r['found'] for r in c.desk.request('conversations', words='ask alex')] == ['Nobody releases it. We ask Alex.']
+    assert 'Shorten' in c.refused('conversation_set', url=c.url, topic=topic, conclusion='x' * 4001)
+    branch = c.desk.request('conversation_branch', url=c.url, topic=topic)['topic']
+    assert c.row(branch)['conclusion'] is None and c.row(branch)['wrote'] is None
+    c.change(topic, conclusion='')
+    assert c.row(topic)['conclusion'] is None and c.row(topic)['concluded'] is None
+    # The comment that comes out of it leads back to it.
+    session = c.desk.request('session', url=c.url)['session']
+    made = c.desk.request('draft', url=c.url, revision=session['revision'], action='create', body='Who releases it?', file='Checkout.cs', start=16, end=18, commit=session['iteration']['source_commit'], conversation=topic, message=last['id'])
+    assert c.row(topic)['wrote'] == [dict(draft=made['id'], message=last['id'])], c.row(topic)['wrote']
+    c.desk.request('draft', url=c.url, revision=made['view']['session']['revision'], action='edit', id=made['id'], body='Who releases it, and when?', conversation=topic)
+    assert c.row(topic)['wrote'] == [dict(draft=made['id'], message=None)]
+    # Rewritten in another conversation, it belongs to that one.
+    again = c.desk.request('draft', url=c.url, revision=c.desk.request('session', url=c.url)['session']['revision'], action='edit', id=made['id'], body='Who releases it?', conversation=branch, message=last['id'])
+    assert c.row(topic)['wrote'] == [] and c.row(branch)['wrote'] == [dict(draft=made['id'], message=last['id'])] and again['id'] == made['id']
+    c.desk.request('draft', url=c.url, revision=again['view']['session']['revision'], action='delete', id=made['id'])
+    # In general conversations there is nothing to comment on, but they can end as well.
+    c.say('desk~0000000f', 'What is a hold?', url=DESK)
+    said, given = c.compose('desk~0000000f', url=DESK, kind='conclusion')
+    assert said['text'] == 'About: generalist: What is a hold?' and given['input']['subject'] is None
+    # Nothing to write from.
+    c.ask('desk~00000010', order('Later?', gate='much later'), url=DESK)
+    assert 'no answer' in c.refused('compose', url=DESK, topic='desk~00000010', id='x') and "isn't there" in c.refused('compose', url=c.url, topic=topic, id='x', message='gone')
+    c.gate('much later')
+    c.answered('desk~00000010', DESK)
+    assert 'Unknown way' in c.refused('compose', url=c.url, topic=topic, id='x', voice='pirate')
+    # Stop means now.
+    c.pen(gate='never')
+    slow = c.desk.send('compose', url=c.url, topic=topic, id='slow', instruction='Slowly')
+    c.until(lambda: c.written()[-1]['input']['instruction'] == 'Slowly', 'a slow text')
+    c.desk.request('reword_stop', id='slow')
+    try:
+        c.desk.receive(slow)
+        raise AssertionError('It was stopped.')
+    except ValueError as e:
+        assert 'Stopped' in str(e), e
+    c.pen()
+
+
 def soon(page, ready, what):
     """Wait in a way that lets the page go on: it talks to this process."""
     deadline = time.monotonic() + 20 * PATIENCE
@@ -412,7 +533,13 @@ def talking(c):
         p.mode('Investigate')
         assert p.sights()[0] == ('#4242 + repository', True)
         p.at.locator('.sight.ghost', has_text='#4242').click()
-        p.ask('What is this?')
+        # What is typed right after Enter is the next question.
+        p.box.fill('What is this?')
+        p.box.press('Enter')
+        page.keyboard.type('Next')
+        p.at.locator('.message.me', has_text='What is this?').wait_for()
+        assert p.box.input_value() == 'Next', p.box.input_value()
+        p.box.fill('')
         p.hear('ask: What is this?')
         assert p.at.locator('.talk-tab.on').inner_text().strip() == 'What is this?', 'Until somebody names it, the question does'
         # @ chooses who answers and leaves no text. Another agent takes over, and later comes back.
@@ -719,6 +846,234 @@ def waiting(c):
     browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
 
 
+def composing(c):
+    """A comment, a reply and a new wording come out of a conversation, open where they belong and lead back to it."""
+    quiet(c)
+
+    def scenario(page, click, screen):
+        enter(page)
+        p = Panel(page)
+        box = page.locator('.composer')
+        words = lambda: box.locator('textarea').input_value()
+
+        def draft(where=None, *choices, wish=None, turn=None):
+            """Open the panel at an answer, choose, and have it written."""
+            turn = turn or p.at.locator('.turn.agent').last
+            turn.hover()
+            turn.get_by_role('button', name='Draft comment').click()
+            panel = page.get_by_role('dialog', name='Draft a comment')
+            if where:
+                panel.locator('.draft-where label', has_text=where).click()
+            for choice in choices:
+                panel.get_by_role('radio', name=choice, exact=True).click()
+            if wish:
+                panel.get_by_label('Anything else').fill(wish)
+            return panel
+
+        def write_it(panel):
+            panel.get_by_role('button', name='Write it').click()
+            panel.wait_for(state='detached')
+        drag(page, 16, 18)
+        page.locator('.selection-menu').get_by_role('button', name='Ask', exact=True).click()
+        p.ask('Is it released?', text='No. `stock17` stays for 15 minutes, as in Checkout.cs:30. Checkout.cs 7 times more.', title='Holds')
+        p.hear('stays for 15 minutes')
+        panel = draft()
+        # The passage first, then what the answer names. A number that counts something is no line.
+        assert [t.split('\n')[0] for t in panel.locator('.draft-where label').all_inner_texts()] == ['Checkout.cs L16–18', 'Checkout.cs L30', 'The whole pull request', 'All of Checkout.cs'], panel.inner_text()
+        assert not panel.get_by_role('radio', name='Answer', exact=True).count(), 'Only a reply can answer'
+        page.keyboard.press('Escape')
+        # Written while its author types something else. It waits, and nobody's words end up in another box.
+        c.pen(text='Who releases `stock17`?', notes=['Nobody ran it.'], gate='pen1')
+        panel = draft(None, 'Question', 'Short', wish='Not longer than a tweet')
+        panel.get_by_label('Say what shows it').uncheck()
+        panel.get_by_label('Anything else').press('Enter')
+        strip = p.at.locator('.pen-strip')
+        strip.get_by_text('Writing your comment').wait_for()
+        p.box.fill('My next thought')
+        c.gate('pen1')
+        strip.get_by_text('Your comment is ready').wait_for()
+        page.locator('.toast', has_text='Your comment is ready · Holds').wait_for()
+        assert not box.count() and p.box.input_value() == 'My next thought'
+        given = c.written()[-1]
+        assert given['input']['place']['lines'] == '16–18' and given['input']['place']['code'].splitlines()[1] == 'var stock17 = 17; // on hand' and given['input']['place']['code_after'].startswith('var stock19'), given['input']['place']
+        assert given['input']['instruction'] == 'Not longer than a tweet' and 'Ask. One question' in given['instructions'] and 'at most 30 words' in given['instructions'] and 'Leave out how it was found' in given['instructions']
+        strip.get_by_role('button', name='Show it').click()
+        box.wait_for()
+        assert words() == 'Who releases `stock17`?' and box.locator('.second-look').inner_text() == 'Nobody ran it.' and box.locator('.mini-header').inner_text().startswith('L16–18')
+        assert not strip.count() and not page.locator('.toast', has_text='is ready').count() and p.box.input_value() == 'My next thought'
+        view, card = page.locator('.editor-host').bounding_box(), box.bounding_box()
+        assert view['y'] <= card['y'] and card['y'] + card['height'] <= view['y'] + view['height'], ('All of it is on screen', view, card)
+        screen('draft-comment')
+        box.get_by_role('button', name='Save draft').click()
+        box.wait_for(state='detached')
+        # Whoever is still talking stays there. The comment and the conversation lead to each other.
+        out = p.at.locator('.came-out', has_text='Your comment on L16–18 · Draft')
+        out.click()
+        saved = page.locator('.comments .comment', has_text='Who releases')
+        saved.locator('.came-from', has_text='From “Holds”').click()
+        out.wait_for()
+        p.box.fill('')
+
+        # How it sounds is remembered. A part of the answer can be the point, and older text in the file is kept.
+        page.locator('.modified .view-line', has_text='stock12').click(position=dict(x=40, y=8))
+        page.keyboard.press('Control+Enter')
+        box.locator('textarea').fill('Half a comment')
+        c.pen(text='Only the timeout?')
+        word = p.at.locator('.message:not(.me) code', has_text='stock17').last
+        word.dblclick()
+        panel = draft('Checkout.cs L30')
+        assert panel.get_by_role('radio', name='What fits').get_attribute('aria-checked') == 'true', 'What it becomes depends on what was said'
+        assert panel.locator('.draft-point').inner_text().strip() == 'stock17' and panel.get_by_role('radio', name='Short', exact=True).get_attribute('aria-checked') == 'true' and not panel.get_by_label('Say what shows it').is_checked()
+        panel.get_by_role('radio', name='My voice', exact=True).click()
+        write_it(panel)
+        strip.get_by_role('button', name='Show it').click()
+        soon(page, lambda: box.count() and words().startswith('Only the timeout?'), 'the comment on line 30')
+        assert words() == 'Only the timeout?\n\nHalf a comment' and box.locator('.mini-header').inner_text().startswith('L30') and c.written()[-1]['input']['point'] == 'stock17'
+        # Moved to other lines, it still knows where it came from, and so does Undo.
+        page.locator('.home-tab button').click()
+        page.locator('.tab', has_text='Check inventory').get_by_role('tab').click()
+        soon(page, lambda: words().startswith('Only the timeout?'), 'it is still there')
+        box.get_by_role('button', name='Cancel').click()
+        box.wait_for(state='detached')
+        page.locator('.toast', has_text='Your text was discarded').get_by_role('button', name='Undo').click()
+        soon(page, lambda: box.count() and words().startswith('Only the timeout?'), 'Undo')
+        assert box.locator('.came-from').count() == 1
+        box.get_by_role('button', name='Cancel').click()
+        box.wait_for(state='detached')
+
+        # About everything: in the panel, without a file.
+        c.pen(text='Can we split this?')
+        write_it(draft('The whole pull request'))
+        box.wait_for()
+        assert page.get_by_label('General comment').is_checked() and words() == 'Can we split this?' and c.written()[-1]['input']['place'] is None
+        box.get_by_role('button', name='Save draft').click()
+        general = page.locator('.comments .comment', has_text='Can we split this?')
+        general.get_by_text('The whole pull request').wait_for()
+
+        # It fails, is tried again, and is stopped.
+        general.locator('.came-from').click()
+        c.pen(fail='The model is away.')
+        write_it(draft('The whole pull request'))
+        strip.get_by_text('The model is away.').wait_for()
+        c.pen(text='Second try', gate='never')
+        strip.get_by_role('button', name='Try again').click()
+        strip.get_by_text('Writing your comment').wait_for()
+        strip.get_by_role('button', name='Stop').click()
+        strip.wait_for(state='detached')
+        assert not page.locator('.toast', has_text='No comment').count()
+
+        # In another file, and while another page is in front.
+        c.pen(text='Is that so?', gate='pen2')
+        p.ask('And the notes?', text='Look at Notes.md:300.')
+        p.hear('Look at Notes.md')
+        write_it(draft('Notes.md L300'))
+        c.gate('pen2')
+        box.wait_for()
+        assert 'Notes.md L300 doesn’t exist' in box.locator('.second-look').inner_text() and page.locator('.file.chosen').inner_text().startswith('Notes.md')
+        box.get_by_role('button', name='Cancel').click()
+        page.get_by_label('Ask PowerReviewer').click()
+        c.pen(text='Is that so?', gate='pen3')
+        p.ask('And above?', text='Look at Notes.md:3.')
+        p.hear('Look at Notes.md:3')
+        write_it(draft('Notes.md L3'))
+        page.locator('.home-tab button').click()
+        c.gate('pen3')
+        page.locator('.toast', has_text='Your comment is ready').get_by_role('button', name='Show it').click()
+        box.wait_for()
+        assert words() == 'Is that so?' and page.locator('.file.chosen').inner_text().startswith('Notes.md') and box.locator('.mini-header').inner_text().startswith('L3')
+        box.get_by_role('button', name='Cancel').click()
+
+        # A reply opens in its discussion, and knows whom it answers.
+        page.get_by_title('Back to discussions').click()
+        everything(page)
+        page.locator('.comments [data-comment="thread:12"]').get_by_role('button', name='Ask about thread').click()
+        p.ask('Who is right?', text='You are.')
+        p.hear('You are.')
+        c.pen(text='An empty order stops earlier.')
+        panel = draft(None, 'Answer')
+        assert panel.locator('.draft-where label.on').inner_text().startswith('Reply to Alex')
+        write_it(panel)
+        reply = page.locator('.comments [data-comment="thread:12"] .composer')
+        reply.wait_for()
+        assert reply.locator('.mini-header').inner_text().startswith('Reply · #12') and reply.locator('textarea').input_value() == 'An empty order stops earlier.'
+        assert [r['author'] for r in c.written()[-1]['input']['discussion']] == ['You', 'Alex Chen'] and 'Answer what was asked' in c.written()[-1]['instructions']
+        reply.get_by_role('button', name='Cancel').click()
+
+        # One's own draft gets a new wording in its own card, and shows what it said before.
+        mine = page.locator('.comments .comment', has_text='Who releases')
+        mine.get_by_role('button', name='Ask', exact=False).last.click()
+        p.ask('Too short?', text='Say when.')
+        p.hear('Say when.')
+        c.pen(text='Who releases `stock17`, and when?')
+        write_it(draft('Rewrite your draft'))
+        edit = page.locator('.comments .comment .composer')
+        edit.wait_for()
+        assert 'one ```suggestion block' in c.written()[-1]['instructions'], 'A draft can keep its suggestion'
+        assert edit.locator('.mini-header').inner_text().startswith('Edit draft') and edit.locator('textarea').input_value() == 'Who releases `stock17`, and when?' and c.written()[-1]['input']['current'] == 'Who releases `stock17`?'
+        edit.get_by_role('button', name='Save edit').click()
+        page.locator('.comments .comment', has_text='and when?').locator('.came-from').wait_for()
+        c.pen()
+        page.get_by_title('Close PR view').click()
+    browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
+
+
+def concluding(c):
+    """How a conversation ended: summed up, changed and saved, shown where it ended and in every list."""
+    quiet(c)
+
+    def scenario(page, click, screen):
+        page.get_by_role('button', name='Conversations', exact=True).click()
+        p = Panel(page, '.of-page')
+        p.at.locator('.opening-line').wait_for()
+        assert p.at.get_by_title('More for this conversation').is_disabled()
+        p.ask('Queue or cache?', text='A cache.', title='Queue or cache')
+        p.hear('A cache.')
+        assert not p.at.get_by_role('button', name='Draft comment').count(), 'There is nothing to comment on'
+
+        def wrap(item='Write down what came of it'):
+            p.at.get_by_title('More for this conversation').click()
+            page.get_by_role('menuitem', name=item).click()
+            return page.locator('dialog', has_text='What came of it?')
+        dialog = wrap()
+        c.pen(text='A cache, because orders are read often.', gate='sum')
+        dialog.get_by_role('button', name='Sum it up for me').click()
+        dialog.get_by_text('Reading it all again').wait_for()
+        c.gate('sum')
+        text = dialog.get_by_label('What came of it')
+        soon(page, lambda: text.input_value() == 'A cache, because orders are read often.', 'a conclusion')
+        text.press('End')
+        text.press_sequentially(' Sam agrees.')
+        screen('talk-conclude')
+        dialog.get_by_role('button', name='Save', exact=True).click()
+        end = p.at.get_by_role('region', name='What came of it')
+        end.get_by_text('A cache, because orders are read often. Sam agrees.').wait_for()
+        settled = p.at.locator('.talk-index h4 button', has_text='Settled')
+        settled.click()
+        row = p.at.locator('.talk-index .talk', has_text='Queue or cache')
+        assert row.locator('.concluded').inner_text().strip() == 'A cache, because orders are read often. Sam agrees.'
+        # Going on opens it again. What it came to stays where it was, above what follows.
+        p.ask('And on Sundays?')
+        p.hear('And on Sundays?')
+        order_of = p.at.locator('.conversation').inner_text()
+        assert order_of.index('A cache.') < order_of.index('Sam agrees.') < order_of.index('And on Sundays?')
+        end.get_by_title('Change it').click()
+        dialog.get_by_label('What came of it').fill('')
+        dialog.get_by_role('button', name='Remove it').click()
+        end.wait_for(state='detached')
+        # Closing the dialog also stops whoever is reading.
+        c.pen(gate='never')
+        before = len(c.written())
+        wrap().get_by_role('button', name='Sum it up for me').click()
+        soon(page, lambda: len(c.written()) > before, 'somebody reads it')
+        page.keyboard.press('Escape')
+        dialog.wait_for(state='detached')
+        c.pen()
+        wrap().get_by_role('button', name='Sum it up for me').click()
+        soon(page, lambda: dialog.get_by_label('What came of it').input_value().startswith('About:'), 'the next one is not blocked')
+        page.keyboard.press('Escape')
+    browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
+
+
 FLOW = '```mermaid\nflowchart LR\n  A[Order] -->|now| B[(Stock)]\n  A --> C{Paid?}\n```'
 
 
@@ -804,6 +1159,7 @@ def desk(c):
 def moving_on(c):
     """The code changes while a conversation rests. It says so, finds its passage again, and goes on."""
     quiet(c)
+    c.desk.request('document', path=str(c.root / 'Notes.md'))
     def scenario(page, click, screen):
         click('Local files')
         page.locator('.pr-row', has_text='staged').locator('.subject').first.click()
@@ -831,6 +1187,78 @@ def moving_on(c):
         p.box.press('Enter')
         p.hear('ask: And now?')
         assert c.asked()[-1]['input']['selection']['start'] == 22
+
+        def change(text):
+            source.write_text(text)
+            subprocess.run(['git', 'add', 'Checkout.cs'], cwd=c.root, env=c.env, check=True)
+            page.keyboard.press('F5')
+            note.wait_for()
+
+        def draft():
+            turn = p.at.locator('.turn.agent').last
+            turn.hover()
+            turn.get_by_role('button', name='Draft comment').click()
+            return page.get_by_role('dialog', name='Draft a comment')
+        # A comment is about the code as it is now. The lines are found again, and the agents can look first.
+        change('// A third\n' + source.read_text())
+        panel = draft()
+        panel.get_by_text('You talked about v2. The lines are the same in v3.').wait_for()
+        assert panel.locator('.draft-where label.on').inner_text().startswith('Checkout.cs L23–24')
+        c.pen(text='Still true?')
+        panel.get_by_role('button', name='Write it').click()
+        box = page.locator('.composer')
+        box.wait_for()
+        assert box.locator('.mini-header').inner_text().startswith('L23–24') and 'The code went on' in c.written()[-1]['instructions'] and c.written()[-1]['input']['place']['code'].startswith('var stock20')
+        box.get_by_role('button', name='Cancel').click()
+        change(source.read_text().replace('var stock20 = 20;', 'var stock20 = 0;'))
+        panel = draft()
+        panel.get_by_text('These lines changed since v2. It becomes a comment on the file.').wait_for()
+        screen('draft-moved')
+        panel.get_by_role('button', name='Write it').click()
+        box.wait_for()
+        assert 'different now' in box.locator('.second-look').inner_text() and box.locator('.mini-header').inner_text().startswith('New draft')
+        box.get_by_role('button', name='Cancel').click()
+        page.get_by_label('Ask PowerReviewer').click()
+        draft().get_by_role('button', name='Check it against v4 first').click()
+        p.hear('ask: The code changed since we talked about it.')
+        assert c.asked()[-1]['input']['brief'] and not note.count() and 'v4' in p.at.locator('.message.me').last.inner_text()
+        # The code moves on while the text is being written. It opens at the same lines, wherever they are by then.
+        page.get_by_title('Back to discussions').click()
+        page.locator('.modified .view-line', has_text='A third').wait_for()
+        drag(page, 8, 9)
+        page.locator('.selection-menu').get_by_role('button', name='Ask', exact=True).click()
+        p.ask('These two?')
+        p.hear('ask: These two?')
+        c.pen(text='Which one?', gate='moving')
+        draft().get_by_role('button', name='Write it').click()
+        soon(page, lambda: c.written()[-1]['input']['place']['lines'] == '8–9', 'the text is being written')
+        change('// A fourth\n' + source.read_text())
+        c.gate('moving')
+        box.wait_for()
+        assert box.locator('.mini-header').inner_text().startswith('L9–10') and not box.locator('.second-look').count(), box.inner_text()
+        assert box.locator('textarea').input_value() == 'Which one?'
+        box.get_by_role('button', name='Cancel').click()
+        page.get_by_title('Close PR view').click()
+
+        # In a document of one's own it is a note, and nobody has to understand it but its author.
+        page.locator('.subject', has_text='Notes').first.click()
+        page.locator('.preview-pane li', has_text='First reason').evaluate('''el=>{const r=document.createRange();r.selectNodeContents(el);const s=window.getSelection();
+            s.removeAllRanges();s.addRange(r);el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))}''')
+        page.get_by_role('button', name='Ask', exact=True).first.click()
+        p.ask('Why first?', text='It is read most.')
+        p.hear('It is read most.')
+        turn = p.at.locator('.turn.agent').last
+        turn.hover()
+        turn.get_by_role('button', name='Write a note').click()
+        panel = page.get_by_role('dialog', name='Write a note')
+        assert [t.split('\n')[0] for t in panel.locator('.draft-where label').all_inner_texts()] == ['Notes.md L5', 'The whole document'], panel.inner_text()
+        c.pen(text='Read most, so first.')
+        panel.get_by_role('button', name='Write it').click()
+        box.wait_for()
+        assert 'note to themselves' in c.written()[-1]['instructions'] and c.written()[-1]['input']['samples'] is None and not box.get_by_label('Approve right away').count()
+        box.get_by_role('button', name='Save note').click()
+        p.at.locator('.came-out', has_text='Your note on L5').wait_for()
+        c.pen()
         page.get_by_title('Close PR view').click()
     browser(c.desk, c.url, None, CAPTURES, scenario=scenario)
 
@@ -869,8 +1297,8 @@ def main():
         only = [name for name in sys.argv[1:] if not name.startswith('-')]
         case = Case(root, env, work, url, cfg)
         try:
-            server = (speakers, team, questions, memory, order_of_things, attachments, defaults)
-            for part in (*server, talking, frames, working, waiting, desk, moving_on):
+            server = (speakers, team, questions, memory, order_of_things, attachments, defaults, drafting)
+            for part in (*server, talking, frames, working, waiting, composing, concluding, desk, moving_on):
                 if only and part.__name__ not in only or part not in server and '--browser' not in sys.argv:
                     continue
                 part(case)
@@ -878,7 +1306,7 @@ def main():
             assert case.desk.request('traffic')['requests'] == 0
         finally:
             case.desk.close()
-    print('Conversations passed: modes and speakers, teams, questions to the user, memory, branches and search, attachments, defaults, and all of it on screen.')
+    print('Conversations passed: modes and speakers, teams, questions to the user, memory, branches and search, attachments, defaults, comments and conclusions, and all of it on screen.')
 
 
 if __name__ == '__main__':

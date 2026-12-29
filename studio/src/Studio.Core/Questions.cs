@@ -17,10 +17,13 @@ namespace PowerReviewer.Studio;
 /// <param name="Asks">What an agent needs to know from the user. It waits until somebody answers, dismisses or defers it.</param>
 /// <param name="Later">The user will get to it. It no longer counts as waiting.</param>
 /// <param name="From">The conversation it branched off from.</param>
+/// <param name="Conclusion">What came of it, in the user's words or approved by them.</param>
+/// <param name="Concluded">When that was written. Whatever was said later isn't in it.</param>
+/// <param name="Wrote">Comments that came out of it.</param>
 public sealed record Talk(string Url, string Topic, string Title, string About, DateTimeOffset At, int Answers = 0,
     bool Unseen = false, string? Error = null, JsonElement? Place = null, string? Question = null, bool Open = false,
     string? Name = null, bool Named = false, bool Pinned = false, bool Settled = false, string? Mode = null, string? Agent = null,
-    string? Asks = null, bool Later = false, string? From = null);
+    string? Asks = null, bool Later = false, string? From = null, string? Conclusion = null, DateTimeOffset? Concluded = null, WrittenComment[]? Wrote = null);
 
 // Questions are answered in the background. Those in one conversation follow each other, because each can build
 // on the answer before it. Different conversations don't wait for one another.
@@ -326,7 +329,7 @@ public sealed partial class StudioDesk
                 var (talk, mine) = row;
                 var now = mine.OrderBy(t => t.Started == null).FirstOrDefault();
                 return (talk, new { talk.Url, talk.Topic, talk.Title, talk.About, talk.At, talk.Answers, talk.Unseen, talk.Error, talk.Place,
-                    talk.Name, talk.Named, talk.Pinned, talk.Settled, talk.Mode, talk.Agent, talk.From, talk.Later, unsent = unsent.ContainsKey(StudioFiles.ChatKey(talk.Url, talk.Topic)),
+                    talk.Name, talk.Named, talk.Pinned, talk.Settled, talk.Mode, talk.Agent, talk.From, talk.Later, talk.Conclusion, talk.Concluded, talk.Wrote, unsent = unsent.ContainsKey(StudioFiles.ChatKey(talk.Url, talk.Topic)),
                     asks = mine.Length > 0 ? null : talk.Asks, team = now.Turn == null ? [] : Helping(now.Turn),
                     state = now.Turn == null ? null : now.Started != null ? "working" : "waiting",
                     question = now.Turn == null ? talk.Question : Clip(now.Turn.Text, 200),

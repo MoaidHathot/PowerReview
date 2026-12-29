@@ -147,9 +147,9 @@ export function WritingPreferences({
         change={(model, effort) => change({ model: model || null, effort: effort || null })}
       />
       <small>
-        For Paraphrase and for finishing sentences. Unless you choose another, it is the model of your review
-        profile at its own default reasoning: a sentence rarely needs more, and you wait less. Your text and the
-        lines it is about are sent to that model.
+        For Paraphrase, for finishing sentences and for comments from conversations. Unless you choose another,
+        it is the model of your review profile at its own default reasoning: a sentence rarely needs more, and
+        you wait less. Your text and the lines it is about are sent to that model.
       </small>
     </>
   )

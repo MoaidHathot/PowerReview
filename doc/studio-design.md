@@ -63,3 +63,14 @@ Studio is the desktop client of PowerReview and PowerReviewer. The earlier CLI, 
 - How a conversation was left is kept outside of its frame: mode, agent, attachments and reading position. Docked, floating and expanded are three frames around the same thing, so moving it loses nothing.
 - Raising a floating window must not move it in the page. An element that is moved while the mouse button is down doesn't get the click, and the first click into a window behind another one did nothing. Only the stacking number changes now.
 - The code editor asks whatever is under the pointer for its class name as text. A drawing has none, and pointing at the new sign beside the line numbers threw an error. Signs inside the editor let the pointer through to their button.
+
+## 0.16 From a conversation to a comment
+
+- A person signs the comment, so the writer may know only what was said. Names of code, numbers and links are compared with the conversation, the code and the discussion. So are phrases that give the conversation away, and claims that the author tried something. The model gets one chance to correct itself. What stays becomes a note for the author and never a silent change. If the second version is worse, the first one wins.
+- "Lines 10–25" in the name of a source once proved that something takes 25 minutes. References to lines and other numbers are compared separately now. Numbers of one digit aren't questioned, because they usually come from counting.
+- The code under review can be about agents or conversations itself. A word that occurs there gives nothing away.
+- How somebody writes is learned from comments in this review and in recent ones of the same organization. Agents post under the same account, so whatever was a draft of an agent is left out. The samples aren't part of what the text may rest on: if a name from them turns up, it counts as invented.
+- A model tends to start a suggestion at the first column. The indentation of the lines it replaces is put back, but only if there was none at all. Less indentation can be the point of a change.
+- The text is written in the background and opens by itself only if nobody is typing. Otherwise the next words would end up in another box. It survives its conversation, its tab and a new version of the pull request, and looks for its lines once more before it opens.
+- The box for a comment scrolls itself into view. Jumping to its lines afterwards put them in the middle and the Save button below the edge. Only the view of all files still jumps, because there the page scrolls and not the editor.
+- A conclusion stands where the conversation ended and not on top. A long conversation opens at its end, and nobody would have seen it.

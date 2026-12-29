@@ -124,7 +124,7 @@ export type WritingSettings = {
   continuation: boolean
   /** What you write often, by a short name. */
   snippets?: Record<string, string> | null
-  /** The model that paraphrases and finishes sentences. Without one, the model of the review profile. */
+  /** The model that paraphrases, finishes sentences and writes comments from conversations. Without one, the model of the review profile. */
   model?: string | null
   effort?: string | null
 }

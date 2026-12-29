@@ -2176,9 +2176,15 @@ html[data-resizing] .editor-host {
   font-size: 13px;
   font-weight: 600;
 }
+/* However long the text is, saving it stays in reach. */
 .composer .footer {
+  position: sticky;
+  bottom: -10px;
   flex-wrap: wrap;
   gap: 6px;
+  margin-bottom: -10px;
+  padding-bottom: 10px;
+  background: inherit;
 }
 .composer .footer :is(button, .check) {
   white-space: nowrap;
@@ -2209,8 +2215,9 @@ html[data-resizing] .editor-host {
   overflow-wrap: anywhere;
   cursor: auto;
 }
+/* As high as it can be with the lines it is about still above it */
 .inline-thread > .composer {
-  max-height: min(430px, 44vh);
+  max-height: max(250px, min(480px, 100vh - 380px));
   margin: 0;
 }
 .inline-thread > .comment {

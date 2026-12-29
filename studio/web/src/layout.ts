@@ -44,6 +44,8 @@ type Panes = {
   sort?: Sort
   /** Comment sections somebody opened or closed. */
   sections?: Record<string, boolean>
+  /** How comments from conversations sound. */
+  draft?: import('./drafting').Manner
 }
 type Review = {
   attention?: Record<string, AttentionMark>
@@ -155,6 +157,7 @@ export function useReviewLayout(
     options: (change: Panes) => setPanes((old) => ({ ...old, ...change })),
     cards,
     reader,
+    readerOf: (path: string) => review.readers?.[keyFor(path)] ?? {},
     updateReader,
     file,
     choose: (file: string) =>

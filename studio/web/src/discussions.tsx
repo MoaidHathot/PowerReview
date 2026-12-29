@@ -21,6 +21,7 @@ import {
   Reply,
   Sparkles,
   ThumbsUp,
+  TriangleAlert,
 } from './icons'
 import { ago, external, notify, pretty, type Anchor, type Comment, type Chat, type View } from './api'
 import {
@@ -37,7 +38,7 @@ import type { AttentionMark } from './layout'
 import { followDrag } from './drag'
 import { Markdown } from './markdown'
 import { annotationTitle, authorKinds, AuthorFace, lines, located, tone } from './annotations'
-import { useCard, type CardMemory } from './notebook'
+import { useCard, type CardMemory, type Unsaved } from './notebook'
 import { TalkStrip, type Talk } from './questions'
 import { gravityOf, speakerOf, writerOf, type Speaker } from './speakers'
 import type { LaterCheck } from './triage'
@@ -197,7 +198,7 @@ export function Composer({
   const ready = !local && (note.approve ?? (approved || habits.settings.approve_on_save))
   const [busy, setBusy] = useState(false),
     [preview, see] = useState(false),
-    [general, setGeneral] = useState(false)
+    [general, setGeneral] = useState(!!(note as Partial<Unsaved>).general)
   /** What an AI that helps with the wording gets to know. */
   const context = {
     file: anchor?.file,
@@ -234,6 +235,8 @@ export function Composer({
       commit,
       from: base,
       approve: ready,
+      conversation: note.from?.topic,
+      message: note.from?.message,
     })
     setBusy(false)
     if (ok) close()
@@ -261,14 +264,47 @@ export function Composer({
           {preview ? 'Write' : 'Preview'}
         </button>
       </div>
+      {note.from && (
+        <button
+          className="text-btn came-from"
+          title="Back to the conversation this was written from"
+          onClick={() => habits.converse?.(note.from!.topic)}
+        >
+          <Sparkles />
+          <span className="crop">From “{note.from.name}”</span>
+        </button>
+      )}
       {hint && <small className="wait">{hint}</small>}
       {!id && !thread && !local && !anchor?.start && anchor?.file && (
         <label className="check">
-          <input type="checkbox" checked={general} onChange={(e) => setGeneral(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={general}
+            onChange={(e) => {
+              setGeneral(e.target.checked)
+              ;(note as Partial<Unsaved>).general = e.target.checked
+            }}
+          />
           General comment · no file
         </label>
       )}
-      {preview && <Markdown source={body} discussion />}
+      {preview && (
+        <Markdown
+          source={body}
+          discussion
+          suggestion={
+            !local && commit && anchor?.start && anchor.side !== 'left' && !general
+              ? {
+                  url: habits.url,
+                  file: anchor.file!,
+                  start: anchor.start,
+                  end: anchor.end || anchor.start,
+                  commit,
+                }
+              : undefined
+          }
+        />
+      )}
       {/* It stays behind the preview: Ctrl+Z still works afterwards, and so does a wording that is on its way. */}
       <div className="writer" hidden={preview}>
         <WritingBox
@@ -292,6 +328,16 @@ export function Composer({
           {(state) => <Reword {...state} box={box} context={context} />}
         </WritingBox>
       </div>
+      {!!note.notes?.length && (
+        <ul className="second-look" aria-label="Before you save it">
+          {note.notes.map((text, i) => (
+            <li key={i}>
+              <TriangleAlert />
+              {text}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="footer">
         {!local && (
           <ApproveToo
@@ -334,6 +380,8 @@ export function chatAbout(c: Comment, reply?: any): Chat {
 export type CardActions = {
   /** Your private conversations by the comment they are about, replies included. */
   talks: Map<string, Talk[]>
+  /** The conversation behind a comment, by the draft it was. */
+  behind: Map<string, Talk>
   converse: (talk: Talk) => void
   /** A file's name, with as much of its folder as it takes to tell it from the others. */
   fileName: (path: string) => string
@@ -452,6 +500,8 @@ export function Card({
       seat,
       text: next === memory.mode ? memory.text : undefined,
       approve: next === memory.mode ? memory.approve : undefined,
+      from: next === memory.mode ? memory.from : undefined,
+      notes: next === memory.mode ? memory.notes : undefined,
     })
   const d = c.raw,
     draft = c.kind === 'draft',
@@ -520,7 +570,8 @@ export function Card({
     external(url.href)
   }
   const history = draft ? d : c.draftId ? a.view.session.draft_operations[c.draftId] : undefined
-  const talks = a.talks.get(c.id) ?? []
+  const talks = a.talks.get(c.id) ?? [],
+    source = a.behind.get(draft ? c.id : (c.draftId ?? ''))
   /** How often this was answered before. A conversation is worth coming back to. */
   const answers = (topic: string) => {
     const count = talks.find((t) => t.topic === topic)?.answers
@@ -561,13 +612,14 @@ export function Card({
       </button>
     )
   }
+  const { from, notes } = memory
   const composer = {
     memory,
     write: a.write,
     focus: !memory.seat || memory.seat === seat,
     // What was begun since stays open, and gets the old text in front of it.
     restore: (text: string) =>
-      remember(memory.text?.trim() ? { text: `${text}\n\n${memory.text}` } : { mode, seat, text }),
+      remember(memory.text?.trim() ? { text: `${text}\n\n${memory.text}` } : { mode, seat, text, from, notes }),
   }
   // A comment shown in its file, or in a review of a single file, needs no name for it.
   const named = !inline && (a.view.session.files.length > 1 || !placed)
@@ -829,6 +881,16 @@ export function Card({
                 !c.stale &&
                 `Started on v${d.tracking.original_iteration}, ${new Date(d.published_at || c.when).toLocaleString()}`}
             </small>
+          )}
+          {source && !mode && (
+            <button
+              className="text-btn came-from"
+              title="The conversation this came from. Only you see it"
+              onClick={() => a.converse(source)}
+            >
+              <Sparkles />
+              <span className="crop">From “{source.name || source.question || 'a conversation'}”</span>
+            </button>
           )}
           {unwritten && (
             <small className="provenance">

@@ -38,7 +38,7 @@ public sealed record ConversationDefaults(string Layout = "docked", bool Team = 
 /// <param name="Completion">Offer names from the code, files and labels while typing.</param>
 /// <param name="Snippets">Short names for what you write often, each with its text.</param>
 /// <param name="Continuation">Ask the model how a sentence could go on whenever its writer pauses. Off, it only happens on request.</param>
-/// <param name="Model">The model that rewords and finishes sentences. Without one, the model of the review profile.</param>
+/// <param name="Model">The model that rewords, finishes sentences and writes comments from conversations. Without one, the model of the review profile.</param>
 public sealed record Writing(bool ApproveOnSave = false, bool Spelling = true, string[]? Languages = null, bool Completion = true,
     Dictionary<string, string>? Snippets = null, bool Continuation = false, string? Model = null, string? Effort = null)
 {

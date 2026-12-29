@@ -14,11 +14,21 @@ import {
   type Setup,
   type View,
 } from './api'
-import { AuthorFace, lines } from './annotations'
+import { AuthorFace, lines, relocate } from './annotations'
 import { AskBox, Thumb, type Attached, type Inquiry, type Who } from './ask-box'
 import { plain } from './changes'
 import { copyText } from './clipboard'
 import type { Write } from './discussions'
+import {
+  beginPen,
+  Conclude,
+  DraftPanel,
+  dropPen,
+  Outcome,
+  PenStrips,
+  type Drafting,
+  type Target,
+} from './drafting'
 import { checkName, CodeLines, outcomeOf, type Proof, type Trial } from './evidence'
 import { Figure, type FigureData } from './figures'
 import {
@@ -30,6 +40,7 @@ import {
   Copy,
   Ellipsis,
   FileCode2,
+  Flag,
   FlaskConical,
   Globe,
   History,
@@ -38,6 +49,7 @@ import {
   Package,
   Paperclip,
   Pencil,
+  PenLine,
   Pin,
   PinOff,
   RotateCcw,
@@ -536,6 +548,14 @@ function Slip({
   )
 }
 
+/** The words somebody selected in an answer. */
+function markedIn(turn: Element | null) {
+  const s = document.getSelection()
+  return s && !s.isCollapsed && turn?.contains(s.anchorNode) && turn.contains(s.focusNode)
+    ? s.toString().trim()
+    : ''
+}
+
 /** Rename a conversation in place. An agent proposes its first name. */
 function NameBox({
   value,
@@ -591,7 +611,7 @@ export function Conversation({
   converse,
   another,
   gone,
-  draft,
+  drafting,
   idle,
 }: {
   url: string
@@ -616,8 +636,8 @@ export function Conversation({
   another?: () => void
   /** It was deleted. */
   gone: () => void
-  /** Write a comment from what was said. */
-  draft?: (owner: HTMLElement, message?: Message) => void
+  /** What it takes to write a comment from what was said. Without a review there is nowhere to put one. */
+  drafting?: Drafting
   /** What else is there, as long as nothing was said here. */
   idle?: ReactNode
 }) {
@@ -632,10 +652,14 @@ export function Conversation({
     [preview, change] = useState<string>(),
     [menu, showMenu] = useState(false),
     [naming, rename] = useState(false),
+    [concluding, conclude] = useState(false),
+    [drafted, draft] = useState<{ m: Message; point?: string; targets: Target[] }>(),
     [deleting, confirm] = useState(false)
   const scroller = useRef<HTMLDivElement>(null),
     box = useRef<HTMLDivElement>(null),
     more = useRef<HTMLButtonElement>(null),
+    drafter = useRef<HTMLElement>(null),
+    marked = useRef(''),
     wording = useRef<WritingHandle>(null)
   const { messages = [], turns = [], memory = [] } = state ?? {}
   // It goes on the way it was left, unless it was opened to do something else.
@@ -680,7 +704,8 @@ export function Conversation({
   // It is about the code somebody was looking at. That can move on while the conversation rests.
   const [moved, moveOn] = useState<Partial<Chat>>()
   useInputs(() => moveOn(undefined), [chat])
-  const { commit, anchor, basis, destination, historical } = { ...chat, ...moved }
+  const here: Partial<Chat> = { ...chat, ...moved },
+    { commit, anchor, basis, destination, historical } = here
 
   const c = chat.comment
   const thread =
@@ -820,13 +845,22 @@ export function Conversation({
   }
   async function ask(
     text: string,
-    how: { again?: Message; reply?: string; mode?: Thinking; sees?: Partial<Sees>; agent?: string } = {},
+    how: {
+      again?: Message
+      reply?: string
+      mode?: Thinking
+      sees?: Partial<Sees>
+      agent?: string
+      /** Another version than the one this was about. */
+      at?: Partial<Chat>
+    } = {},
   ) {
     const question = text.trim(),
       way = how.again?.mode ?? how.mode ?? mode,
       eyes = { ...sees, ...how.sees },
-      agent = how.again?.to ?? how.agent ?? who.agent
-    if (!question || blocked) return false
+      agent = how.again?.to ?? how.agent ?? who.agent,
+      { commit, anchor, basis, destination, historical } = { ...here, ...how.at }
+    if (!question || (how.at ? sending : blocked)) return false
     send(true)
     if (!how.again) atEnd.current = true
     const shown = [
@@ -905,8 +939,10 @@ export function Conversation({
   }
   const say = async () => {
     const text = input
+    // Whoever types on right away writes the next question, not more of this one.
+    type('')
     // Answering an open question and going on are the same thing here.
-    if (await ask(text, { reply: asks?.id })) type((now) => (now === text ? '' : now))
+    if (!(await ask(text, { reply: asks?.id }))) type((now) => (now.trim() ? `${text}\n\n${now}` : text))
   }
   const stop = (id: string) =>
     api<State>('stop', { url, topic, id }).then(set).then(questions.refresh).catch(report)
@@ -919,11 +955,15 @@ export function Conversation({
     })
   const arrange = (what: Record<string, unknown>) =>
     api<State>('conversation_set', { url, topic, ...what })
-      .then((v) => {
+      .then(async (v) => {
         set(v)
-        return questions.refresh()
+        await questions.refresh()
+        return true
       })
-      .catch(report)
+      .catch((e) => {
+        report(e)
+        return false
+      })
   const branch = (message?: string) =>
     api<{ topic: string }>('conversation_branch', { url, topic, message })
       .then(async (v) => {
@@ -1000,33 +1040,52 @@ export function Conversation({
       destination: undefined,
       historical: false,
     }
-    if (!anchor?.text || c) return moveOn(now)
-    try {
-      const diff = await api('diff', { url, file: anchor.file })
-      const text: string = ((anchor.side === 'left' ? diff.left : diff.right).text ?? '').replace(
-          /\r\n?/g,
-          '\n',
-        ),
-        sought = anchor.text.replace(/\r\n?/g, '\n'),
-        at = text.indexOf(sought),
-        found = at >= 0 && text.indexOf(sought, at + 1) < 0
-      const start = found ? text.slice(0, at).split('\n').length : 0
-      moveOn({
-        ...now,
-        anchor: found
-          ? { ...anchor, start, end: start + sought.split('\n').length - 1 }
-          : ({
+    let next: Partial<Chat> = now
+    if (anchor?.text && !c)
+      try {
+        const diff = await api('diff', { url, file: anchor.file })
+        const found = relocate((anchor.side === 'left' ? diff.left : diff.right).text ?? '', anchor)
+        if (!found) notify('Those lines are different now. The agents still see them as they were.')
+        next = {
+          ...now,
+          anchor:
+            found ??
+            ({
               ...anchor,
               start: undefined,
               end: undefined,
               col_start: undefined,
               col_end: undefined,
             } as unknown as Anchor),
-      })
-      if (!found) notify('Those lines are different now. The agents still see them as they were.')
-    } catch (e) {
-      report(e)
-    }
+        }
+      } catch (e) {
+        report(e)
+        return
+      }
+    moveOn(next)
+    return next
+  }
+
+  /** A comment, a reply or a new wording, written from this answer. */
+  function compose(owner: HTMLElement, m: Message) {
+    const point = marked.current || markedIn(owner.closest('.turn'))
+    marked.current = ''
+    if (drafted) return draft(undefined)
+    drafter.current = owner
+    draft({ m, point: point || undefined, targets: drafting!.targets(m, { anchor, commit, parent: focusId }) })
+  }
+  /** What was said may be about code that is gone. Then the agents look again before anybody writes about it. */
+  async function recheck() {
+    draft(undefined)
+    const at = await catchUp()
+    if (!at) return
+    setMode('investigate')
+    setSees((s) => ({ ...s, review: true }))
+    const version = view!.session.iteration.id
+    await ask(
+      `The code changed since we talked about it. Does this still hold${version ? ` in v${version}` : ''}, and if so, where?`,
+      { mode: 'investigate', sees: { review: true }, agent: 'auto', at },
+    )
   }
 
   // The transcript changes when somebody says something, not with every key. What its buttons do is looked up when they are used.
@@ -1038,11 +1097,26 @@ export function Conversation({
     arrange,
     evidence,
     openAttachment,
-    draft,
+    compose,
+    conclude,
+    drafting,
     setSees,
     setMode,
   })
-  act.current = { ask, stop, takeBack, branch, arrange, evidence, openAttachment, draft, setSees, setMode }
+  act.current = {
+    ask,
+    stop,
+    takeBack,
+    branch,
+    arrange,
+    evidence,
+    openAttachment,
+    compose,
+    conclude,
+    drafting,
+    setSees,
+    setMode,
+  }
   /** Where a question stands. An answer always follows its own question. */
   function afterwards(m: Message, i: number) {
     if (m.speaker !== 'You') return null
@@ -1086,7 +1160,13 @@ export function Conversation({
   function transcript() {
     let speaker = '',
       way: string | null | undefined = undefined
-    const heard = new Set<string>()
+    const heard = new Set<string>(),
+      /** It ended here. What was said afterwards stands below. */
+      end = !talk?.conclusion
+        ? -1
+        : talk.concluded
+          ? messages.filter((m) => Date.parse(m.at) <= Date.parse(talk.concluded!)).length - 1
+          : messages.length - 1
     return messages.map((m, i) => {
       const mine = m.speaker === 'You',
         agent = mine ? undefined : whoIs(crew, m.speaker, m.role ?? undefined),
@@ -1117,7 +1197,13 @@ export function Conversation({
             checkName(check.recipe).toLowerCase() === ref.label.toLowerCase(),
         )
       const cited = m.answer?.citations?.filter(shown) ?? [],
-        read = m.answer?.also_read?.filter(shown) ?? []
+        read = m.answer?.also_read?.filter(shown) ?? [],
+        wrote = (talk?.wrote ?? [])
+          .filter((w) => w.message === m.id)
+          .flatMap((w) => {
+            const comment = act.current.drafting?.comment(w.draft)
+            return comment ? [{ id: w.draft, label: comment.label }] : []
+          })
       return (
         <div key={m.id} className="exchange">
           {taking && <div className="handover">{taking}</div>}
@@ -1128,7 +1214,10 @@ export function Conversation({
               ))}
             </div>
           )}
-          <div className={'turn ' + (mine ? 'you' : 'agent')} data-last={(last && !turns.length) || undefined}>
+          <div
+            className={'turn ' + (mine ? 'you' : 'agent')}
+            data-last={(last && !turns.length && i !== end) || undefined}
+          >
             {mine ? (
               <Face size={28} name={me?.display_name || 'You'} id={me?.id} org={org} />
             ) : (
@@ -1245,13 +1334,16 @@ export function Conversation({
                 ))}
               {!mine && (
                 <div className="acts" role="group" aria-label="What to do with this answer">
-                  {draft && (
+                  {drafting && (
                     <button
-                      title="Write a comment from what was said"
-                      onClick={(e) => act.current.draft?.(e.currentTarget, m)}
+                      title={`Write a ${drafting.document ? 'note' : 'comment'} from this answer, or from the part of it you select`}
+                      aria-expanded={drafted?.m.id === m.id}
+                      // A click takes the selection away before anybody hears of the click.
+                      onPointerDown={(e) => (marked.current = markedIn(e.currentTarget.closest('.turn')))}
+                      onClick={(e) => act.current.compose(e.currentTarget, m)}
                     >
                       <Pencil />
-                      <span>Draft comment</span>
+                      <span>{drafting.document ? 'Write a note' : 'Draft comment'}</span>
                     </button>
                   )}
                   {apart && (
@@ -1297,6 +1389,16 @@ export function Conversation({
                   </button>
                 </div>
               )}
+              {wrote.map((w) => (
+                <button
+                  key={w.id}
+                  className="text-btn came-out"
+                  onClick={() => act.current.drafting?.comment(w.id)?.go()}
+                >
+                  <PenLine />
+                  <span className="crop">{w.label}</span>
+                </button>
+              ))}
               {asks?.id === m.id && (
                 <Slip
                   asks={asks}
@@ -1312,6 +1414,9 @@ export function Conversation({
             </div>
           </div>
           {afterwards(m, i)}
+          {i === end && (
+            <Outcome text={talk!.conclusion!} at={talk!.concluded} edit={() => act.current.conclude(true)} />
+          )}
         </div>
       )
     })
@@ -1325,9 +1430,14 @@ export function Conversation({
     asks?.id,
     asks?.later,
     view?.session.iteration.id,
+    view?.session.revision,
     me?.id,
     !!write,
-    !!draft,
+    !!drafting,
+    drafted?.m.id,
+    talk?.wrote,
+    talk?.conclusion,
+    talk?.concluded,
   ])
 
   const { title, idea, icon: Sign } = thinking[mode]
@@ -1381,6 +1491,18 @@ export function Conversation({
               : 'Go on with the code as it is now'}
           </button>
         </div>
+      )}
+      {!!drafting?.pens.length && (
+        <PenStrips
+          pens={drafting.pens}
+          again={(pen) => {
+            dropPen(pen)
+            void beginPen(
+              { ...pen, commit: drafting.now },
+              { document: drafting.document, remote: !!view?.capabilities?.remote },
+            )
+          }}
+        />
       )}
       {turns.length > 0 && <small className="keep-reading">Keep reading. You’ll see when it’s answered.</small>}
       <AskBox
@@ -1491,6 +1613,12 @@ export function Conversation({
             label="Conversation"
             items={[
               { label: 'Rename', icon: Pencil, run: () => rename(true) },
+              {
+                label: talk.conclusion ? 'Change what came of it…' : 'Write down what came of it…',
+                icon: Flag,
+                disabled: !talk.answers,
+                run: () => conclude(true),
+              },
               {
                 label: talk.pinned ? 'Unpin' : 'Pin to the top',
                 icon: talk.pinned ? PinOff : Pin,
@@ -1627,6 +1755,35 @@ export function Conversation({
           </aside>
         )}
       </div>
+      {drafted && drafting && (
+        <DraftPanel
+          anchor={drafter}
+          close={() => draft(undefined)}
+          url={url}
+          targets={drafted.targets}
+          now={drafting.now}
+          version={drafting.version}
+          spoke={drafted.m.version}
+          point={drafted.point}
+          manner={drafting.manner}
+          document={drafting.document}
+          recheck={() => void recheck()}
+          begin={(wish) => {
+            draft(undefined)
+            drafting.begin({ ...wish, message: drafted.m.id }, talk?.name || talk?.question || place)
+          }}
+        />
+      )}
+      {concluding && (
+        <Conclude
+          url={url}
+          topic={topic}
+          value={talk?.conclusion ?? ''}
+          settled={!!talk?.settled}
+          close={() => conclude(false)}
+          save={(conclusion, settled) => arrange({ conclusion, settled })}
+        />
+      )}
       {deleting && (
         <Modal title="Delete this conversation?" close={() => confirm(false)}>
           <p>

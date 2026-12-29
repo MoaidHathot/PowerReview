@@ -96,6 +96,7 @@ public sealed partial class StudioDesk
             case "spelling": return Settings.Writing!.Spelling ? Spelling.Check(p.GetProperty("text").GetString() ?? "", Settings.Writing.Languages, _files.Words) : [];
             case "reword": return await RewordAsync(Url(), Id(), p, ct);
             case "continue": return await ContinueAsync(Url(), Id(), p, ct);
+            case "compose": return await ComposeAsync(Url(), Id(), p, ct);
             case "reword_stop":
                 try { if (_rewording.TryGetValue(Id(), out var rewording)) rewording.Cancel(); }
                 catch (ObjectDisposedException) { /* It has just arrived. */ }
@@ -239,6 +240,7 @@ public sealed partial class StudioDesk
             if (Flag(p, "approve") && action is "create" or "reply" or "edit" or "reaction" or "state" && !IsDocument(url))
                 try { _drafts.ApproveDraft(s.Id, id!); }
                 catch (SessionServiceException e) { waits = e.Message; } // Saved all the same.
+            if (action is "create" or "reply" or "edit" && id != null && p.Optional("conversation") is { Length: > 0 } topic) Link(url, topic, new(id, p.Optional("message")));
             return new { id, waits, view = View(url, false) };
         }
     }
