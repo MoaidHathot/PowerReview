@@ -35,7 +35,7 @@ import { Face } from './people'
 import { TalkList, Timer, type Questions, type Talk } from './questions'
 import { speakerOf } from './speakers'
 import { Empty, Modal } from './ui'
-import { ApproveToo, Habits } from './writing'
+import { ApproveToo, Habits, Reword, WritingBox, type WritingHandle } from './writing'
 
 type Message = {
   id: string
@@ -98,7 +98,8 @@ export function Assistant({
     [agent, agentSet] = useState(chat.role || ''),
     [preview, change] = useState<string>()
   const scroller = useRef<HTMLDivElement>(null),
-    box = useRef<HTMLTextAreaElement>(null),
+    prompt = useRef<HTMLDivElement>(null),
+    wording = useRef<WritingHandle>(null),
     switcher = useRef<HTMLButtonElement>(null)
   const [switching, show] = useState(false)
   const c = chat.comment
@@ -139,8 +140,11 @@ export function Assistant({
     },
     [url, topic, talk?.at, talk?.answers, talk?.error, talk?.state, talk?.started, talk?.waiting],
   )
+  /** What an AI that helps with the wording gets to know. */
+  const about = { file: c?.file ?? chat.anchor?.file, code: chat.anchor?.text?.slice(0, 3000) }
+  const startTyping = () => prompt.current?.querySelector('textarea')?.focus()
   useEffect(() => {
-    box.current?.focus()
+    startTyping()
     const read = () => questions.read(url, topic)
     read()
     window.addEventListener('focus', read)
@@ -436,7 +440,7 @@ export function Assistant({
                         ? 'Check the original concern against the replies and this version of the code. What is fixed, what remains, and what evidence supports that?'
                         : idea,
                     )
-                    box.current?.focus()
+                    startTyping()
                   }}
                 >
                   {idea}
@@ -579,17 +583,20 @@ export function Assistant({
           </small>
         )}
         {!!selected?.rules.length && <small>Rules · {selected.rules.join(' → ')}</small>}
-        <div className="prompt">
-          <textarea
-            ref={box}
+        <div className="prompt" ref={prompt}>
+          <WritingBox
+            label="Your question"
             rows={3}
+            people={false}
             placeholder={
               turns.length ? 'Ask the next question. It waits its turn.' : 'Ask anything about this review…'
             }
+            file={c?.file ?? chat.anchor?.file}
+            near={chat.anchor?.text}
             value={input}
-            onChange={(e) => type(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            change={type}
+            keys={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 void ask()
               }
@@ -612,7 +619,21 @@ export function Assistant({
       </div>
       {preview !== undefined ? (
         <Modal title="Review proposed wording" close={() => change(undefined)}>
-          <textarea rows={9} value={preview} onChange={(e) => change(e.target.value)} />
+          <div className="prompt">
+            <WritingBox
+              box={wording}
+              label="Comment text"
+              rows={7}
+              focus
+              file={c?.file ?? chat.anchor?.file}
+              near={chat.anchor?.text}
+              context={about}
+              value={preview}
+              change={change}
+            >
+              {(state) => <Reword {...state} box={wording} context={about} />}
+            </WritingBox>
+          </div>
           {c?.private && (
             <p className="warning">Based on private evidence. Keep this wording in your conversation.</p>
           )}

@@ -103,15 +103,13 @@ def main():
             assert [m['speaker'] for m in saved['messages']]==['You','PowerReviewer']*2 and not saved['responding'],saved
             # Stop reaches a hanging answer, and says so in our words instead of .NET's.
             (work/'block').touch();calls=(work/'calls.txt').read_text()
-            def tell(number,method,**params):
-                d.proc.stdin.write(json.dumps(dict(id=number,method=method,params=dict(params,url=url,topic='thread:12')))+'\n');d.proc.stdin.flush()
-            tell(-1,'chat',question='Check discussion until stopped')
+            asking=d.send('chat',url=url,topic='thread:12',question='Check discussion until stopped')
             deadline=time.monotonic()+20*PATIENCE
             while (work/'calls.txt').read_text()==calls:
                 assert time.monotonic()<deadline,'The agent did not start';time.sleep(.05)
-            tell(-2,'stop')
-            replies={r['id']:r for r in (json.loads(d.proc.stdout.readline()) for _ in range(2))}
-            assert replies[-1]['error']=='You stopped this answer.' and replies[-2]['data'],replies
+            assert d.request('stop',url=url,topic='thread:12')
+            try:d.receive(asking);assert False
+            except ValueError as e:assert str(e)=='You stopped this answer.',e
             (work/'block').unlink()
             opening['body']+=' more text'*5000
             path.write_text(json.dumps(s))

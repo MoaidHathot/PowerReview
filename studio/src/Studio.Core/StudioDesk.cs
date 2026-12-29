@@ -116,7 +116,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
         return new { _files.Workspace, settings = Settings, workspaces = ConfigLoader.Workspaces(Platform), _files.InboxView,
             tabs = _files.Read<OpenTab[]>("tabs", []),
             projects = Projects(), _files.ConfigPath, _files.OpenCodeFile, _files.Reviewer.DefaultProfile,
-            defaults = _files.Defaults, profiles, hasBindings = _files.Reviewer.Bindings is {Length:>0}, sources = personal.Connections, connectionWarning = personal.Warning, Version, Build };
+            spellingLanguages = Spelling.Languages, spellingActive = Spelling.Active(Settings.Writing?.Languages), defaults = _files.Defaults, profiles, hasBindings = _files.Reviewer.Bindings is {Length:>0}, sources = personal.Connections, connectionWarning = personal.Warning, Version, Build };
     }
 
     private async Task<object> InboxAsync(bool refresh, bool automatic, CancellationToken ct)
@@ -485,6 +485,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await StopQuestionsAsync();
+        await StopWritingAsync();
         await _queue.DisposeAsync();
         _pr.Dispose();
     }

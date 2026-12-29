@@ -338,6 +338,17 @@ const shortcuts: [string, [string, string][]][] = [
       ['Esc', 'Close the panel or composer'],
     ],
   ],
+  [
+    'While you write',
+    [
+      ['Tab', 'Take the suggested name, file or label'],
+      ['Ctrl+Space', 'Suggest something here'],
+      ['Ctrl+Shift+Space', 'Let the AI finish the sentence'],
+      ['Ctrl+.', 'Correct the typo here, or the next one'],
+      ['@', 'Mention someone'],
+      ['Ctrl+Enter', 'Save the comment'],
+    ],
+  ],
 ]
 export function Shortcuts({ close }: { close: () => void }) {
   return (

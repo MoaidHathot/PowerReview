@@ -117,18 +117,25 @@ public sealed class ReviewerHost : IAsyncDisposable
             _web = new(hosts, timeouts: services);
             providers.Add(_web);
         }
-        _copilot = new(profile.CopilotPath, profile.MaxToolTurns, profile.TempDirectory, services);
-        var runtimes = new Dictionary<string, IAgentRuntime> { ["copilot"] = _copilot };
-        foreach (var (name, argv) in profile.Processes ?? [])
-        {
-            if (argv.Length == 0) throw new ArgumentException("Agent processes require an executable.");
-            runtimes.Add(name, new ProcessRuntime(argv[0], argv[1..]));
-        }
+        (_copilot, var runtimes) = Runtimes(profile, services);
         var fingerprint = ConfigurationId(profile, interactiveAgent);
         var options = new HarnessOptions(profile.Reviewer ?? $"PowerReviewer/{request.Profile}", profile.Budget ?? new(),
             profile.Agents ?? [], fingerprint, profile.Retries, ImplicitBudget: profile.Budget == null);
         Harness = new(store, options, [new WithReferences(module, profile.References ?? [])], new VerifiedReview(profile.Strategy, legacyPlanning: legacyPlanning),
             runtimes, providers, Pr, hooks);
+    }
+
+    /// <summary>Copilot, and the programs a profile names as agents.</summary>
+    internal static (CopilotRuntime Copilot, Dictionary<string, IAgentRuntime> All) Runtimes(ReviewerProfile profile, ServiceTimeouts services)
+    {
+        var copilot = new CopilotRuntime(profile.CopilotPath, profile.MaxToolTurns, profile.TempDirectory, services);
+        var all = new Dictionary<string, IAgentRuntime> { ["copilot"] = copilot };
+        foreach (var (name, argv) in profile.Processes ?? [])
+        {
+            if (argv.Length == 0) throw new ArgumentException("Agent processes require an executable.");
+            all.Add(name, new ProcessRuntime(argv[0], argv[1..]));
+        }
+        return (copilot, all);
     }
 
     public async ValueTask DisposeAsync()

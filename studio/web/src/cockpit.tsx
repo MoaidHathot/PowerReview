@@ -130,6 +130,7 @@ import {
   type Sort,
 } from './triage'
 import { Empty, Loading, Modal } from './ui'
+import { learn } from './vocabulary'
 import { everyone, heard, picky, Voices, type Facets } from './voices'
 import { Habits } from './writing'
 
@@ -506,6 +507,7 @@ export default function Cockpit({
       broke('')
       api<Diff>('diff', { url, file, from, to })
         .then((d) => {
+          learn(url, d)
           if (current()) pair({ key: presentation.key, diff: d })
         })
         .catch((e) => {
@@ -527,7 +529,9 @@ export default function Cockpit({
   // An unsaved comment waits in its file. Leaving puts it away; coming back
   // opens it on the same lines, or on the whole file if those lines changed.
   function leave() {
-    if (!written(composing.current)) notebook.files.delete(composing.current.file)
+    const note = composing.current
+    // Undo may have put its text back in the meantime. Only an empty note goes, not what took its place.
+    if (!written(note) && notebook.files.get(note.file) === note) notebook.files.delete(note.file)
     select(undefined)
     compose(false)
   }
@@ -1479,6 +1483,9 @@ export default function Cockpit({
     }
     if (!current?.file) only(false)
   }
+  const note = composing.current,
+    desk = useRef({ file, resume, choose })
+  desk.current = { file, resume, choose }
   const composer = creating && (
     <Composer
       key={composing.current.id}
@@ -1495,6 +1502,14 @@ export default function Cockpit({
       close={() => {
         composing.current.text = undefined
         leave()
+      }}
+      restore={(text) => {
+        // Undo can come later, with another file open or another comment begun.
+        const { file, resume, choose } = desk.current,
+          begun = notebook.files.get(note.file)?.text?.trim()
+        notebook.files.set(note.file, { ...note, text: begun ? `${text}\n\n${begun}` : text })
+        if (note.file === file) resume(file)
+        else choose(note.file)
       }}
       local={doc}
     />
@@ -2263,11 +2278,13 @@ export default function Cockpit({
   const asking = tally(talks)
   const habits = useMemo(
     () => ({
+      url,
+      files: ((s.files || []) as { path: string }[]).map((f) => f.path),
       settings: setup.settings.writing,
       change: (writing: Partial<WritingSettings>) =>
         prefer({ writing: { ...setup.settings.writing, ...writing } }),
     }),
-    [setup],
+    [setup, s.files],
   )
   return (
     <Mentions.Provider value={directory}>

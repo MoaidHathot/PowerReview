@@ -155,6 +155,12 @@ public sealed class Program : Window
         core.NavigationStarting += (_, e) => e.Cancel = e.Uri != Origin + "/index.html";
         core.NewWindowRequested += (_, e) => { e.Handled = true; if (e.IsUserInitiated) OpenExternal(e.Uri); };
         core.DownloadStarting += (_, e) => e.Cancel = true;
+        // Paste in Studio's own menus. Only this page runs here, and it asks when somebody clicks.
+        core.PermissionRequested += (_, e) =>
+        {
+            if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead && e.IsUserInitiated && e.Uri.StartsWith(Origin + "/", StringComparison.Ordinal))
+                e.State = CoreWebView2PermissionState.Allow;
+        };
         core.WebMessageReceived += Receive;
         await core.AddScriptToExecuteOnDocumentCreatedAsync($"window.studioTheme={ReviewJson.Write(_desk.Theme)}");
         _web.Source = new Uri(Origin + "/index.html");

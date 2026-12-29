@@ -140,19 +140,39 @@ def fixture_agent():
 
 
 class Desk:
+    """Studio without its window. Requests can overlap, as they do in the window."""
     def __init__(self, env):
         self.proc = subprocess.Popen(['dotnet',str(DLL)],cwd=ROOT,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding='utf-8')
-        self.lock=threading.Lock()
-        self.counter=0
-    def request(self, method, **params):
-        with self.lock:
+        self.arrived=threading.Condition()
+        self.counter,self.replies,self.ended=0,{},False
+        threading.Thread(target=self._read,daemon=True).start()
+    def _read(self):
+        for line in self.proc.stdout:
+            reply=json.loads(line)
+            with self.arrived:
+                self.replies[reply['id']]=reply
+                self.arrived.notify_all()
+        with self.arrived:
+            self.ended=True
+            self.arrived.notify_all()
+    def send(self, method, **params):
+        with self.arrived:
             self.counter+=1
             self.proc.stdin.write(json.dumps(dict(id=self.counter,method=method,params=params))+'\n')
             self.proc.stdin.flush()
-            result=json.loads(self.proc.stdout.readline())
-            assert result['id']==self.counter
-            if 'error' in result: raise ValueError(result['error'])
-            return result['data']
+            return self.counter
+    def receive(self, ticket, wait=True):
+        """The answer to a request. Without waiting, None while there is none yet."""
+        with self.arrived:
+            while ticket not in self.replies:
+                if self.ended: raise RuntimeError('Studio ended without an answer.')
+                if not wait: return None
+                self.arrived.wait(1)
+            reply=self.replies.pop(ticket)
+        if 'error' in reply: raise ValueError(reply['error'])
+        return reply
+    def request(self, method, **params):
+        return self.receive(self.send(method,**params))['data']
     def close(self):
         self.proc.stdin.close(); self.proc.wait(timeout=20*PATIENCE)
 
@@ -230,6 +250,12 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
                 assert p['url'].startswith('https://dev.azure.com/example/')
                 remote.append((method,p))
                 data=desk.request('session',url=p['url']) if method=='vote' else {'submitted':len(p['ids']),'failed':0}
+            elif method=='~later':
+                reply=desk.receive(msg['params']['ticket'],wait=False)
+                if reply is None: return dict(later=msg['params']['ticket'])
+                data=reply['data']
+            # A model takes its time. The page has to stay usable meanwhile, and so does this test.
+            elif method in ['reword','continue','compose']: return dict(later=desk.send(method,**msg['params']))
             else: data=desk.request(method,**msg['params'])
             return dict(id=msg['id'],data=data)
         except ValueError as exc: return dict(id=msg['id'],error=str(exc))
@@ -242,10 +268,15 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
 
     with sync_playwright() as pw:
         engine=pw.chromium.launch(channel='msedge' if os.name=='nt' else None, headless=True)
-        page=engine.new_page(viewport=dict(width=1440,height=915))
+        # Like the window, which lets Studio's own menus paste.
+        page=engine.new_page(viewport=dict(width=1440,height=915),permissions=['clipboard-read','clipboard-write'])
         page.set_default_timeout(10000*PATIENCE)
         page.route('**/*',serve)
         page.expose_function('studioTest', call)
+        page.add_init_script("""const ask=window.studioTest
+            window.studioTest=async m=>{let r=await ask(m)
+              while(r?.later){await new Promise(f=>setTimeout(f,60));r=await ask({id:m.id,method:'~later',params:{ticket:r.later}})}
+              return r}""")
         errors=[]
         page.on('pageerror',lambda e:errors.append(str(e)))
         page.on('console',lambda m:print('Browser:',m.text[:320]) if m.type=='error' else None)

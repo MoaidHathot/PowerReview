@@ -1,0 +1,330 @@
+/* A box for writing. The layer under the text holds the same words in the same places, and carries the squiggles. */
+.writing {
+  position: relative;
+  min-width: 0;
+}
+.writing > :is(textarea, .under) {
+  padding: 1px;
+  font: 400 14px/1.45 var(--text);
+  letter-spacing: normal;
+  tab-size: 4;
+}
+.writing > textarea {
+  position: relative;
+  display: block;
+  width: 100%;
+  field-sizing: content;
+}
+.writing > .under {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  color: transparent;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+.under u {
+  text-decoration: underline wavy color-mix(in srgb, var(--no) 90%, transparent);
+  text-decoration-skip-ink: none;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.composer .writing > textarea {
+  min-height: 84px;
+  max-height: 38vh;
+}
+.comment .composer .writing > textarea {
+  min-height: 66px;
+}
+.writer {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+.writer[hidden] {
+  display: none;
+}
+/* How a sentence could go on. It isn't there before somebody takes it. */
+.ghost {
+  color: color-mix(in srgb, var(--ai) 45%, var(--mute));
+  font-style: normal;
+}
+.ghost kbd {
+  margin-left: 6px;
+  font-size: 10.5px;
+}
+.ghost.thinking {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: 5px;
+}
+.ghost.thinking b {
+  width: 4px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--ai);
+  animation: ponder 1.1s infinite;
+}
+.ghost.thinking b:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.ghost.thinking b:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes ponder {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+/* For screen readers only */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* What it offers, at the cursor */
+.offers {
+  display: grid;
+  width: min(330px, calc(100vw - 16px));
+  max-height: 262px;
+  padding: 4px;
+}
+.offers button {
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 5px;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+}
+.offers button b {
+  flex: 0 1 auto;
+  max-width: 72%;
+  font-weight: 600;
+}
+.offers :is([data-kind='name'], [data-kind='file']) b {
+  font: 500 12.5px/1.4 var(--mono);
+}
+.offers button small {
+  flex: 1;
+  text-align: right;
+}
+.offers button svg {
+  width: 14px;
+  height: 14px;
+  color: var(--mute);
+}
+.offers [aria-selected='true'] {
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+.offers .text-btn {
+  color: var(--soft);
+}
+.writing-menu b {
+  font-weight: 600;
+}
+
+/* What can be done with the text */
+.writing-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 26px;
+}
+.split-btn {
+  display: inline-flex;
+  margin-left: -6px;
+}
+.split-btn button + button {
+  padding-inline: 2px;
+}
+.split-btn button + button svg {
+  width: 13px;
+}
+.typos {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--soft);
+  font-size: 12.5px;
+}
+.typos::before {
+  content: '';
+  width: 15px;
+  height: 4px;
+  background: radial-gradient(circle at 50% 100%, transparent 1.6px, var(--no) 1.7px 2.5px, transparent 2.6px) 0
+    0 / 5px 4px;
+}
+.ways {
+  display: grid;
+  gap: 1px;
+  width: 292px;
+  padding: 5px;
+}
+.ways > button {
+  display: grid;
+  justify-content: start;
+  justify-items: start;
+  gap: 0;
+  width: 100%;
+  padding: 6px 9px;
+  color: var(--ink);
+  text-align: left;
+}
+.ways > button b {
+  font-weight: 600;
+}
+.ways form {
+  display: flex;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 7px 4px 3px;
+  border-top: 1px solid var(--line);
+}
+.ways form input {
+  flex: 1;
+}
+.ways hr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.ways kbd {
+  margin-left: 6px;
+  font-size: 11px;
+}
+
+/* Preferences → Writing */
+.languages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 18px;
+  margin: 0;
+  padding: 8px 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.languages legend {
+  padding: 0 5px;
+  color: var(--soft);
+  font-size: 12.5px;
+}
+.languages small {
+  width: 100%;
+}
+.taught {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+}
+.taught b {
+  margin-right: 4px;
+}
+.chip {
+  padding: 2px 9px;
+  border-color: var(--line);
+  border-radius: 12px;
+  background: var(--lift);
+  font-size: 12.5px;
+}
+
+/* A wording to compare with your own. The nub points at the text it is about. */
+.reworded {
+  position: relative;
+  display: grid;
+  gap: 7px;
+  padding: 8px 10px 9px;
+  border: 1px solid color-mix(in srgb, var(--ai) 42%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ai) 5%, var(--well));
+}
+.reworded::before {
+  content: '';
+  position: absolute;
+  top: -5px;
+  left: 14px;
+  width: 8px;
+  height: 8px;
+  border: 1px solid color-mix(in srgb, var(--ai) 42%, var(--line));
+  border-width: 1px 0 0 1px;
+  background: color-mix(in srgb, var(--ai) 5%, var(--well));
+  transform: rotate(45deg);
+}
+.reworded .byline {
+  gap: 7px;
+  font-size: 13px;
+}
+.reworded .byline > svg {
+  color: var(--ai);
+}
+.reworded .byline .icon {
+  padding: 3px;
+}
+.reworded .wording {
+  max-height: 32vh;
+  overflow: auto;
+  color: var(--ink);
+  font: 400 14px/1.5 var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.wording del {
+  color: var(--mute);
+  text-decoration-color: color-mix(in srgb, var(--no) 80%, transparent);
+}
+.wording ins {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ok) 20%, transparent);
+  text-decoration: none;
+}
+.wording del + ins {
+  margin-left: 2px;
+}
+.reworded > small {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.reworded > small svg {
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+}
+.reworded .footer {
+  justify-content: space-between;
+}
+
+/* Ask, and a proposed wording: the frame around the box is the field. */
+.prompt .writing > :is(textarea, .under) {
+  padding: 7px 9px;
+}
+.prompt .writing > textarea {
+  min-height: 74px;
+  max-height: 34vh;
+  resize: none;
+}
+.prompt:has(> button) .writing > :is(textarea, .under) {
+  padding-right: 46px;
+}
+.prompt .writing-tools,
+.prompt .reworded {
+  margin: 0 9px 7px;
+}

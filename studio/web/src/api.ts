@@ -115,6 +115,18 @@ export type SavedTab = { url: string; title: string; number?: number }
 export type WritingSettings = {
   /** What you save is approved, so it only waits for Submit review. */
   approve_on_save: boolean
+  spelling: boolean
+  /** Without any, Studio picks the language of Windows and one for each other writing system. */
+  languages?: string[] | null
+  /** Offer names from the code, files and labels while typing. */
+  completion: boolean
+  /** Ask the model how a sentence could go on whenever you pause. */
+  continuation: boolean
+  /** What you write often, by a short name. */
+  snippets?: Record<string, string> | null
+  /** The model that paraphrases and finishes sentences. Without one, the model of the review profile. */
+  model?: string | null
+  effort?: string | null
 }
 export type Settings = {
   writing: WritingSettings
@@ -187,6 +199,9 @@ export type Setup = {
   inbox_view: InboxView
   tabs?: SavedTab[]
   settings: Settings
+  /** What Windows can check spelling in here, and what is checked now. */
+  spelling_languages: string[]
+  spelling_active: string[]
   config_path: string
   open_code_file: string
   connection_warning?: string

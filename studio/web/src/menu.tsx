@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 
 export type Spot = { x: number; y: number }
@@ -12,6 +12,9 @@ type PanelProps = {
   role?: 'dialog' | 'menu'
 }
 
+/** An open dialog makes everything outside of it unreachable, so a panel for something in it has to be in it too. */
+const openDialog = () => Array.from(document.querySelectorAll('dialog[open]')).at(-1)
+
 /** A small panel next to the control that opened it. It stays inside the window,
  * closes on Escape or an outside click, and hands focus back. */
 export function Panel({
@@ -24,6 +27,7 @@ export function Panel({
   role = 'dialog',
 }: PanelProps) {
   const ref = useRef<HTMLDivElement>(null)
+  const [host] = useState(() => openDialog() ?? document.body)
   const latest = useRef(close)
   latest.current = close
   useLayoutEffect(() => {
@@ -57,7 +61,7 @@ export function Panel({
       if (!node.contains(target) && !owner?.contains(target)) latest.current()
     }
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return
+      if (e.key !== 'Escape' || !(openDialog() ?? document.body).contains(node)) return
       e.preventDefault()
       e.stopPropagation()
       latest.current()
@@ -90,7 +94,7 @@ export function Panel({
     >
       {children}
     </div>,
-    document.body,
+    host,
   )
 }
 

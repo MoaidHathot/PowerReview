@@ -36,12 +36,14 @@ import { tally, useQuestions, type Talk } from './questions'
 import { RunsPage, RunsTray, useRuns } from './runs'
 import { onWorkspace, Rail, railCounts, Shortcuts, TitleBar } from './shell'
 import { stateOf, type StateResult } from './status'
+import { TextMenu } from './text-menu'
 import { Empty, Loading, Toast } from './ui'
 import './theme.css'
 import './shell.css'
 import './inbox.css'
 import './review.css'
 import './forms.css'
+import './writing.css'
 import './questions.css'
 import './evidence.css'
 
@@ -818,6 +820,7 @@ function App() {
         />
       )}
       {leftovers > 0 && !dialog && <PathRepair count={leftovers} close={() => setLeftovers(0)} />}
+      <TextMenu />
       <Toast />
     </div>
   )

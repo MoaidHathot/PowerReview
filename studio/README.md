@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Preferences** show the running version. From a local checkout with the published 0.13.0 payload, close any previous Studio window and run:
+The title bar and **Preferences** show the running version. From a local checkout with the published 0.14.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.13.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.14.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -142,10 +142,21 @@ Studio checks saved citations against the pinned source when an older assessment
 - **Lift a comment off the panel** by dragging its grip or clicking **Float comment**. A line runs from the note to its place in the text. On a page with raw and rendered text it points into whichever half the note covers, and stays there while you scroll. A note leaves with its line when you scroll past it. A small numbered marker at the edge shows which way it went; click it to go back. To keep a note in view, pin it with **Keep in view**: its line then points to where the text is. A note you're writing in never disappears. **Return to panel** puts it back.
 - **Resize anything** by dragging the divider between two panes: files, code, comments, and raw and rendered text. The arrow keys move a focused divider. Double-click to reset it.
 - **Resume reading**: pane sizes, visibility, layout and file scope are workspace choices. Studio also remembers selected files, reader modes, scroll positions, discussion placements, minimized cards and reply expansion by review and comparison. Discuss and individual Agent runs have separate arrangements. Layout files contain identifiers and display settings, not comment bodies, and do not change the review revision.
-- **Write at the source**: click the gutter **+** or the line number for a whole-line draft. Selecting text puts **Comment** and **Ask** by the selection. In the source editor, **Ctrl+Enter** opens a draft on the selection or current line. In the composer it saves the draft. **Esc** cancels. **Note** creates a private document annotation. A comment you started stays with its file while you read something else, and a pen marks the file. It is only in memory until you save it as a draft, so closing Studio discards it.
+- **Write at the source**: click the gutter **+** or the line number for a whole-line draft. Selecting text puts **Comment** and **Ask** by the selection. In the source editor, **Ctrl+Enter** opens a draft on the selection or current line. In the composer it saves the draft. **Esc** cancels, and **Undo** in the message at the bottom brings your text back. **Note** creates a private document annotation. A comment you started stays with its file while you read something else, and a pen marks the file. It is only in memory until you save it as a draft, so closing Studio discards it.
 - **Copy code**: select it and press **Ctrl+C**, or click the copy button beside the selection. It works as long as the lines are highlighted, also while you write a comment or a question about them. The right mouse button offers the same for the selection, for any other line and for removed lines, and can copy the code together with its file and lines, or a link to it in Azure DevOps.
 - **Markdown**: in **Raw + rendered**, scroll either pane to drive the other. The mapping follows source locations through headings, tables and wrapped lines. **Rendered** and **Raw** can also be read independently.
 - **Your review**: check **Reviewed** in the viewer or use the checkbox beside a file. The file filter offers **Unreviewed** and **Changed since review**. When a reviewed file changes, open the comparison link in the banner to compare it to the version you checked. Return to the latest comparison before marking it again. Personal checkpoints and agent coverage are separate.
+
+### Writing a comment
+
+Nothing here changes your text by itself. You pick what you want, and **Ctrl+Z** takes it back.
+
+- **Typos** get a wavy line. Right-click one, or press **Ctrl+.**, for corrections. **Fix all** takes the best guess for each. The text doesn't leave this computer: Studio uses the dictionaries of Windows. It doesn't question code, paths, links, people or names that occur in the files you opened. **Add to your dictionary** teaches Studio a word; other programs don't learn it.
+- **Names** from the code and the files of the review are offered while you type, in backticks as soon as you take one. So are labels such as `nit:` at the start of a line, and your own snippets. **Tab** takes the suggestion, **Esc** hides it, and **Enter** still ends the line. `gba` finds `GetBlobsAsync`. **Ctrl+Space** asks for suggestions at any time.
+- **Paraphrase** lets an AI reword what you wrote. It keeps what you mean and how you say it, and shows each change next to your text until you choose **Use it**. The arrow beside it offers other ways: only fix mistakes, clearer, shorter, more diplomatic, more direct, or whatever you ask for. Select a part to reword only that. People, links and blocks of code stay as they are, and the model never sees people or links. If a question turned into a statement, a "not" or a "maybe" went missing or a number changed, Studio points it out.
+- **Finish my sentence** is behind the same arrow, or **Ctrl+Shift+Space**. The AI's idea appears in grey, and **Tab** takes it. **Preferences → Writing** can offer it whenever you pause. That is off by default, because each pause then asks your model.
+
+You can type on while the AI works. **Preferences → Writing** has the languages, your dictionary, snippets and the model for all this. Paraphrasing uses the model of your review profile at the model's own default reasoning unless you choose something else.
 
 ## Dismissing a PR
 
@@ -291,7 +302,12 @@ All `studio.json` fields can be set from **Preferences**. The **Startup & paths*
 - `discussion_seconds` (30–86400) and `metadata_seconds` (60–86400): independent open-PR intervals. Set either to 0 to disable it. Existing manual-only workspaces (`refresh_minutes: 0`) inherit 0 for both unless explicitly configured. Set all three intervals to 0 for fully manual refresh.
 - `comment_layout`: `sidebar`, `inline`, `floating` or `markers`. The older `mixed` means `sidebar`. `comment_sort`: `relevance`, `severity`, `place` or `newest`. `current_file_only`: `true` to start filtered to the current file. Choose defaults in **Startup & paths**. Saved workspace arrangements take precedence.
 - `continuous_changes`: `true` to start PR and Git comparisons in **All changes**. The default is `false` (**One file**).
-- `writing`: `{"approve_on_save": true}` approves your own comments, replies, likes and status changes as soon as you save them. The default is `false`. Nothing is sent to Azure before **Submit review** either way.
+- `writing`: help while you write a comment. All fields are optional.
+  - `approve_on_save`: `true` approves your own comments, replies, likes and status changes as soon as you save them. The default is `false`. Nothing is sent to Azure before **Submit review** either way.
+  - `spelling`: underline typos, `true` by default. `languages` lists what to check, such as `["en-US", "he-IL"]`. Without it, Studio takes the language of Windows, English, and one for each other writing system Windows has a dictionary for. A word is fine if one of them knows it.
+  - `completion`: offer names, files, labels and snippets while you type, `true` by default. `snippets` maps short names to texts: `{"tests": "Could you add a test for this?"}`.
+  - `continuation`: `true` asks the AI how a sentence could go on whenever you pause. The default is `false`.
+  - `model` and `effort`: what paraphrases and finishes sentences. Without them, it is the model of the review profile at its default reasoning.
 - `question_concurrency`: 1–8 questions answered at the same time, 3 by default. Questions in one conversation always follow each other.
 - `local_experiments`: `true` by default. Set to `false` to turn off [checks](#checks) and other local recipes for Studio reviews and Ask. The CLI reads `powerreviewer.json` independently.
 - `connections`: enabled research sources. Studio reads `mcp.servers` definitions from `PowerReview/connections.json` next to the other dotfiles, falling back to global `opencode/opencode.json` (or `.jsonc`). Explicit `open_code_config` or `POWERREVIEWER_OPENCODE_CONFIG` paths take precedence. OpenCode need not be installed or running. Studio supports `{env:NAME}` and does not load a PR checkout's connector configuration. A reviewer's `open_code_servers` can further limit the selection. `[]` disables imported tools.

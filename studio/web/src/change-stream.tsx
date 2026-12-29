@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { ChevronDown, ChevronRight, FileCode2, Maximize2, MessageSquare, RotateCw } from './icons'
 import { api, nameOf, pretty, type Diff } from './api'
 import type { StreamSize } from './editor'
+import { learn } from './vocabulary'
 
 type Change = { path: string; change_type: string; original_path?: string }
 type Result = { diff?: Diff; error?: string }
@@ -190,7 +191,12 @@ export function ChangeStream(props: Props) {
     explicit = useRef(false)
   const [near, update] = useState<Set<string>>(() => new Set([active]))
   const loader = useMemo(
-    () => new FileWindow((file) => api<Diff>('diff', { url, file, from, to })),
+    () =>
+      new FileWindow(async (file) => {
+        const diff = await api<Diff>('diff', { url, file, from, to })
+        learn(url, diff)
+        return diff
+      }),
     [url, from, to],
   )
   const paths = JSON.stringify(files.map((f) => f.path))

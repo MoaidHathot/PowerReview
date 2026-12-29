@@ -28,6 +28,14 @@ public static class ReviewJson
     public static string Write<T>(T value) => JsonSerializer.Serialize(value, Options);
     public static T Read<T>(string value) => JsonSerializer.Deserialize<T>(value, Options)
         ?? throw new JsonException($"Expected {typeof(T).Name}.");
+    /// <summary>What a model returned. Some put a fence around their JSON although they were asked not to.</summary>
+    public static T ReadReply<T>(string content)
+    {
+        var json = content.Trim();
+        if (json.StartsWith("```") && json.EndsWith("```") && json.IndexOf('\n') is int line && line >= 0 && line < json.Length - 3)
+            json = json[(line + 1)..^3].Trim();
+        return Read<T>(json);
+    }
     public static string Schema<T>() => Options.GetJsonSchemaAsNode(typeof(T)).ToJsonString();
     public static string Hash<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, Options)));
 

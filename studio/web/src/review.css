@@ -2167,16 +2167,6 @@ html[data-resizing] .editor-host {
   background: var(--bg);
   box-shadow: var(--press);
 }
-.composer textarea {
-  width: 100%;
-  min-height: 84px;
-  padding: 1px;
-  border: 0;
-  outline: 0;
-  background: none;
-  box-shadow: none;
-  font-size: 14px;
-}
 .mini-header {
   display: flex;
   align-items: center;
@@ -2203,22 +2193,6 @@ html[data-resizing] .editor-host {
 .approve-too {
   gap: 6px;
   font-size: 12.5px;
-}
-.mention-list {
-  min-height: 58px;
-  max-height: 170px;
-  overflow: auto;
-  border-block: 1px solid var(--line);
-}
-.mention-list button {
-  justify-content: flex-start;
-  width: 100%;
-  padding: 6px;
-  text-align: left;
-}
-.mention-list [aria-selected='true'] {
-  background: var(--hover);
-  color: var(--ink);
 }
 .ado-mention {
   color: var(--people);
@@ -2974,15 +2948,7 @@ html[data-resizing] .editor-host {
 .prompt:focus-within {
   border-color: var(--ink);
 }
-.prompt textarea {
-  display: block;
-  width: 100%;
-  padding-right: 46px;
-  outline: 0;
-  font-size: 14px;
-  resize: none;
-}
-.prompt button {
+.prompt > button {
   position: absolute;
   right: 6px;
   bottom: 6px;

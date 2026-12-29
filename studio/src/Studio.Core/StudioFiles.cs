@@ -25,7 +25,17 @@ public sealed record Preferences(string[] Projects, int Concurrency, int Refresh
 
 /// <summary>How Studio helps while somebody writes a comment.</summary>
 /// <param name="ApproveOnSave">What you save is ready to submit. Submitting stays a step of its own.</param>
-public sealed record Writing(bool ApproveOnSave = false);
+/// <param name="Languages">Languages to check, such as en-US. Without any, the language of Windows and one for each other writing system.</param>
+/// <param name="Completion">Offer names from the code, files and labels while typing.</param>
+/// <param name="Snippets">Short names for what you write often, each with its text.</param>
+/// <param name="Continuation">Ask the model how a sentence could go on whenever its writer pauses. Off, it only happens on request.</param>
+/// <param name="Model">The model that rewords and finishes sentences. Without one, the model of the review profile.</param>
+public sealed record Writing(bool ApproveOnSave = false, bool Spelling = true, string[]? Languages = null, bool Completion = true,
+    Dictionary<string, string>? Snippets = null, bool Continuation = false, string? Model = null, string? Effort = null)
+{
+    public Writing Validated() => Snippets is not { } snippets || snippets.Count <= 200 && snippets.All(s => s.Key.Trim() is { Length: > 0 and <= 40 } && s.Value is { Length: > 0 and <= 4000 }) ? this :
+        throw new ArgumentException("Give each snippet a name of up to 40 characters and a text of up to 4000.");
+}
 
 // Studio's inbox is a view over shared PowerReview discovery and saved sessions.
 // Keys include the project and organization (or the full Azure Server collection).
@@ -147,7 +157,7 @@ public sealed class StudioFiles
         if (questions is < 1 or > 8) throw new ArgumentException("Choose 1–8 questions to answer at once.");
         return value with { InboxRepositories = value.InboxRepositories ?? Defaults.InboxRepositories ?? new(),
             DiscussionSeconds = discussion, MetadataSeconds = metadata, QuestionConcurrency = questions, LocalExperiments = value.LocalExperiments ?? Defaults.LocalExperiments ?? true,
-            Writing = value.Writing ?? Defaults.Writing ?? new() };
+            Writing = (value.Writing ?? Defaults.Writing ?? new()).Validated() };
     }
 
     public Preferences Set(Preferences settings, Defaults? defaults = null)
@@ -236,6 +246,22 @@ public sealed class StudioFiles
             action(data);
             Write(key, data);
             return data;
+        }
+    }
+    private HashSet<string>? _words;
+    /// <summary>Words the user has taught Studio. Kept here, not in the dictionary that all programs on this computer share.</summary>
+    internal IReadOnlySet<string> Words { get { lock (_gate) return _words ??= new(Read<string[]>("words", []), StringComparer.OrdinalIgnoreCase); } }
+    internal string[] Teach(string[] add, string[] remove)
+    {
+        lock (_gate)
+        {
+            var words = new HashSet<string>(Words, StringComparer.OrdinalIgnoreCase);
+            words.UnionWith(add.Select(w => w.Trim()).Where(w => w.Length is > 1 and <= 80));
+            words.ExceptWith(remove);
+            if (words.Count > 5000) throw new ArgumentException("Your dictionary is full.");
+            string[] sorted = [.. words.Order(StringComparer.CurrentCultureIgnoreCase)];
+            if (add.Length + remove.Length > 0) { Write("words", sorted); _words = words; }
+            return sorted;
         }
     }
     internal Dictionary<string, Visit> Visits => Read<Dictionary<string, Visit>>("visits", []);

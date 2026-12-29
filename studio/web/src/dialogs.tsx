@@ -31,6 +31,7 @@ import {
 } from './api'
 import { Modal } from './ui'
 import { ModelPicker } from './model-picker'
+import { WritingPreferences } from './writing-preferences'
 import { RepositorySettings } from './inbox-repositories'
 import { layoutChoice, layouts, type LayoutChoice } from './layout'
 import { sorts, type Sort } from './triage'
@@ -756,6 +757,9 @@ export function SettingsDialog({
         <button className={page === 'settings' ? 'selected' : ''} onClick={() => changePage('settings')}>
           Workspace
         </button>
+        <button className={page === 'writing' ? 'selected' : ''} onClick={() => changePage('writing')}>
+          Writing
+        </button>
         <button
           className={page === 'repositories' ? 'selected' : ''}
           onClick={() => changePage('repositories')}
@@ -770,7 +774,13 @@ export function SettingsDialog({
         </button>
       </div>
       <div className="settings-body" key={page}>
-        {page === 'repositories' ? (
+        {page === 'writing' ? (
+          <WritingPreferences
+            setup={setup}
+            value={config.writing}
+            change={(writing) => set((v) => ({ ...v, writing: { ...v.writing, ...writing } }))}
+          />
+        ) : page === 'repositories' ? (
           <RepositorySettings
             repositories={repositories}
             projects={projects.length ? projects : setup.projects}
@@ -982,18 +992,6 @@ export function SettingsDialog({
               />
             </label>
             <small>Leave empty to discover using PowerReview profiles and saved sessions.</small>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={config.writing.approve_on_save}
-                onChange={(e) => edit({ writing: { ...config.writing, approve_on_save: e.target.checked } })}
-              />
-              Approve what I write as soon as I save it
-            </label>
-            <small>
-              Comments, replies, likes and status changes of your own then only wait for Submit review. The box
-              beside Save does the same while you write. What agents draft still waits for your approval.
-            </small>
             <label className="check">
               <input
                 type="checkbox"

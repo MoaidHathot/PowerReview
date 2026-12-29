@@ -225,10 +225,7 @@ public sealed class ReviewContext : IDisposable
                         var assignment = new AgentAssignment(id, role, settings, prompt, payload, schema, available) { Timeout = attemptLimit };
                         var answer = await runtime.ExecuteAsync(assignment, timeout.Token);
                         Emit("response", id, answer.InputTokens, answer.OutputTokens);
-                        var json = answer.Content.Trim();
-                        if (json.StartsWith("```") && json.EndsWith("```") && json.IndexOf('\n') is int line && line >= 0 && line < json.Length - 3)
-                            json = json[(line + 1)..^3].Trim();
-                        var value = ReviewJson.Read<T>(json);
+                        var value = ReviewJson.ReadReply<T>(answer.Content);
                         if (validate != null && !validate(value)) throw new JsonException("Invalid assignment result.");
                         if (inputOnly) Emit("recovered_without_tools", id);
                         return new AgentResult<T>(value, reads.Keys.Order().ToArray(), reads.Values.Any(v => v));

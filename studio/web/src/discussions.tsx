@@ -22,8 +22,7 @@ import {
   Sparkles,
   ThumbsUp,
 } from './icons'
-import { ago, external, pretty, type Anchor, type Comment, type Chat, type View } from './api'
-import { MentionInput } from './mentions'
+import { ago, external, notify, pretty, type Anchor, type Comment, type Chat, type View } from './api'
 import {
   AttentionRow,
   citationLabel,
@@ -42,7 +41,7 @@ import { useCard, type CardMemory } from './notebook'
 import { TalkStrip, type Talk } from './questions'
 import { gravityOf, speakerOf, writerOf, type Speaker } from './speakers'
 import type { LaterCheck } from './triage'
-import { ApproveToo, Habits } from './writing'
+import { ApproveToo, Habits, Reword, WritingBox, type WritingHandle } from './writing'
 
 export function commentsFor(view: View, positions?: any[], destination?: number): Comment[] {
   const s = view.session,
@@ -165,6 +164,8 @@ export function Composer({
   hint,
   focus = true,
   approved = false,
+  about,
+  restore,
 }: {
   hint?: string
   anchor?: Partial<Anchor>
@@ -182,7 +183,12 @@ export function Composer({
   focus?: boolean
   /** The draft being edited was approved already, and stays so. */
   approved?: boolean
+  /** The message a reply answers. */
+  about?: string
+  /** Bring back what was typed, after it was put away by mistake. */
+  restore?: (text: string) => void
 }) {
+  const box = useRef<WritingHandle>(null)
   const [own] = useState<CardMemory>({})
   const note = memory ?? own
   const remember = useCard(note)
@@ -192,6 +198,19 @@ export function Composer({
   const [busy, setBusy] = useState(false),
     [preview, see] = useState(false),
     [general, setGeneral] = useState(false)
+  /** What an AI that helps with the wording gets to know. */
+  const context = {
+    file: anchor?.file,
+    lines: anchor?.start ? lines(anchor as Anchor) : undefined,
+    code: anchor?.text?.slice(0, 3000),
+    answers: about?.slice(0, 2000),
+  }
+  function cancel() {
+    const typed = note.text
+    close()
+    if (restore && typed?.trim() && typed !== value)
+      notify('Your text was discarded', false, { label: 'Undo', run: () => restore(typed) })
+  }
   async function save() {
     if (!body.trim() || busy) return
     if (id && body === value && ready === approved) return close()
@@ -232,7 +251,13 @@ export function Composer({
                 ? 'Private note'
                 : 'New draft'}
         <span className="grow" />
-        <button className="text-btn" onClick={() => see(!preview)}>
+        <button
+          className="text-btn"
+          onClick={() => {
+            see(!preview)
+            if (preview) requestAnimationFrame(() => box.current?.focus())
+          }}
+        >
           {preview ? 'Write' : 'Preview'}
         </button>
       </div>
@@ -243,17 +268,30 @@ export function Composer({
           General comment · no file
         </label>
       )}
-      {preview ? (
-        <Markdown source={body} discussion />
-      ) : (
-        <MentionInput
+      {preview && <Markdown source={body} discussion />}
+      {/* It stays behind the preview: Ctrl+Z still works afterwards, and so does a wording that is on its way. */}
+      <div className="writer" hidden={preview}>
+        <WritingBox
+          box={box}
+          label="Comment text"
+          placeholder={local ? 'Leave a note…   Markdown supported' : 'Write a comment…   @ to mention someone'}
           value={body}
-          save={save}
-          close={close}
           focus={focus}
+          file={anchor?.file}
+          near={anchor?.text}
+          context={context}
           change={(text) => remember({ text })}
-        />
-      )}
+          keys={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault()
+              void save()
+            }
+            if (e.key === 'Escape') cancel()
+          }}
+        >
+          {(state) => <Reword {...state} box={box} context={context} />}
+        </WritingBox>
+      </div>
       <div className="footer">
         {!local && (
           <ApproveToo
@@ -266,7 +304,7 @@ export function Composer({
           />
         )}
         <span className="acts">
-          <button onClick={close}>Cancel</button>
+          <button onClick={cancel}>Cancel</button>
           <button className="primary" disabled={!body.trim() || busy} onClick={save}>
             {local ? 'Save note' : ready ? 'Save & approve' : id ? 'Save edit' : 'Save draft'}
           </button>
@@ -523,7 +561,14 @@ export function Card({
       </button>
     )
   }
-  const composer = { memory, write: a.write, focus: !memory.seat || memory.seat === seat }
+  const composer = {
+    memory,
+    write: a.write,
+    focus: !memory.seat || memory.seat === seat,
+    // What was begun since stays open, and gets the old text in front of it.
+    restore: (text: string) =>
+      remember(memory.text?.trim() ? { text: `${text}\n\n${memory.text}` } : { mode, seat, text }),
+  }
   // A comment shown in its file, or in a review of a single file, needs no name for it.
   const named = !inline && (a.view.session.files.length > 1 || !placed)
   return (
@@ -881,7 +926,7 @@ export function Card({
                     Ask about reply {answers(`${c.id}:${m.id}`)}
                   </button>
                   {mode === 'reply:' + m.id && (
-                    <Composer {...composer} thread={d.id} parent={m.id} close={() => set('')} />
+                    <Composer {...composer} thread={d.id} parent={m.id} about={m.body} close={() => set('')} />
                   )}
                 </section>
               )
@@ -955,7 +1000,9 @@ export function Card({
               close={() => set('')}
             />
           )}
-          {mode === 'reply' && <Composer {...composer} thread={d.id} close={() => set('')} />}
+          {mode === 'reply' && (
+            <Composer {...composer} thread={d.id} about={messages.at(-1)?.body} close={() => set('')} />
+          )}
           <div className="comment-actions">
             {draft && !local && (
               <button

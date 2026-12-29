@@ -93,6 +93,14 @@ public sealed partial class StudioDesk
                 ? Reviews.MarkFileReviewed(Url(), p.Required("file"), p.Optional("comparison"))
                 : Reviews.UnmarkFileReviewed(Url(), p.Required("file"), p.Optional("comparison"));
             case "draft": return MutateDraft(Url(), p);
+            case "spelling": return Settings.Writing!.Spelling ? Spelling.Check(p.GetProperty("text").GetString() ?? "", Settings.Writing.Languages, _files.Words) : [];
+            case "reword": return await RewordAsync(Url(), Id(), p, ct);
+            case "continue": return await ContinueAsync(Url(), Id(), p, ct);
+            case "reword_stop":
+                try { if (_rewording.TryGetValue(Id(), out var rewording)) rewording.Cancel(); }
+                catch (ObjectDisposedException) { /* It has just arrived. */ }
+                return true;
+            case "words": return _files.Teach(p.TryGetProperty("add", out _) ? Value<string[]>(p, "add") : [], p.TryGetProperty("remove", out _) ? Value<string[]>(p, "remove") : []);
             case "preview": RequirePublicationTarget(Url()); return Reviews.PreviewSubmit(Url());
             case "submit":
                 RequirePublicationTarget(Url());
