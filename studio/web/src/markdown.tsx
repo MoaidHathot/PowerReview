@@ -7,6 +7,8 @@ import { registerPane } from './surfaces'
 import { ArrowLeft, X } from './icons'
 import { leap, leapBack, openPage } from './trail'
 import { addressable, fileAt, Files, isVideo, loadFile, nameAt } from './files'
+import { ChangeNav, usualKinds, type TrackedView } from './change-nav'
+import { reveal, trackChanges } from './tracked'
 import DOMPurify from 'dompurify'
 import { api, external, useLoad, type Anchor, type Comment } from './api'
 import {
@@ -69,7 +71,9 @@ function anchorAt(root: HTMLElement, source: string, node: Node, index: number, 
   const el = (node.nodeType === 3 ? node.parentElement : (node as HTMLElement))?.closest<HTMLElement>(
     '[data-pr-start]',
   )
-  if (!el || !root.contains(el)) return null
+  // What was removed is no part of this version.
+  if (!el || !root.contains(el) || (node instanceof Element ? node : node.parentElement)?.closest('.gone'))
+    return null
   if (node.nodeType === Node.TEXT_NODE) {
     const r = document.createRange()
     r.selectNodeContents(el)
@@ -79,6 +83,17 @@ function anchorAt(root: HTMLElement, source: string, node: Node, index: number, 
   const next = node.childNodes[end ? index - 1 : index] as HTMLElement | undefined
   const mark = next?.dataset?.prStart ? next : el
   return Number(end ? mark.dataset.prEnd : mark.dataset.prStart)
+}
+/** The text node with a letter, and its place there. Marks split the words of a passage into several nodes. */
+function letterAt(root: Node, at: number, end = false): [Node, number] | undefined {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let last: Text | undefined
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (end ? at <= node.length : at < node.length) return [node, at]
+    at -= node.length
+    last = node
+  }
+  return last && [last, last.length]
 }
 type Props = {
   suggestion?: Suggestion
@@ -99,13 +114,35 @@ type Props = {
   onHover?: (ids: string[]) => void
   hovered?: string[]
   threads?: InlineThread[]
+  /** The version it is compared with. Its differences are shown where they are. */
+  before?: Before
 }
-function PaperThread({ box, last, thread }: { box: HTMLElement; last: number; thread: InlineThread }) {
+export type Before = {
+  source: string
+  version: string
+  file: string
+  label: string
+  view: TrackedView
+  look: (view: TrackedView) => void
+  at: (lines?: [number, number]) => void
+}
+function PaperThread({
+  box,
+  html,
+  last,
+  thread,
+}: {
+  box: HTMLElement
+  html: string
+  last: number
+  thread: InlineThread
+}) {
   const [host] = useState(() => document.createElement('div'))
   useLayoutEffect(() => {
     let block: HTMLElement | null = null
     for (const candidate of box.querySelectorAll<HTMLElement>('[data-pr-start]')) {
       if (Number(candidate.dataset.prStart) > last) continue
+      if (candidate.closest('.gone')) continue
       const parent = candidate.closest<HTMLElement>('table, pre, li, p, h1, h2, h3, h4, h5, h6, blockquote')
       if (parent) block = parent
     }
@@ -125,6 +162,7 @@ function PaperThread({ box, last, thread }: { box: HTMLElement; last: number; th
         block = block.nextElementSibling
       block.after(host)
     }
+    reveal(host.parentElement)
     const frame = thread.reveal
       ? requestAnimationFrame(() => {
           const scroller = box.closest<HTMLElement>('.preview-pane')!
@@ -139,7 +177,7 @@ function PaperThread({ box, last, thread }: { box: HTMLElement; last: number; th
       cancelAnimationFrame(frame)
       host.remove()
     }
-  }, [box, last, thread.id, thread.line, host])
+  }, [box, html, last, thread.id, thread.line, host])
   return createPortal(<InlineBody thread={thread} />, host)
 }
 export function Markdown({
@@ -160,6 +198,7 @@ export function Markdown({
   onCreate,
   threads,
   selection,
+  before,
 }: Props) {
   const root = useRef<HTMLDivElement>(null),
     /** The words of each comment's passage, as far as its first rows need them. */
@@ -169,7 +208,10 @@ export function Markdown({
   const people = discussion && source.includes('@') ? directory?.people : undefined
   const starts = useMemo(() => lineStarts(source), [source])
   const [plus, setPlus] = useState<{ line: number; top: number }>()
-  const { value: html, error } = useLoad(async () => {
+  const shown = (before?.view.show ?? usualKinds).join(),
+    only = !!before?.view.only,
+    remark = !!onCreate
+  const prepare = async (source: string, version?: string, file = '') => {
     const text = discussion ? addressable(source.replace(/@<([\da-f-]{36})>/gi, '@&lt;$1&gt;')) : source
     const fragment = DOMPurify.sanitize(await api<string>('markdown', { text, discussion }), {
       ...(discussion
@@ -243,7 +285,8 @@ export function Markdown({
       FORBID_ATTR: ['style', 'srcset', 'target'],
       RETURN_DOM_FRAGMENT: true,
     })
-    if (!fragment) return ''
+    const box = document.createElement('div')
+    if (!fragment) return box
     // Markdig marks a diagram for Mermaid's own script, which isn't here. As code it keeps its text, and Snippets draws it.
     for (const el of fragment.querySelectorAll<HTMLElement>('div.mermaid, pre.mermaid')) {
       const pre = document.createElement('pre'),
@@ -303,10 +346,40 @@ export function Markdown({
         }
       }),
     )
-    const box = document.createElement('div')
     box.append(fragment)
+    return box
+  }
+  const { value: next, error } = useLoad(async () => {
+    const [box, old] = await Promise.all([
+      prepare(source, version, file),
+      before && prepare(before.source, before.version, before.file),
+    ])
+    if (old)
+      trackChanges(old, box, {
+        before: before!.source,
+        after: source,
+        show: new Set(shown.split(',') as any),
+        only,
+        comment: remark,
+      })
     return box.innerHTML
-  }, [source, url, version, file, discussion, people])
+  }, [
+    source,
+    url,
+    version,
+    file,
+    discussion,
+    people,
+    before?.source,
+    before?.version,
+    before?.file,
+    before && `${shown}|${only}|${remark}`,
+  ])
+  // The same text with other marks takes a moment. Until then the page stays as it is, and so does the reader.
+  const last = useRef<{ source: string; file: string; html: string }>(undefined)
+  if (next != null) last.current = { source, file, html: next }
+  const html =
+    next ?? (last.current?.source === source && last.current.file === file ? last.current.html : undefined)
   // Replacing the rendered tree on every cursor/hover change invalidates the
   // browser selection, highlight ranges, scroll anchors and open inline replies.
   const markup = useMemo(() => ({ __html: html || '' }), [html])
@@ -450,17 +523,23 @@ export function Markdown({
           if (el.tagName === 'IMG') r.selectNode(el)
           else r.selectNodeContents(el)
           const content = el.tagName === 'PRE' ? el.querySelector('code') || el : el
-          if (content.firstChild?.nodeType === 3 && content.childNodes.length === 1) {
-            const len = content.firstChild.textContent?.length || 0
-            r.setStart(content.firstChild, Math.min(len, Math.max(0, from - start)))
-            r.setEnd(content.firstChild, Math.min(len, Math.max(0, to - start)))
+          if (el.tagName !== 'IMG') {
+            const len = content.textContent?.length || 0,
+              a = letterAt(content, Math.min(len, Math.max(0, from - start))),
+              b = letterAt(content, Math.min(len, Math.max(0, to - start)), true)
+            if (a && b) {
+              r.setStart(...a)
+              r.setEnd(...b)
+            }
           }
           ranges.push(r)
           const passage = c.id ? (passages.current.get(c.id) ?? []) : []
           if (c.id && passage.length < 24) passages.current.set(c.id, [...passage, r])
           if (first && 'kind' in c) {
+            // Folded away, its number waits beside the fold.
+            const shut = el.closest<HTMLDetailsElement>('details:not([open])')
             const top = Math.round(
-              r.getBoundingClientRect().top - box.parentElement!.getBoundingClientRect().top,
+              (shut ?? r).getBoundingClientRect().top - box.parentElement!.getBoundingClientRect().top,
             )
             pin(top, c)
             first = false
@@ -497,6 +576,11 @@ export function Markdown({
     if (!focus || !html || !onJump) return
     const el = root.current?.parentElement?.querySelector<HTMLElement>(`.paper-pin.${traceClass(focus.id)}`)
     if (!el) return
+    if (focus.start) {
+      const at = offset(source, starts, focus.start, focus.col_start || 1)
+      for (const part of root.current!.querySelectorAll<HTMLElement>('.still [data-pr-start]'))
+        if (Number(part.dataset.prStart) <= at && at < Number(part.dataset.prEnd)) reveal(part)
+    }
     el.scrollIntoView({ block: 'center' })
     onJump()
   }, [focus?.id, html, ticks, onJump])
@@ -550,7 +634,22 @@ export function Markdown({
           onKeyUp={select}
           onClick={(e) => {
             const target = e.target as HTMLElement,
-              link = target.closest('a'),
+              old = target.closest<HTMLElement>('.gone-comment')?.dataset.old
+            if (old && before) {
+              const [start, end] = old.split('-').map(Number)
+              return onCreate?.({
+                file,
+                side: 'left',
+                start,
+                end,
+                text: before.source
+                  .split('\n')
+                  .slice(start - 1, end)
+                  .join('\n'),
+                origin: 'source',
+              })
+            }
+            const link = target.closest('a'),
               shown = target.closest<HTMLElement>('[data-file]')
             if (shown && look && (!link || isVideo(nameAt(shown.dataset.file!)))) {
               e.preventDefault()
@@ -569,6 +668,7 @@ export function Markdown({
                   leap()
                   setJumps((n) => n + 1)
                 }
+                reveal(target)
                 target.scrollIntoView()
               } else if (/^https?:/i.test(link.getAttribute('href') || '')) external(link.href)
               return
@@ -585,6 +685,7 @@ export function Markdown({
             <PaperThread
               key={thread.id}
               thread={thread}
+              html={html}
               last={offset(source, starts, thread.line)}
               box={root.current!}
             />
@@ -632,6 +733,16 @@ export function Markdown({
         ))}
         {error && <p className="warning">{error}</p>}
       </div>
+      {before && html != null && (
+        <ChangeNav
+          root={root}
+          html={html}
+          label={before.label}
+          view={before.view}
+          look={before.look}
+          at={before.at}
+        />
+      )}
       {jumps > 0 && (
         <div className="jumped-here" role="group" aria-label="After following a link">
           <button title="Back · Alt+Left, or the back button of your mouse" onClick={leapBack}>

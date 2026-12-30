@@ -86,3 +86,13 @@ A real pull request with one document, 36 discussions and 41 open drafts showed 
 - **A click selects nothing.** Rendered text used to select the block under the pointer, which put the toolbar on screen at every click.
 - **Links are steps.** `trail.ts` puts jumps inside a page into the window's one history. The page only says where it was and goes where it is told, so Back works in the same order as everywhere else.
 - **Files wait with their draft.** The text has `attachment:<hash>/<name>`. The core sends the files right before the comment and replaces the references in what it posts. Names on Azure contain the hash: the same file isn't sent twice, and two screenshots called `image.png` don't collide. For reading, Studio takes only the pull request and the file name from an address and builds its own request, so a comment can't make it call anything else.
+
+## Changes in rendered text (0.18.0)
+
+A design document is read, not executed. Its reader wants to know which statements changed, and a source diff answers a different question. In the document this was made for, a step from one version to the next had 37 changed regions in its source, mostly long lines with a few new words.
+
+- **Structure first, words second.** `tracked.ts` renders both versions and compares their blocks: equal ones by what a reader would see of them, then the rest by how many words they share. Only pairs are compared word by word. Source positions would have been simpler, but then every rewrapped paragraph would be a change.
+- **Marks never change the text.** New words are wrapped. Removed words are empty elements that draw their text with CSS. So selections, comment positions, search and copying work as they do without marks. The tests check this on hundreds of random edits, and that the older text can be read back from the marks.
+- **What was removed is not part of this version.** Comments can't attach to it there. A comment on removed lines goes to the old side of the comparison, with the old line numbers.
+- **Single words that survive between two rewritten passages are not kept.** They are coincidence, and a text full of them can't be read.
+- **It is a layer, not a mode.** It belongs to the document and not to the comparison, so it stays when somebody goes from one pair of versions to another.

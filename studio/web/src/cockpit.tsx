@@ -43,6 +43,7 @@ import {
   TriangleAlert,
   WrapText,
   X,
+  GitCompare,
 } from './icons'
 import {
   api,
@@ -314,8 +315,13 @@ export default function Cockpit({
     left = lone ? !!panes.single : (panes.left ?? true),
     fileOnly = !lone && !!panes.fileOnly
   const { width, treeWidth, right = true, sort = 'relevance' } = panes
+  /** A document that shows its changes looks the same whichever versions are compared. */
+  const pageMode = (path: string): Mode => {
+    const { tracked, mode } = presentation.pageOf(path)
+    return (tracked && mode) || 'both'
+  }
   const {
-    mode = continuous ? 'split' : isMarkdown(file) ? 'both' : initial.document ? 'code' : 'split',
+    mode = continuous ? 'split' : isMarkdown(file) ? pageMode(file) : initial.document ? 'code' : 'split',
     wrap = !continuous && (isMarkdown(file) || initial.document),
     hidden = continuous,
   } = reader
@@ -1360,7 +1366,7 @@ export default function Cockpit({
   revisiting.current = (wanted) => {
     const path = paths.resolve(wanted)
     if (!path || continuous) return giveUp()
-    const shown = presentation.readerOf(path).mode ?? (isMarkdown(path) ? 'both' : undefined)
+    const shown = presentation.readerOf(path).mode ?? (isMarkdown(path) ? pageMode(path) : undefined)
     if (shown !== 'both' && shown !== 'preview') updateReader({ mode: 'both' }, path)
     choose(path)
   }
@@ -1949,6 +1955,11 @@ export default function Cockpit({
       <Asking talks={talks} open={converse} name={nameTalk} refresh={questions.refresh} agents={setup.agents} />
     </div>
   )
+  const page = presentation.pageOf(file),
+    paged = isMarkdown(file) && !doc && !continuous && ['preview', 'both'].includes(mode),
+    tracking = paged && !!page.tracked,
+    comparedBase = from ? `v${from}` : local ? 'Before' : 'Base',
+    shownVersion = Number(to || s.iteration.id) || 0
   function renderEditor(value: Diff, measure?: (size: StreamSize) => void) {
     const reading = value.path === file
     return (
@@ -1963,6 +1974,15 @@ export default function Cockpit({
         mode={mode}
         split={panes.split}
         onSplit={(split) => options({ split })}
+        tracked={
+          tracking && reading
+            ? {
+                label: local ? 'before → now' : `${comparedBase} → v${shownVersion}`,
+                view: page.view ?? {},
+                look: (view) => presentation.updatePage(file, { view }),
+              }
+            : undefined
+        }
         comments={marksIn(value)}
         selection={reading ? selection : undefined}
         onSelect={(anchor) => {
@@ -2655,7 +2675,7 @@ export default function Cockpit({
     const path = paths.resolve(to.file) ?? file,
       reading = continuous
         ? mode
-        : (presentation.readerOf(path).mode ?? (isMarkdown(path) ? 'both' : doc ? 'code' : 'split'))
+        : (presentation.readerOf(path).mode ?? (isMarkdown(path) ? pageMode(path) : doc ? 'code' : 'split'))
     const at = to.kind === 'lines' &&
       to.anchor && {
         ...to.anchor,
@@ -2965,6 +2985,8 @@ export default function Cockpit({
                                 if (!creating) select(undefined)
                                 showInline(undefined)
                                 updateReader({ mode: k })
+                                if (md && ['preview', 'both'].includes(k))
+                                  presentation.updatePage(file, { mode: k })
                               }}
                             >
                               <Icon />
@@ -2973,6 +2995,26 @@ export default function Cockpit({
                           )
                         })}
                     </div>
+                    {paged && (
+                      <button
+                        className="toggle changes-toggle"
+                        aria-pressed={tracking}
+                        title={
+                          tracking
+                            ? 'Show only the text'
+                            : 'Show in the text what changed between the two versions'
+                        }
+                        onClick={() =>
+                          presentation.updatePage(file, {
+                            tracked: !tracking,
+                            mode: mode as 'preview' | 'both',
+                          })
+                        }
+                      >
+                        <GitCompare />
+                        <b>Changes</b>
+                      </button>
+                    )}
                     <div className="button-group">
                       {['split', 'inline'].includes(mode) && (
                         <button
@@ -3028,6 +3070,19 @@ export default function Cockpit({
                       <button className="text-btn" onClick={() => showVersions(undefined, undefined)}>
                         Return to latest
                       </button>
+                    </div>
+                  )}
+                  {tracking && diff?.left.missing && !diff.right.missing && (
+                    <div className="history-strip" role="status">
+                      <GitCompare />
+                      {local
+                        ? 'This file is new, so all of it is an addition.'
+                        : `This file isn’t in ${from ? `v${from}` : 'the base'}, so all of it is an addition.`}
+                      {!local && shownVersion > (from ?? 0) + 1 && (
+                        <button className="text-btn" onClick={() => showVersions(shownVersion - 1, to)}>
+                          Compare v{shownVersion - 1} → v{shownVersion}
+                        </button>
+                      )}
                     </div>
                   )}
                   <div className="editor-host">

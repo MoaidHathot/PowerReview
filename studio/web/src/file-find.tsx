@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, CaseSensitive, X } from './icons'
+import { reveal } from './tracked'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 
 export function centerStreamLine(pane: editor.ICodeEditor, line: number) {
@@ -49,7 +50,7 @@ function renderedMatches(paper: HTMLElement, text: string, sensitive: boolean) {
   while (walker.nextNode()) {
     const node = walker.currentNode as Text,
       el = node.parentElement!
-    if (el.closest('.inline-thread, .snippet-head') || !node.length) continue
+    if (el.closest('.inline-thread, .snippet-head, .gone, .still > summary') || !node.length) continue
     const block = el.closest('p,li,td,th,h1,h2,h3,h4,h5,h6,pre,blockquote') || el
     if (!blocks.has(block)) blocks.set(block, [])
     blocks.get(block)!.push(node)
@@ -136,6 +137,7 @@ export function FileFind({
       if (matches[index]) css.set('file-current', new H(matches[index]))
     }
     if (matches[index]) {
+      reveal(matches[index].startContainer)
       const rect = matches[index].getBoundingClientRect()
       paper.scrollTop += rect.top - paper.getBoundingClientRect().top - paper.clientHeight * 0.4
     }

@@ -46,6 +46,7 @@ import { selecting, withLineEnds } from './clipboard'
 import { useReadingPosition } from './reading-position'
 import { FileFind, centerStreamLine } from './file-find'
 import type { BookmarkPosition } from './layout'
+import type { TrackedView } from './change-nav'
 import type { Spot } from './menu'
 import { languageOf, showDiff } from './snippets'
 import { Separator } from './split'
@@ -93,6 +94,8 @@ type Props = {
   /** Share of the width given to raw text beside its rendered page. */
   split?: number | null
   onSplit?: (share?: number) => void
+  /** Show in rendered text what changed. Only documents have one, and only if there is something to compare with. */
+  tracked?: { label: string; view: TrackedView; look: (view: TrackedView) => void }
 }
 const text = (s: string | null) => (s || '').replace(/\r\n?/g, '\n')
 
@@ -123,6 +126,7 @@ export function Editor({
   hidden,
   split: share,
   onSplit,
+  tracked,
 }: Props) {
   // A cleared size is saved as null, so a default parameter isn't enough.
   const split = share ?? 0.5
@@ -135,7 +139,8 @@ export function Editor({
     latest = useRef({ comments, onMarker, onSelect, onCreate, onCopied, onHover, selection }),
     location = useRef<Locate>(() => undefined)
   latest.current = { comments, onMarker, onSelect, onCreate, onCopied, onHover, selection }
-  const combined = mode === 'split' || mode === 'inline',
+  const comparing = !!tracked && !diff.left.missing && (mode === 'both' || mode === 'preview')
+  const combined = mode === 'split' || mode === 'inline' || (mode === 'both' && comparing),
     code = mode !== 'preview'
   const [epoch, refresh] = useState(0)
   const [aligned, align] = useState<Diff>()
@@ -204,6 +209,7 @@ export function Editor({
   }, [selection])
   const source = useMemo(() => text(diff.right.text), [diff.right.text])
   const originalSource = useMemo(() => text(diff.left.text), [diff.left.text])
+  const [traced, trace] = useState<[number, number]>()
   const raw = code ? (edit.current.right ?? edit.current.left) : undefined
   useReadingPosition(
     diff.right.missing && !combined ? originalSource : source,
@@ -288,7 +294,7 @@ export function Editor({
         useInlineViewWhenSpaceIsLimited: false,
         renderOverviewRuler: false,
         diffWordWrap: wrap ? 'on' : 'off',
-        hideUnchangedRegions: { enabled: hidden, contextLineCount: 4 },
+        hideUnchangedRegions: { enabled: hidden && mode !== 'both', contextLineCount: 4 },
       })
       dispose = showDiff(d, left, right)
       comparison = d
@@ -648,6 +654,19 @@ export function Editor({
     ])
     return () => highlighted.clear()
   }, [selection, epoch, mode])
+  // The change being looked at in the rendered text, in its source.
+  useEffect(() => {
+    const pane = traced && edit.current.right,
+      model = pane?.getModel()
+    if (!pane || !model || traced[0] > model.getLineCount()) return
+    const lines = pane.createDecorationsCollection([
+      {
+        range: new monaco.Range(traced[0], 1, Math.min(traced[1], model.getLineCount()), 1),
+        options: { isWholeLine: true, linesDecorationsClassName: 'change-trace', className: 'change-traced' },
+      },
+    ])
+    return () => lines.clear()
+  }, [traced, epoch])
   if (diff.right.binary || diff.left.binary) return <div className="empty">Binary file · No text preview</div>
   /** What the right mouse button is about: the selection under it, or else its line. */
   function under(node: Element, { x, y }: Spot): Anchor | undefined {
@@ -668,7 +687,7 @@ export function Editor({
               c.modifiedStartLineNumber - (c.modifiedEndLineNumber ? 1 : 0) === after,
           ),
         old = edit.current.left?.getModel()
-      if (mode !== 'inline' || !gone || !old) return
+      if (!['inline', 'both'].includes(mode) || !gone || !old) return
       const [a, b] = [gone.originalStartLineNumber, gone.originalEndLineNumber]
       return passage(diff.path, 'left', edit.current.left, new monaco.Range(a, 1, b, old.getLineMaxColumn(b)))
     }
@@ -740,6 +759,17 @@ export function Editor({
           file={diff.path}
           source={source}
           onReady={setPaper}
+          before={
+            comparing
+              ? {
+                  source: originalSource,
+                  version: diff.left.revision,
+                  file: diff.left.path,
+                  at: trace,
+                  ...tracked!,
+                }
+              : undefined
+          }
           onJump={jump && !code ? jumped : undefined}
           comments={comments}
           selection={selection}

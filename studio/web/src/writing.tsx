@@ -173,6 +173,7 @@ export function WritingBox({
     asked = useRef(''),
     list = useId()
   const placing = useRef(false),
+    undoing = useRef(false),
     /** The last change was one we typed for the writer. */
     placed = useRef(false),
     pause = useRef(0)
@@ -210,7 +211,9 @@ export function WritingBox({
     // Taking back what we typed selects what stood there before. The next key would replace it.
     if (undone && placed.current) {
       const node = ref.current!
-      requestAnimationFrame(() => node.setSelectionRange(node.selectionEnd, node.selectionEnd))
+      // The browser selects it after this event. Our own button knows when that is, and waits for nothing.
+      if (!undoing.current)
+        requestAnimationFrame(() => node.setSelectionRange(node.selectionEnd, node.selectionEnd))
     }
     placed.current = placing.current
     setSelected(false)
@@ -262,8 +265,12 @@ export function WritingBox({
       )
     },
     undo() {
-      ref.current!.focus()
+      const node = ref.current!
+      node.focus()
+      undoing.current = true
       document.execCommand('undo')
+      undoing.current = false
+      node.setSelectionRange(node.selectionEnd, node.selectionEnd)
     },
     focus: () => ref.current!.focus(),
   }))

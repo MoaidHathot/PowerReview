@@ -3233,6 +3233,310 @@ html[data-resizing] .editor-host {
 .markdown img {
   max-width: 100%;
 }
+/* What changed between two versions, in the text itself. A rail beside it says where, and the words say what. */
+.markdown [data-change]:not(tr) {
+  position: relative;
+}
+.markdown [data-kind] {
+  --change: var(--ok);
+}
+.markdown [data-kind='removed'] {
+  --change: var(--no);
+}
+.markdown [data-kind='modified'] {
+  --change: var(--wait);
+}
+.markdown [data-kind='moved'] {
+  --change: var(--people);
+}
+.markdown [data-kind='format'] {
+  --change: var(--mute);
+}
+.markdown [data-change]:not(tr)::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 -8px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--change);
+}
+.markdown li[data-change]::before {
+  left: -1.65em;
+}
+.markdown span[data-change]::before {
+  display: none;
+}
+.markdown li:has(> span[data-change]) {
+  position: relative;
+}
+.markdown li:has(> span[data-change])::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1.65em;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--wait);
+}
+.markdown [data-kind='format']:not(tr)::before {
+  background: repeating-linear-gradient(var(--change) 0 3px, transparent 3px 6px);
+}
+.markdown tr[data-change] > :first-child {
+  box-shadow: inset 3px 0 var(--change);
+}
+.markdown :is(p, li, tr, blockquote, ul, ol, table, div, h1, h2, h3, h4, h5, h6)[data-kind='added'] {
+  background: color-mix(in srgb, var(--ok) 6%, transparent);
+}
+.markdown .came-word {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ok) 24%, transparent);
+  text-decoration: none;
+  box-decoration-break: clone;
+}
+.markdown .gone-word::before,
+.markdown .gone-line::before {
+  content: attr(data-text);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--no) 15%, transparent);
+  color: color-mix(in srgb, var(--no) 78%, var(--ink));
+  text-decoration: line-through color-mix(in srgb, var(--no) 70%, transparent);
+}
+.markdown .gone-word {
+  margin-right: 0.25em;
+  text-decoration: none;
+}
+.markdown .gone-line {
+  display: block;
+  white-space: pre-wrap;
+}
+.markdown .gone-line::before {
+  display: block;
+}
+.markdown :is(.changed-cell, .came-cell) {
+  background: color-mix(in srgb, var(--wait) 7%, transparent);
+}
+.markdown .came-cell {
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+.markdown .retargeted {
+  text-decoration: underline wavy var(--wait);
+}
+/* Removed passages are from the other version: readable, but not part of this one */
+.markdown .gone {
+  color: var(--soft);
+}
+.markdown div.gone {
+  margin: 0.55em 0 0.95em;
+  background: color-mix(in srgb, var(--no) 6%, transparent);
+}
+.markdown .gone.short .gone-body {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.markdown .gone.short .gone-body > :first-child {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  font-size: inherit;
+}
+.markdown :is(.gone.short .gone-body, li.gone, tr.gone > td) {
+  text-decoration: line-through color-mix(in srgb, var(--no) 60%, transparent);
+}
+.markdown :is(li.gone, tr.gone, .gone.short) {
+  user-select: none;
+}
+.markdown li.gone {
+  counter-increment: list-item 0;
+  list-style: none;
+  background: color-mix(in srgb, var(--no) 6%, transparent);
+}
+.markdown tr.gone > td {
+  background: color-mix(in srgb, var(--no) 7%, transparent);
+}
+.markdown details:is(.gone, .still) {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.markdown details.gone {
+  margin: 0.55em 0 0.95em;
+}
+.markdown details:is(.gone, .still) > summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 10px;
+  border: 1px dashed color-mix(in srgb, var(--change, var(--line)) 55%, var(--line));
+  border-radius: 7px;
+  color: var(--mute);
+  font: 400 13px/1.4 var(--ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.markdown details:is(.gone, .still) > summary::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.markdown details:is(.gone, .still)[open] > summary::before {
+  transform: rotate(45deg);
+}
+.markdown details.gone > summary b {
+  color: var(--no);
+}
+.markdown details.gone > summary span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.markdown details.gone[open] > summary span {
+  visibility: hidden;
+}
+.markdown details:is(.gone, .still) > summary:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.markdown details.gone > .gone-body {
+  padding: 4px 14px 8px;
+  background: color-mix(in srgb, var(--no) 5%, transparent);
+}
+.markdown .gone-comment {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--soft);
+  font: 400 12.5px/1.3 var(--ui);
+  text-decoration: none;
+}
+.markdown .gone.short:not(:hover, :focus-within) .gone-comment {
+  opacity: 0;
+}
+.markdown .gone-comment:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.markdown details.still {
+  margin: 0.4em 0 1em;
+}
+.markdown .change-now:not(tr, span) {
+  border-radius: 3px;
+  outline: 2px solid color-mix(in srgb, var(--change) 60%, transparent);
+  outline-offset: 5px;
+}
+.markdown :is(tr, span).change-now {
+  outline: 2px solid color-mix(in srgb, var(--change) 60%, transparent);
+}
+.monaco-editor .change-traced {
+  background: color-mix(in srgb, var(--people) 13%, transparent);
+}
+.monaco-editor .change-trace {
+  border-left: 3px solid var(--people);
+}
+.changes-toggle svg {
+  width: 15px;
+  height: 15px;
+}
+.changes-toggle b {
+  font-weight: inherit;
+}
+.change-nav {
+  position: sticky;
+  bottom: 14px;
+  z-index: 8;
+  display: flex;
+  width: fit-content;
+  margin: -46px 18px 14px auto;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--ink);
+  box-shadow: var(--float);
+}
+.change-nav button {
+  gap: 7px;
+  padding: 5px 8px;
+  color: var(--bg);
+  font-size: 13px;
+}
+.change-nav > button small {
+  color: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+.change-nav > button:hover:not(:disabled),
+.change-nav > button[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--bg) 16%, transparent);
+  color: var(--bg);
+}
+.change-nav > button svg {
+  width: 14px;
+  height: 14px;
+}
+.change-list {
+  display: flex;
+  flex-direction: column;
+  width: 390px;
+  max-height: min(560px, 70vh);
+  padding: 0;
+}
+.change-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 14px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.change-kinds .only {
+  flex-basis: 100%;
+}
+.change-list > .scroll {
+  padding: 4px 8px 10px;
+}
+.change-list h4 {
+  padding: 9px 7px 3px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.change-list section > button {
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 4px 7px;
+  color: var(--soft);
+  font: 400 13px/1.4 var(--text);
+  text-align: left;
+}
+.change-list section > button[aria-current] {
+  background: var(--hover);
+  color: var(--ink);
+}
+.change-list i {
+  flex: none;
+  width: 4px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--ok);
+}
+.change-list [data-kind='removed'] i {
+  background: var(--no);
+}
+.change-list [data-kind='modified'] i {
+  background: var(--wait);
+}
+.change-list [data-kind='moved'] i {
+  background: var(--people);
+}
+.change-list [data-kind='format'] i {
+  background: var(--mute);
+}
 /* A callout in a document: note, tip, important, warning, caution */
 .markdown-alert {
   --tone: var(--people);

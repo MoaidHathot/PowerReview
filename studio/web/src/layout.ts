@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { api, report, type Mode, type View } from './api'
 import type { Surface } from './annotations'
 import type { Sort } from './triage'
+import type { TrackedView } from './change-nav'
 
 /** Where comments live until someone places them one by one. */
 export const layouts = {
@@ -65,7 +66,10 @@ type Review = {
   readers?: Record<string, Reader>
   decks?: Record<string, Deck>
   positions?: Record<string, BookmarkPosition>
+  /** How a document is read, whichever versions are compared. */
+  pages?: Record<string, Page>
 }
+type Page = { tracked?: boolean; mode?: Mode; view?: TrackedView }
 export type Layout = { panes: Panes; review: Review }
 
 declare global {
@@ -170,6 +174,9 @@ export function useReviewLayout(
     reader,
     readerOf: (path: string) => review.readers?.[keyFor(path)] ?? {},
     updateReader,
+    pageOf: (path: string): Page => review.pages?.[path] ?? {},
+    updatePage: (path: string, change: Page) =>
+      setReview((old) => ({ ...old, pages: { ...old.pages, [path]: { ...old.pages?.[path], ...change } } })),
     file,
     choose: (file: string) =>
       setReview((old) => ({

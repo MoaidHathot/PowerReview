@@ -142,14 +142,31 @@ export function paintMatches(
 }
 function useSyntax(code: HTMLElement, text: string, language: string) {
   useEffect(() => {
-    const node = code.firstChild
-    if (!node || node.nodeType !== Node.TEXT_NODE || code.childNodes.length !== 1) return
+    // Lines that changed are marked, which leaves the text in several pieces.
+    const pieces: { node: Text; from: number }[] = [],
+      walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT)
+    let length = 0
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      pieces.push({ node, from: length })
+      length += node.length
+    }
+    if (!pieces.length || length !== text.length) return
     const starts = [0]
     for (const line of text.split('\n')) starts.push(starts[starts.length - 1] + line.length + 1)
     return paintSyntax(
       text,
       language,
-      (line, column) => [node, starts[line] + column],
+      (line, column) => {
+        const at = starts[line] + column
+        let lo = 0,
+          hi = pieces.length
+        while (lo + 1 < hi) {
+          const mid = (lo + hi) >>> 1
+          if (pieces[mid].from <= at) lo = mid
+          else hi = mid
+        }
+        return [pieces[lo].node, Math.min(at - pieces[lo].from, pieces[lo].node.length)]
+      },
       () => (code.dataset.syntax = language),
     )
   }, [code, text, language])

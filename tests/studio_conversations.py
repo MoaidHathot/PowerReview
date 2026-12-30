@@ -7,6 +7,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -1148,7 +1149,7 @@ def desk(c):
 
     def after(page, click, screen):
         page.get_by_role('button', name='Conversations', exact=True).click()
-        page.locator('.talk-index .talk', has_text='The plan').click()
+        page.locator('.talk-index .talk', has=page.locator('b', has_text=re.compile('^The plan$'))).click()
         page.locator('.message:not(.me)', has_text='On Friday.').wait_for()
         soon(page, lambda: page.locator('.prompt textarea').input_value() == 'Not yet finished', 'It is typed in again after a restart')
     browser(c.desk, c.url, None, CAPTURES, scenario=scenario)

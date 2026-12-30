@@ -348,6 +348,7 @@ const shortcuts: [string, [string, string][]][] = [
     'In a review',
     [
       ['Alt+↓ / Alt+↑', 'Next or previous comment'],
+      ['F7 / Shift+F7', 'Next or previous change in a document that shows them'],
       ['Ctrl+Enter', 'Comment on the selection or line'],
       ['Ctrl+I', 'Ask about the selection, or go on with your last conversation'],
       ['Ctrl+C', 'Copy the selected lines. The right mouse button has more'],

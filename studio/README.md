@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Preferences** show the running version. From a local checkout with the published 0.17.0 payload, close any previous Studio window and run:
+The title bar and **Preferences** show the running version. From a local checkout with the published 0.18.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.17.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.18.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -84,6 +84,21 @@ Beside the scale you see where the AI review stands and who approved. Click eith
 Choose **All changes** in the viewer toolbar to scroll through all matching files on one page. Studio loads nearby diffs as you scroll. Each file has a sticky header with its path, added and removed line counts, review checkbox, and **Open file** action. Click the header name to collapse or expand a file. Use the file tree to jump, the filters to narrow the list, or **One file** for the focused reader. Very large files have a bounded internal viewport. Your choice is saved per workspace.
 
 Click the AI status beside the versions for a breakdown of the loaded version. A finished PowerReviewer run is matched to the exact comparison. Partial runs, scoped runs with excluded parts, earlier results and work in progress have separate labels. The breakdown also shows PowerReview assessments, agent file checkpoints, and your own file progress. Azure votes can carry over between pushes. A vote or a discussion is evidence of activity, not proof that someone reviewed the entire iteration. **New AI results** means there is a report you haven't opened yet; clicking it opens the report.
+
+## Reading what changed in a document
+
+A Markdown file can show its changes where they are, in **Rendered** and in **Raw + rendered**. Choose two versions, then click **Changes** beside the view buttons. It is off until you turn it on, and Studio remembers it for that document, whichever versions you compare next.
+
+- **Words** that are new have a green background, and removed ones are struck through in red. A rail beside the text says where something was added (green), changed (amber), moved (blue) or removed (red).
+- **Lists and tables** are compared by item, row and cell. If a column is gone, the earlier table is one click away.
+- **Longer removed passages** are folded to one line at their old place. Open one to read it as it was, or choose **Comment on it** to comment on the old lines in **Side by side**.
+- **Code** is compared by line. A changed diagram or picture is shown as it is now, with the previous one below it.
+- **Links** with a wavy line lead somewhere else than before. Point at one to see where it went.
+- In **Raw + rendered**, the source becomes a diff. Both sides scroll together.
+
+**F7** and **Shift+F7** go from one change to the next, and so do the arrows at the bottom. The list beside them has all changes by section. There you choose which kinds to see, and **Fold what stayed the same** leaves only the changes and what is right around them. Changes that affect only the formatting are left out unless you ask for them. How the source is wrapped doesn't count as a change.
+
+You can select, comment and ask as usual, also on words that were just added. A file that isn't in the older version is all new, so it isn't marked; **Compare v19 → v20** shows its last step instead.
 
 ## Finding your next action
 
@@ -395,6 +410,7 @@ python tests/studio_questions.py --browser
 python tests/studio_conversations.py --browser
 python tests/studio_writing.py --browser
 python tests/studio_discussions.py
+python tests/studio_tracked.py
 pwsh -NoProfile -File tests/studio_publish.ps1
 pwsh -File studio/Publish.ps1 -SmokeTest
 ```
