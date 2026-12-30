@@ -110,6 +110,8 @@ const passes = ['whole', 'investigator', 'verifier', 'integrator', 'article', 'f
 /** Conversations from before agents had names called them by their role. */
 export function whoIs(agents: Agent[], speaker: string, role?: string): Agent {
   const key = role ?? (speaker === 'PowerReviewer' ? 'ask' : speaker)
+  // Whoever raised the point. The list of conversations doesn't know which specialist that was.
+  if (key === 'origin') return { role: 'whole', name: 'PowerReviewer', good: 'Raised this point' }
   if (passes.includes(key)) return { role: key, name: 'PowerReviewer', good: 'The review itself' }
   return (
     agents.find((a) => a.role === key) ??

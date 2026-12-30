@@ -37,6 +37,7 @@
 }
 .comment .composer .writing > textarea {
   min-height: 66px;
+  max-height: max(66px, min(38vh, 320px));
 }
 .writer {
   display: flex;

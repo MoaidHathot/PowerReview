@@ -1,9 +1,10 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 import type { Anchor, Comment } from './api'
-import { Bot, Cog, Info, UserRound, UserRoundCheck, Sparkles, CircleHelp } from './icons'
+import { AlarmClock, Bot, Check, Cog, Info, UserRound, UserRoundCheck, Sparkles, CircleHelp } from './icons'
 import { AiAsks, AiMark, AiWorking } from './glyphs'
 import { Face } from './people'
+import { isReady } from './triage'
 
 export type Surface = 'source' | 'preview'
 export type InlineThread = {
@@ -122,14 +123,33 @@ export function Marker({ items }: { items: Comment[] }) {
     return <Sign size={18} />
   }
   const state = items.map((c) => asked.get(c.id)).find(Boolean)
+  const news = items.some((c) => c.unread)
+  // Nobody has to look at it now. What is left says that there was a comment, and by whom.
+  if (items[0].quiet)
+    return (
+      <>
+        {items[0].quiet.startsWith('Snoozed') && <AlarmClock className="snoozed" />}
+        {!state && news && <i className="unread" />}
+        {state && <i className="asked" data-state={state} />}
+      </>
+    )
   return (
     <>
       {items[0].ordinal}
       {items.length > 1 && '+'}
+      {items.some(isReady) && (
+        <i className="ready">
+          <Check />
+        </i>
+      )}
+      {!state && news && <i className="unread" />}
       {state && <i className="asked" data-state={state} />}
     </>
   )
 }
+/** What still needs somebody goes in front where several comments share a place. */
+export const loudFirst = (items: Comment[]) =>
+  items.some((c) => c.quiet) ? [...items].sort((a, b) => Number(!!a.quiet) - Number(!!b.quiet)) : items
 export const tone = (c: Comment) => {
   if (c.kind === 'talk') return 'chat'
   const kind = authorKind(c)
@@ -145,7 +165,7 @@ export function annotationTitle(c: Comment) {
         : c.kind === 'thread'
           ? 'Discussion'
           : 'Personal draft'
-  return `${c.ordinal ? `${c.ordinal} · ` : ''}${authorKinds[authorKind(c)][0]} · ${kind} · ${c.author} · ${lines(c)}${c.side === 'left' ? ' (original)' : ''}`
+  return `${c.ordinal ? `${c.ordinal} · ` : ''}${authorKinds[authorKind(c)][0]} · ${kind} · ${c.author} · ${lines(c)}${c.side === 'left' ? ' (original)' : ''}${isReady(c) ? ' · Approved' : ''}${c.quiet ? ` · ${c.quiet}` : ''}`
 }
 export function markerTitle(comments: Comment[]) {
   return (

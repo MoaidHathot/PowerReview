@@ -19,7 +19,7 @@ def layout(page, click, screen):
     assert page.locator('.comments .comment').count() == 5
     listen(page,'PowerReviewer','GitOps (Git LowPriv)')
     assert page.locator('.comments .comment').count() == 2
-    assert page.locator('.modified .pin.you').count() == 0
+    assert page.locator('.modified .pin.you:not(.quiet)').count() == 0 and page.locator('.modified .pin.you.quiet').count()
     b.locator('code[data-syntax="csharp"]').nth(1).wait_for()
     assert page.evaluate('CSS.highlights.get("snippet-keyword").size') > 0
     b.get_by_title('Expand code snippet').first.click()

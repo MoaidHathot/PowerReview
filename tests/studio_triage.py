@@ -71,6 +71,7 @@ def card(page, key):
 def enter(page):
     page.locator('.subject', has_text='#4242').click()
     page.locator('.comments .comment').first.wait_for()
+    page.locator('.inbox-switch button').first.click()
     page.locator('.modified .view-line, .preview-pane h1').first.wait_for()
 
 
@@ -150,7 +151,7 @@ def relevance(desk, url):
         card(page, 'new-1').get_by_role('button', name='Approve', exact=True).click()
         section(page, 'ready').locator('[data-comment="new-1"]').wait_for()
         assert section(page, 'review').locator('.comment').count() == left - 1
-        assert titles(page) == ['People waiting for you', 'AI comments to decide on', 'Your drafts', 'Approved, ready to submit', 'From earlier versions', 'Set aside'], titles(page)
+        assert titles(page) == ['Approved, ready to submit', 'People waiting for you', 'AI comments to decide on', 'Your drafts', 'From earlier versions', 'Set aside'], titles(page)
         card(page, 'new-1').get_by_role('button', name='Unapprove', exact=True).click()
         section(page, 'ready').wait_for(state='detached')
         # Other orders, each under headings of its own. What is set aside stays last.

@@ -87,22 +87,24 @@ Click the AI status beside the versions for a breakdown of the loaded version. A
 
 ## Finding your next action
 
-On the loaded Azure comparison, **Discuss** opens on **Needs me**: everything waiting for your answer or decision. **All** has every discussion and draft. Either way, comments are grouped by what they need:
+On the loaded Azure comparison, **Discuss** opens on **All**: every discussion and draft, whoever wrote it. **Needs me** narrows it to what waits for your answer or decision. Either way, comments are grouped by what they need:
 
 | Section | What it includes |
 | --- | --- |
+| Approved, ready to submit | What **Submit review** can send. It is always on top, however the rest is sorted. **Unapprove** takes something back. |
 | People waiting for you | Replies and mentions, answers to your comments, and feedback on your own PR. |
 | AI comments to decide on | Drafts your agents wrote for this version, and problems the latest review confirmed without writing a draft. **Draft** turns one of those into a comment. |
 | Discussions to settle | Recommended replies, likes and status changes, and discussions that need your judgment. A thread marked Fixed can still have a reopen recommendation. |
 | Your drafts | What you wrote and haven't approved. |
-| Approved, ready to submit | Drafts that **Submit review** can send. |
 | From earlier versions | Drafts for an older version that still matter. See [Drafts for older versions](#drafts-for-older-versions). |
 | Waiting on others | Conversations waiting for a response and discussions already represented by a local draft. |
 | Done | Addressed or closed discussions without outstanding work, plus items you have marked reviewed. |
 | Snoozed | Reminders for later. Use **Restore** to bring one back early. |
 | Set aside | Drafts for an older version with nothing left to say. |
 
-Click a heading to fold it. **Done**, **Snoozed** and **Set aside** start folded, and Studio remembers your choices. Within a section, the most serious comments come first. Studio reads the severity from the review, or from labels such as `bug:`, `suggestion:` and `[High]`.
+Click a heading to fold it. **Snoozed** and **Set aside** start folded, and Studio remembers your choices. Within a section, the most serious comments come first. Studio reads the severity from the review, or from labels such as `bug:`, `suggestion:` and `[High]`.
+
+**A discussion is one card.** It has every message, and what is prepared for it: your unpublished answer at the end, a proposed like under the message it is for, and a proposed new status. Each part has its own **Approve**, **Unapprove**, **Edit** and **Discard**. A filter finds discussions; it never leaves out what the others said.
 
 **Change the order** with the sort control: **Most relevant** (these sections), **Severity**, **Place in the code** or **Newest**. The default for new workspaces is in **Preferences → Startup & paths**.
 
@@ -122,7 +124,7 @@ Moving a draft never approves it.
 
 ### Putting comments away
 
-**Mark reviewed** (the double check at the bottom of a card) hides an item locally until the discussion, relevant code or assessment changes. The alarm clock lets you defer it for one hour or until 9 AM tomorrow. Restore a mark under **Done**. These choices are stored with the workspace layout, separately from file progress, unread acknowledgments and approvals. **Draft reopen** and similar shortcuts create local proposals; review and submit them explicitly.
+**Mark reviewed** (the double check at the bottom of a card) hides an item locally until the discussion, relevant code or assessment changes. The alarm clock lets you defer it for one hour or until 9 AM tomorrow. In a discussion it covers what is prepared for it as well. Restore a mark under **Done**. These choices are stored with the workspace layout, separately from file progress, unread acknowledgments and approvals. **Draft reopen** and similar shortcuts create local proposals; review and submit them explicitly.
 
 Studio checks saved citations against the pinned source when an older assessment was downgraded for citation formatting. A recovered opinion is marked **Rechecked against the saved snapshot**. Inspect the file-and-line link for its source. The original report, receipts and drafts remain historical records.
 
@@ -134,17 +136,19 @@ Studio checks saved citations against the pinned source when an older assessment
 - **Ask about thread** includes the opening concern, replies, current status and selected code version. Expand **Review context & choose focus** to inspect the transcript and focus one reply, or use **Ask about reply** directly. A long exchange may be abbreviated; the opening, focused message and newest reply take priority. Suggested questions fill the input for editing. Sending a question starts a private conversation, [answered in the background](#talking-with-agents).
 - **Mention someone** by typing `@` and choosing a PR participant. For other people, type two or more characters and click **Search organization** (Azure DevOps Services, with directory read access). Use the arrow keys and Enter or Tab. A selected name is stored as Azure's `@<identity-id>` and displayed by name. Unresolved identities show their identifier on hover.
 - **Find the words a comment is about**: point at a card and a line runs from it to the text. If the text is out of view, the line ends in a marker that says whether it's above, below or in another file, and the file lights up in the list. Pointing at the text highlights its card in return.
-- **Read a thread in the text**: click its number to open the discussion right below its line, and click again to put it back in the panel. **Show in the text** on a card does the same. Raw and rendered text both show it, and what you type in one appears in the other. This works in every comment layout and leaves the panel as it is.
+- **See that there was a comment**: comments that are done, snoozed or not in your list leave a small empty mark beside their lines, round for people and square for machines. Point at it to see whose it is and why it is quiet, click it to read the discussion. That changes neither your filter nor your marks. A tick on a number means approved and not submitted yet.
+- **Read a thread in the text**: click its number to open the discussion right below its line, and click again to put it back in the panel. **Show in the text** on a card does the same. Raw and rendered text both show it, and what you type in one appears in the other. This works in every comment layout and leaves the panel as it is. A comment you write in the text stays there when you save, approve and submit it.
 - **Know who wrote what**: the marker number matches the card. Round markers are people, square ones are machines. White (black on Paper) is you, blue is another person, yellow is PowerReviewer, pale yellow another AI agent and grey automation. **Authors** at the bottom of the code shows the key. Old snapshots can have unknown authors. Refreshing the PR retrieves tracked positions and identity metadata from Azure.
 - **Jump to code**: click a card, its file and line link, or focus the card and press Enter. Studio opens the target file and reveals the range on the correct side of the comparison. Buttons, links, and text selection inside a card keep their normal behavior.
 - **Inspect code**: snippets in comments and evidence use the fence language or the associated file type for syntax highlighting. Use **Copy**, wrap, **Expand** or the line-count control. Expanded snippets open in a resizable read-only editor with **Find**. **Compare** on an anchored suggestion shows the current lines and proposed replacement side by side.
-- **Choose where comments live** with the **Arrange comments** button above them. This is separate from the code diff mode. They can start **In the panel**, **In the text**, **Floating** in a stack you can move, or as **Numbers only**, which hides a comment until you click its number. A `+` groups discussions at the same location. The same panel puts all the listed comments **in the text** or **floating** at once, minimizes or expands them, and has **Reset layout** for this file and panel.
+- **Choose where comments live** with the **Arrange comments** button above them. This is separate from the code diff mode. They can start **In the panel**, **In the text**, **Floating** in a stack you can move, or as **Numbers only**, which hides a comment until you click its number. A `+` groups discussions at the same location. The same panel puts all the listed comments **in the text** or **floating** at once, and has **Reset layout** for this file and panel.
+- **Choose how much you see** in the same place: **Whole**, **Short** (who, how it stands and the first words) or **One line**. In a list of short comments the one you click opens and closes again when you go on, unless you are writing in it. The **−** on a card makes a single one smaller. A dashed line in the list is not a small comment: it stands for one that is now **In the text** or **Floating**, and a click brings it back.
 - **Lift a comment off the panel** by dragging its grip or clicking **Float comment**. A line runs from the note to its place in the text. On a page with raw and rendered text it points into whichever half the note covers, and stays there while you scroll. A note leaves with its line when you scroll past it. A small numbered marker at the edge shows which way it went; click it to go back. To keep a note in view, pin it with **Keep in view**: its line then points to where the text is. A note you're writing in never disappears. **Return to panel** puts it back.
 - **Resize anything** by dragging the divider between two panes: files, code, comments, and raw and rendered text. The arrow keys move a focused divider. Double-click to reset it.
-- **Resume reading**: pane sizes, visibility, layout and file scope are workspace choices. Studio also remembers selected files, reader modes, scroll positions, discussion placements, minimized cards and reply expansion by review and comparison. Discuss and individual Agent runs have separate arrangements. Layout files contain identifiers and display settings, not comment bodies, and do not change the review revision.
+- **Resume reading**: pane sizes, visibility, layout and file scope are workspace choices. Studio also remembers selected files, reader modes, scroll positions, discussion placements, the size of single cards and reply expansion by review and comparison. Discuss and individual Agent runs have separate arrangements. Layout files contain identifiers and display settings, not comment bodies, and do not change the review revision.
 - **Write at the source**: click the gutter **+** or the line number for a whole-line draft. Selecting text puts **Comment** and **Ask** by the selection. In the source editor, **Ctrl+Enter** opens a draft on the selection or current line. In the composer it saves the draft. **Esc** cancels, and **Undo** in the message at the bottom brings your text back. **Note** creates a private document annotation. A comment you started stays with its file while you read something else, and a pen marks the file. It is only in memory until you save it as a draft, so closing Studio discards it.
 - **Copy code**: select it and press **Ctrl+C**, or click the copy button beside the selection. It works as long as the lines are highlighted, also while you write a comment or a question about them. The right mouse button offers the same for the selection, for any other line and for removed lines, and can copy the code together with its file and lines, or a link to it in Azure DevOps.
-- **Markdown**: in **Raw + rendered**, scroll either pane to drive the other. The mapping follows source locations through headings, tables and wrapped lines. **Rendered** and **Raw** can also be read independently.
+- **Markdown**: in **Raw + rendered**, scroll either pane to drive the other. The mapping follows source locations through headings, tables and wrapped lines. **Rendered** and **Raw** can also be read independently. After a link to another section, **Back to where you were**, the back button of your mouse or **Alt+Left** returns to the exact place. Forward works too, and after the last jump Back leaves the review as usual.
 - **Your review**: check **Reviewed** in the viewer or use the checkbox beside a file. The file filter offers **Unreviewed** and **Changed since review**. When a reviewed file changes, open the comparison link in the banner to compare it to the version you checked. Return to the latest comparison before marking it again. Personal checkpoints and agent coverage are separate.
 
 ### Writing a comment
@@ -387,6 +391,7 @@ python tests/studio_triage.py
 python tests/studio_questions.py --browser
 python tests/studio_conversations.py --browser
 python tests/studio_writing.py --browser
+python tests/studio_discussions.py
 pwsh -NoProfile -File tests/studio_publish.ps1
 pwsh -File studio/Publish.ps1 -SmokeTest
 ```

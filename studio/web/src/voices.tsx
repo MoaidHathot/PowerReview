@@ -4,6 +4,7 @@ import type { Comment } from './api'
 import { UsersRound, X } from './icons'
 import { Panel } from './menu'
 import type { Speaker } from './speakers'
+import { whole } from './triage'
 
 /** Which voices to listen to. An empty list means everyone. Choices of one kind
  * add up; different kinds narrow each other down. */
@@ -11,7 +12,9 @@ export type Facets = { voices: string[]; runs: string[]; roles: string[] }
 export const everyone: Facets = { voices: [], runs: [], roles: [] }
 export const picky = (f: Facets) => f.voices.length + f.runs.length + f.roles.length
 
-export function heard(c: Comment, f: Facets) {
+/** A discussion is heard as a whole if anyone in it is. */
+export const heard = (c: Comment, f: Facets) => whole(c).some((x) => speaks(x, f))
+function speaks(c: Comment, f: Facets) {
   return (
     (!f.voices.length || !!c.voices?.some((v) => f.voices.includes(v.key))) &&
     (!f.runs.length || (!!c.run && f.runs.includes(c.run))) &&
@@ -30,6 +33,8 @@ function tally<T>(items: Comment[], of: (c: Comment) => [string, T][], keep: str
     }
   return [...all].filter(([key, v]) => v.count || keep.includes(key))
 }
+const once = (values: (string | undefined)[]) =>
+  [...new Set(values)].flatMap((v): [string, string][] => (v ? [[v, v]] : []))
 const groupOf = (v: Speaker) =>
   ['you', 'person', 'unknown'].includes(v.kind)
     ? 'People'
@@ -64,13 +69,15 @@ export function Voices({
 }) {
   const owner = useRef<HTMLButtonElement>(null)
   const [open, set] = useState(false)
-  const unique = (c: Comment) => [...new Map((c.voices ?? []).map((v) => [v.key, v])).entries()]
+  const unique = (c: Comment) => [
+    ...new Map(whole(c).flatMap((x) => (x.voices ?? []).map((v) => [v.key, v] as const))).entries(),
+  ]
   const voices = tally(items, unique, chosen.voices).sort(
     ([, a], [, b]) =>
       order(a.value) - order(b.value) || b.count - a.count || a.value.name.localeCompare(b.value.name),
   )
-  const runs = tally(items, (c) => (c.run ? [[c.run, c.run]] : []), chosen.runs)
-  const roles = tally(items, (c) => (c.roles ?? []).map((r) => [r, r]), chosen.roles).sort(
+  const runs = tally(items, (c) => once(whole(c).map((x) => x.run)), chosen.runs)
+  const roles = tally(items, (c) => once(whole(c).flatMap((x) => x.roles)), chosen.roles).sort(
     ([, a], [, b]) => b.count - a.count,
   )
   const active = picky(chosen)

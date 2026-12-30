@@ -461,6 +461,10 @@ export type Comment = {
   /** Its lines were found in this version. */
   place?: Pick<Place, 'same'>
   ordinal?: number
+  /** Answers, likes and new states that are prepared for this discussion and not on Azure yet. */
+  responses?: Comment[]
+  /** Why nobody has to look at it now. The text only hints at it. */
+  quiet?: string
   /** A `talk` is a private conversation about some lines. Only the code shows it, no list counts it. */
   kind: 'thread' | 'draft' | 'finding' | 'talk'
   body: string

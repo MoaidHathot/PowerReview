@@ -39,6 +39,7 @@ import { onWorkspace, Rail, railCounts, Shortcuts, TitleBar } from './shell'
 import { stateOf, type StateResult } from './status'
 import { WaitingForYou } from './talks'
 import { TextMenu } from './text-menu'
+import { keepTrail, reading, revisit, type ReadingSpot } from './trail'
 import { Empty, Loading, Toast } from './ui'
 import './theme.css'
 import './shell.css'
@@ -77,7 +78,12 @@ type Tab = SavedTab & {
   /** A private conversation to show in it. */
   conversation?: { talk: Talk }
 }
-type Place = { at: string; page: string }
+type Place = {
+  at: string
+  page: string
+  /** Where in a document, when a link inside it was followed. */
+  spot?: ReadingSpot
+}
 type OpenOptions = { reportId?: string; documentPath?: string; title?: string; number?: number; talk?: Talk }
 
 // Reading the queue can take longer than the time between polls, while a large
@@ -273,18 +279,30 @@ function App() {
       into = back ? ahead.current : past.current
     while (from.length) {
       const next = from.pop()!
-      const here = { at: now.current.at, page: now.current.page }
-      if (
-        (next.at && !now.current.tabs.some((t) => t.key === next.at)) ||
-        (next.at === here.at && next.page === here.page)
-      )
-        continue
-      into.push(here)
-      travel(next, false)
+      const here = { at: now.current.at, page: now.current.page },
+        same = next.at === here.at && next.page === here.page
+      if ((next.at && !now.current.tabs.some((t) => t.key === next.at)) || (same && !next.spot)) continue
+      // Inside one document both directions need a place. Between pages, each remembers its own.
+      into.push(same ? { ...here, spot: reading() } : here)
+      if (!same) travel(next, false)
+      if (next.spot && same) revisit(next.spot, back)
       return
     }
     if (back && now.current.at) travel({ at: '', page: now.current.page }, false)
   }
+  const stepping = useRef(step)
+  stepping.current = step
+  useEffect(
+    () =>
+      keepTrail({
+        leap: (spot) => {
+          past.current = [...past.current, { at: now.current.at, page: now.current.page, spot }].slice(-60)
+          ahead.current = []
+        },
+        back: () => stepping.current(true),
+      }),
+    [],
+  )
   const patch = (key: string, change: Partial<Tab>) =>
     setTabs((old) => old.map((t) => (t.key === key ? { ...t, ...change } : t)))
   function close(key: string) {

@@ -33,7 +33,8 @@ class Assessed:
 
 def enter(page):
     page.locator('.subject',has_text='#4242').click()
-    page.locator('.inbox-switch button[aria-pressed=true]',has_text='Needs me').wait_for()
+    page.locator('.inbox-switch button[aria-pressed=true]',has_text='All').wait_for()
+    page.locator('.inbox-switch button',has_text='Needs me').click()
     page.locator('.assessment-issues-link').wait_for()
     return page.get_by_label('Filter comments',exact=True)
 
@@ -97,7 +98,7 @@ def changed(page,click,screen):
     assert not card(page,17).count(), 'An unrelated reply must not reset another mark'
     choose.select_option('done');card(page,17).get_by_role('button',name='Restore').click()
     choose.select_option('action');card(page,17).get_by_role('button',name='Draft resolution').click()
-    page.get_by_text('Set thread #17 to Fixed',exact=True).wait_for()
+    card(page,17).get_by_text('Set the discussion to Fixed').wait_for()
     leave(page)
 
 

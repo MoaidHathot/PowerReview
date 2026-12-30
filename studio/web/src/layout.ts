@@ -15,6 +15,13 @@ export type LayoutChoice = keyof typeof layouts
 export type CommentLayout = LayoutChoice | 'mixed'
 export const layoutChoice = (layout: CommentLayout = 'mixed'): LayoutChoice =>
   layout === 'mixed' ? 'sidebar' : layout
+/** How much of a comment is on screen. */
+export const densities = {
+  expanded: ['Whole', 'The discussion and what you can do'],
+  minimized: ['Short', 'Who, how it stands and the first words'],
+  compact: ['One line', 'A list to look through'],
+} as const
+export type Density = keyof typeof densities
 export type Placement = { surface: Surface | 'panel'; group?: string[] }
 export type Point = [number, number]
 export type AttentionMark = { version: string; assessment?: string; until?: number }
@@ -25,7 +32,9 @@ type Deck = {
   pinned?: string[]
   stack?: string[]
   stackPosition?: Point
+  /** Written by older versions. */
   minimized?: string[]
+  density?: Record<string, Density>
   replies?: Record<string, boolean>
 }
 type Reader = { mode?: Mode; wrap?: boolean; hidden?: boolean }
@@ -42,6 +51,8 @@ type Panes = {
   treeWidth?: number
   split?: number
   sort?: Sort
+  /** For comments in the panel nobody opened or closed one by one. */
+  density?: Density
   /** Comment sections somebody opened or closed. */
   sections?: Record<string, boolean>
   /** How comments from conversations sound. */

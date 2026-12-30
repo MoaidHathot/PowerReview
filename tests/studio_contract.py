@@ -412,10 +412,11 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             page.get_by_label('Filter comments').select_option(label='My resolved');page.get_by_text('Consider the other case.').wait_for()
             page.get_by_label('Filter comments').select_option(label='All')
             page.get_by_title('Remove like').click()
-            page.get_by_text('Unlike comment in thread #12').wait_for();click('Approve')
+            answers=page.locator('.comments [data-comment="thread:12"] .response')
+            answers.get_by_text('Unlike Alex’s message').wait_for();click('Approve')
             page.get_by_label('Filter comments').select_option(label='All')
             page.get_by_label('Thread status').first.select_option('fixed')
-            page.get_by_text('Set thread #12 to Fixed').wait_for();page.get_by_label('Filter comments').select_option(label='All')
+            answers.get_by_text('Set the discussion to Fixed').wait_for();page.get_by_label('Filter comments').select_option(label='All')
             click('Reply here');page.locator('.composer textarea').fill('Thanks for checking.');click('Save draft')
             page.get_by_text('Thanks for checking.').first.wait_for()
             page.get_by_title('Select vote').click();page.get_by_label('Wait for author').check();click('Send vote')
@@ -463,6 +464,7 @@ def browser(desk, url, doc, output, after=False, recovery=False, scenario=None):
             page.locator('.preview-pane strong').first.evaluate('''el=>{const r=document.createRange();r.selectNodeContents(el.querySelector('span').firstChild);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))}''')
             click('Note');page.locator('.composer textarea').fill('Clarify the boundary.');click('Save note')
             page.locator('.paper-pin').first.wait_for();page.locator('.monaco-editor .pin').first.wait_for()
+            page.locator('.paper-thread').get_by_label('Show in the text').click();page.locator('.inline-thread').first.wait_for(state='detached')
             assert page.locator('.preview-pane table').count()==1
             assert page.get_by_text('Submit review',exact=False).count()==0
             screen('markdown')

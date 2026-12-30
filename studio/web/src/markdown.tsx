@@ -4,12 +4,15 @@ import { Snippets, type Suggestion } from './snippets'
 import { createPortal } from 'react-dom'
 import { lineStarts } from './reading-position'
 import { registerPane } from './surfaces'
+import { ArrowLeft, X } from './icons'
+import { leap, leapBack, openPage } from './trail'
 import DOMPurify from 'dompurify'
 import { api, external, useLoad, type Anchor, type Comment } from './api'
 import {
   fullLine,
   InlineBody,
   located,
+  loudFirst,
   markerTitle,
   Marker,
   tone,
@@ -19,6 +22,14 @@ import {
   type Surface,
 } from './annotations'
 
+/** The name a link points at. Links to headings in other languages are escaped. */
+const fragment = (hash: string) => {
+  try {
+    return decodeURIComponent(hash.slice(1))
+  } catch {
+    return hash.slice(1)
+  }
+}
 const byteLength = (s: string) => new TextEncoder().encode(s).length
 // Passages are marked in the colour of whoever comments on them, like the numbers.
 const clearPassages = (css?: Map<string, unknown>) => {
@@ -78,7 +89,8 @@ type Props = {
   comments?: Comment[]
   selection?: Anchor
   focus?: Comment
-  onSelect?: (s: Anchor, where: Locate) => void
+  /** Without a place, nothing is selected any more. */
+  onSelect?: (s?: Anchor, where?: Locate) => void
   onMarker?: (id: string, surface: Surface, group: string[]) => void
   onCreate?: (s: Anchor) => void
   onReady?: (el: HTMLElement | null) => void
@@ -313,6 +325,36 @@ export function Markdown({
       spine: () => (root.current?.getBoundingClientRect().left ?? 0) - 10,
     })
   }, [html, file, !!onSelect])
+  /** How many links were followed inside this page and can be taken back. */
+  const [jumps, setJumps] = useState(0)
+  useEffect(() => setJumps(0), [file])
+  useLayoutEffect(() => {
+    const node = onSelect && html ? root.current?.closest<HTMLElement>('.preview-pane') : undefined
+    if (!node) return
+    let frame = 0
+    const stop = () => cancelAnimationFrame(frame)
+    const close = openPage({
+      file,
+      top: () => node.scrollTop,
+      go: (top, back) => {
+        setJumps((n) => Math.max(0, n + (back ? -1 : 1)))
+        stop()
+        // A page that has just been opened still grows, and finds its own last position first.
+        let tries = 24
+        const move = () => {
+          if (Math.abs(node.scrollTop - top) > 1) node.scrollTop = top
+          if (--tries) frame = requestAnimationFrame(move)
+        }
+        move()
+      },
+    })
+    for (const name of ['wheel', 'pointerdown', 'keydown']) node.addEventListener(name, stop, { passive: true })
+    return () => {
+      stop()
+      close()
+      for (const name of ['wheel', 'pointerdown', 'keydown']) node.removeEventListener(name, stop)
+    }
+  }, [html, file, !!onSelect])
   function select() {
     const s = document.getSelection(),
       box = root.current
@@ -369,8 +411,8 @@ export function Markdown({
           to = offset(source, starts, c.end || c.start, c.col_end)
         const hot = !c.id || (hovered?.length ? hovered.includes(c.id) : focus?.id === c.id),
           name = `${hot ? 'current' : 'comment'}-${'kind' in c ? tone(c) : 'selection'}`,
-          ranges = marked.get(name) ?? []
-        marked.set(name, ranges)
+          ranges = 'kind' in c && c.quiet && !hot ? [] : (marked.get(name) ?? [])
+        if (hot || !('kind' in c) || !c.quiet) marked.set(name, ranges)
         let first = true
         for (const { el, start, end } of leaves) {
           if (end <= from || start >= to) continue
@@ -411,7 +453,7 @@ export function Markdown({
           passage.priority = name.startsWith('current') ? 1 : 0
           css.set(name, passage)
         }
-      save([...pins.values()])
+      save([...pins.values()].map((p) => ({ ...p, items: loudFirst(p.items) })))
     }
     update()
     const observer = new ResizeObserver(update)
@@ -481,38 +523,19 @@ export function Markdown({
               link = target.closest('a')
             if (link) {
               e.preventDefault()
-              if (link.hash && link.getAttribute('href')?.startsWith('#'))
-                root.current?.querySelector('#' + CSS.escape(link.hash.slice(1)))?.scrollIntoView()
-              else if (/^https?:/i.test(link.getAttribute('href') || '')) external(link.href)
+              if (link.hash && link.getAttribute('href')?.startsWith('#')) {
+                const target = root.current?.querySelector('#' + CSS.escape(fragment(link.hash)))
+                if (!target) return
+                if (onSelect) {
+                  leap()
+                  setJumps((n) => n + 1)
+                }
+                target.scrollIntoView()
+              } else if (/^https?:/i.test(link.getAttribute('href') || '')) external(link.href)
               return
             }
-            if (!onSelect || !document.getSelection()?.isCollapsed) return
-            const el = target.closest<HTMLElement>('[data-pr-start]')
-            if (!el) return
-            const from = Number(el.dataset.prStart),
-              to = Number(el.dataset.prEnd),
-              a = point(source, starts, from),
-              b = point(source, starts, to)
-            const x = e.clientX,
-              y = e.clientY,
-              rect = el.getBoundingClientRect()
-            onSelect(
-              {
-                file,
-                start: a.line,
-                end: b.line,
-                col_start: a.col,
-                col_end: b.col,
-                side: 'right',
-                text: source.slice(from, to),
-                origin: 'preview',
-              },
-              () => {
-                const now = el.getBoundingClientRect()
-                const at = y + now.top - rect.top
-                return { x: x || now.left, top: at - 10, bottom: at + 10 }
-              },
-            )
+            // Only words somebody marked are a selection. A click just lets go of the last one.
+            if (document.getSelection()?.isCollapsed) onSelect?.()
           }}
           dangerouslySetInnerHTML={markup}
         />
@@ -555,7 +578,7 @@ export function Markdown({
             data-marker={t.items[0].id}
             data-state={t.items[0].kind === 'talk' ? t.items[0].status : undefined}
             aria-expanded={t.items.some((c) => threads?.some((open) => open.id === c.id))}
-            className={`paper-pin ${tone(t.items[0])}${t.items[0].place ? ' tentative' : ''} ${t.items.map((c) => traceClass(c.id)).join(' ')}`}
+            className={`paper-pin ${tone(t.items[0])}${t.items[0].place ? ' tentative' : ''}${t.items[0].quiet ? ' quiet' : ''} ${t.items.map((c) => traceClass(c.id)).join(' ')}`}
             onMouseEnter={() => onHover?.(t.items.map((c) => c.id))}
             onClick={() =>
               onMarker?.(
@@ -570,6 +593,17 @@ export function Markdown({
         ))}
         {error && <p className="warning">{error}</p>}
       </div>
+      {jumps > 0 && (
+        <div className="jumped-here" role="group" aria-label="After following a link">
+          <button title="Back · Alt+Left, or the back button of your mouse" onClick={leapBack}>
+            <ArrowLeft />
+            Back to where you were
+          </button>
+          <button aria-label="Stay here" title="Stay here" onClick={() => setJumps(0)}>
+            <X />
+          </button>
+        </div>
+      )}
     </div>
   )
 }

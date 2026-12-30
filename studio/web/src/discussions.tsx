@@ -34,14 +34,14 @@ import {
   type Judgment,
 } from './attention'
 import { firstName, plain } from './changes'
-import type { AttentionMark } from './layout'
+import type { AttentionMark, Density } from './layout'
 import { followDrag } from './drag'
 import { Markdown } from './markdown'
 import { annotationTitle, authorKinds, AuthorFace, lines, located, tone } from './annotations'
-import { useCard, type CardMemory, type Unsaved } from './notebook'
-import { TalkStrip, type Talk } from './questions'
+import { useCard, written, type CardMemory, type Unsaved } from './notebook'
+import { TalkSign, TalkStrip, type Talk } from './questions'
 import { gravityOf, speakerOf, writerOf, type Speaker } from './speakers'
-import type { LaterCheck } from './triage'
+import { isReady, whole, type LaterCheck } from './triage'
 import { ApproveToo, Habits, Reword, WritingBox, type WritingHandle } from './writing'
 
 export function commentsFor(view: View, positions?: any[], destination?: number): Comment[] {
@@ -148,6 +148,24 @@ export function commentsFor(view: View, positions?: any[], destination?: number)
     ...threads,
   ]
 }
+/** Scroll only what a card lies in. The browser's own way would also move the editor under it. */
+function bringInto(node: HTMLElement) {
+  const frame = requestAnimationFrame(() => {
+    for (let el = node.parentElement; el; el = el.parentElement) {
+      if (el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY === 'auto') {
+        const box = node.getBoundingClientRect(),
+          view = el.getBoundingClientRect(),
+          above = box.top - view.top - 8,
+          below = box.bottom + 12 - view.bottom
+        // Where it doesn't fit, its beginning counts.
+        if (below > 0) el.scrollTop += Math.min(below, above)
+        else if (above < 0) el.scrollTop += above
+      }
+      if (el.matches('.inline-thread, .comments, .floating-note, .float-stack')) return
+    }
+  })
+  return () => cancelAnimationFrame(frame)
+}
 const closedThread = (s: string) => ['closed', 'fixed', 'wont_fix', 'by_design'].includes(s)
 export type Write = (action: string, args: Record<string, unknown>) => Promise<boolean>
 export function Composer({
@@ -189,8 +207,12 @@ export function Composer({
   /** Bring back what was typed, after it was put away by mistake. */
   restore?: (text: string) => void
 }) {
-  const box = useRef<WritingHandle>(null)
+  const box = useRef<WritingHandle>(null),
+    frame = useRef<HTMLDivElement>(null)
   const [own] = useState<CardMemory>({})
+  useLayoutEffect(() => {
+    if (focus) return bringInto(frame.current!)
+  }, [])
   const note = memory ?? own
   const remember = useCard(note)
   const body = note.text ?? value
@@ -242,7 +264,7 @@ export function Composer({
     if (ok) close()
   }
   return (
-    <div className="composer" onClick={(e) => e.stopPropagation()}>
+    <div ref={frame} className="composer" onClick={(e) => e.stopPropagation()}>
       <div className="mini-header">
         {id
           ? 'Edit draft'
@@ -399,14 +421,15 @@ export type CardActions = {
   setReplies: (id: string, open: boolean) => void
   historic?: (c: Comment) => void
   originalIteration: (c: Comment) => number | undefined
-  collapsed: Set<string>
-  minimize: (id: string, value: boolean) => void
+  /** How much of it to show. Somewhere else than in the panel it is whole, unless somebody said otherwise. */
+  density: (c: Comment, elsewhere: boolean) => Density
+  /** Show more or less of one comment. */
+  resize: (c: Comment, to: 'more' | 'less', elsewhere: boolean) => void
   /** Floating notes that stay in view when their line scrolls away. */
   pinned: Set<string>
   pin: (id: string, value: boolean) => void
   /** Comments that arrived since the last look, by thread. */
   fresh: Map<number, Set<number>>
-  mineOnly: boolean
   memory: Map<string, CardMemory>
   /** Show the card under its line, or put it back in the panel. */
   inline: (c: Comment) => void
@@ -487,13 +510,14 @@ export function Card({
   a.memory.set(c.id, memory)
   const remember = useCard(memory)
   const seat = useId()
-  const minimized = a.collapsed.has(c.id)
+  const elsewhere = inline || detached,
+    chosenDensity = a.density(c, elsewhere)
   const mode = memory.mode || ''
   // A card that was read stays open, so the next one doesn't jump when it folds.
   if (selected) memory.open = true
   const open = !!memory.open || inline || detached
   const news = c.kind === 'thread' ? a.fresh.get(c.raw.id) : undefined
-  const showReplies = a.replies[c.id] ?? (inline || selected || !!c.unread || !!news?.size)
+  const showReplies = a.replies[c.id] ?? true
   const set = (next: string) =>
     remember({
       mode: next,
@@ -512,17 +536,16 @@ export function Card({
     ready = draft && c.status === 'pending',
     local = a.view.document
   const identity = a.view.session.local_identity?.id
-  const messages = thread
-    ? d.comments.filter(
-        (item: any) =>
-          !item.is_deleted &&
-          (!a.mineOnly || (identity && item.author.id?.toLowerCase() === identity.toLowerCase())),
-      )
-    : []
-  const root = thread && a.mineOnly ? messages[0] : undefined
+  const messages: any[] = thread ? d.comments.filter((item: any) => !item.is_deleted) : []
+  const responses = c.responses ?? [],
+    approved = isReady(c)
+  // Text being written never disappears because another comment was opened.
+  const writing = whole(c).some((x) => written(a.memory.get(x.id)) && a.memory.get(x.id)?.mode)
+  const density: Density = writing && chosenDensity === 'compact' ? 'expanded' : chosenDensity,
+    minimized = density === 'minimized'
   const threadId = thread ? d.id : d.thread_id
   const speaker = (m: any) => c.speakers?.get(m.id) ?? speakerOf(m, identity)
-  const who: Speaker = root ? speaker(root) : (c.voices?.[0] ?? { key: '', kind: 'unknown', name: c.author })
+  const who: Speaker = c.voices?.[0] ?? { key: '', kind: 'unknown', name: c.author }
   const author = who.name || c.author
   const org: string | undefined = a.view.capabilities?.remote ? a.view.session.provider.organization : undefined
   const pinned = a.pinned.has(c.id)
@@ -533,14 +556,14 @@ export function Card({
   const changedSince =
     judgment && (!judgment.thread_version || judgment.thread_version !== a.view.thread_versions?.[d.id])
   const mappedVersion = d.tracking?.tracked_iteration || d.tracking?.original_iteration
-  const written = c.stale && !c.atOrigin ? a.originalIteration(c) : undefined
+  const from = c.stale && !c.atOrigin ? a.originalIteration(c) : undefined
   const away = !!c.stale && !c.atOrigin
   const placed = !!c.file && located(c)
   const status = thread
     ? pretty(c.status)
     : c.stale
-      ? written
-        ? `From v${written}`
+      ? from
+        ? `From v${from}`
         : finding
           ? 'Earlier review'
           : d.thread_id
@@ -612,24 +635,61 @@ export function Card({
       </button>
     )
   }
-  const { from, notes } = memory
+  const { from: origin, notes } = memory
   const composer = {
     memory,
     write: a.write,
     focus: !memory.seat || memory.seat === seat,
     // What was begun since stays open, and gets the old text in front of it.
     restore: (text: string) =>
-      remember(memory.text?.trim() ? { text: `${text}\n\n${memory.text}` } : { mode, seat, text, from, notes }),
+      remember(
+        memory.text?.trim() ? { text: `${text}\n\n${memory.text}` } : { mode, seat, text, from: origin, notes },
+      ),
   }
+  /** The message a prepared like is for. An answer comes last, as it will on Azure. */
+  const aims = (r: Comment) =>
+      r.raw.operation_type === 'comment_reaction' && messages.some((m) => m.id === r.raw.comment_id)
+        ? r.raw.comment_id
+        : undefined,
+    response = (r: Comment) => <Response key={r.id} comment={r} thread={c} actions={a} org={org} />,
+    to = (message: number) => responses.filter((r) => aims(r) === message).map(response)
   // A comment shown in its file, or in a review of a single file, needs no name for it.
   const named = !inline && (a.view.session.files.length > 1 || !placed)
+  if (density === 'compact')
+    return (
+      <article
+        className={
+          'comment compact' +
+          (approved ? ' approved' : '') +
+          (selected ? ' chosen' : '') +
+          (a.hovered.includes(c.id) ? ' linked' : '')
+        }
+        data-comment={c.id}
+        data-tone={tone(c)}
+        onMouseEnter={() => a.hover(c.id)}
+        onMouseLeave={() => a.hover()}
+      >
+        {c.ordinal && (
+          <button
+            className={`annotation-index ${tone(c)}${c.place ? ' tentative' : ''}`}
+            title={`${inline ? 'Hide from the text' : 'Show in the text'} · ${annotationTitle(c)}`}
+            onClick={() => a.inline(c)}
+          >
+            {c.ordinal}
+          </button>
+        )}
+        <button className="line" title="Show the whole comment" onClick={() => a.resize(c, 'more', elsewhere)}>
+          <OneLine comment={c} org={org} talks={talks} />
+        </button>
+      </article>
+    )
   return (
     <article
       className={
         'comment ' +
         (news?.size ? 'has-news ' : '') +
         (selected ? 'chosen ' : '') +
-        (ready ? 'approved ' : '') +
+        (approved ? 'approved ' : '') +
         (c.ai ? 'machine ' : '') +
         (away ? 'dated ' : '') +
         (a.hovered.includes(c.id) ? 'linked ' : '') +
@@ -682,7 +742,7 @@ export function Card({
             {['external_ai', 'automation', 'system'].includes(who.kind) && (
               <small className="kind">{authorKinds[who.kind][0]}</small>
             )}
-            {c.postedBy && !root && (
+            {c.postedBy && (
               <small title={`${author} wrote this. ${pretty(c.postedBy)} posted it on Azure.`}>
                 via {c.postedBy}
               </small>
@@ -743,9 +803,7 @@ export function Card({
                 </b>
               )}
             </button>
-            <time title={new Date(root?.created_at || c.when || '').toLocaleString()}>
-              {ago(root?.created_at || c.when)}
-            </time>
+            <time title={new Date(c.when || '').toLocaleString()}>{ago(c.when)}</time>
             {c.private && <small className="private">Private</small>}
           </div>
         </div>
@@ -790,11 +848,16 @@ export function Card({
           )}
           <button
             className="icon"
-            title={minimized ? 'Expand comment' : 'Minimize comment'}
-            onClick={() => a.minimize(c.id, !minimized)}
+            title={minimized ? 'Only one line' : 'Minimize comment'}
+            onClick={() => a.resize(c, 'less', elsewhere)}
           >
-            {minimized ? <Plus /> : <Minus />}
+            <Minus />
           </button>
+          {minimized && (
+            <button className="icon" title="Expand comment" onClick={() => a.resize(c, 'more', elsewhere)}>
+              <Plus />
+            </button>
+          )}
           {threadId && !local && !minimized && (
             <button className="icon" title="Show in Azure DevOps" onClick={() => showInAzure(messages[0]?.id)}>
               <ExternalLink />
@@ -806,8 +869,10 @@ export function Card({
         </span>
       </div>
       {minimized && (
-        <button className="compact-thread crop" onClick={() => a.minimize(c.id, false)}>
-          {plain(root?.body || c.title || c.body)}
+        <button className="compact-thread" onClick={() => a.resize(c, 'more', elsewhere)}>
+          <span className="crop">{plain(c.title || c.body)}</span>
+          <Prepared c={c} />
+          {messages.length > 1 && <Replies count={messages.length - 1} />}
         </button>
       )}
       {!minimized && (
@@ -854,22 +919,22 @@ export function Card({
                     Show discussion #{check.thread}
                   </button>
                 )}
-                {a.historic && written && (
+                {a.historic && from && (
                   <button
                     className="text-btn"
-                    title={`Open v${written}, the version this was written on`}
+                    title={`Open v${from}, the version this was written on`}
                     onClick={() => a.historic?.(c)}
                   >
                     <History />
-                    Read it on v{written}
+                    Read it on v{from}
                   </button>
                 )}
               </span>
             </div>
           )}
-          {(c.body || root?.body) && (
+          {c.body && (
             <Folded open={open} show={() => remember({ open: true })}>
-              <Markdown source={root?.body || c.body} file={c.file} suggestion={suggestion} discussion />
+              <Markdown source={c.body} file={c.file} suggestion={suggestion} discussion />
             </Folded>
           )}
           {open && (finding || !!c.roles?.length || (thread && d.tracking?.original_iteration && !c.stale)) && (
@@ -957,6 +1022,7 @@ export function Card({
                 : `Show ${messages.length - 1} ${messages.length === 2 ? 'reply' : 'replies'}`}
             </button>
           )}
+          {thread && messages[0] && to(messages[0].id)}
           {thread &&
             showReplies &&
             messages.slice(1).map((m: any) => {
@@ -990,9 +1056,12 @@ export function Card({
                   {mode === 'reply:' + m.id && (
                     <Composer {...composer} thread={d.id} parent={m.id} about={m.body} close={() => set('')} />
                   )}
+                  {to(m.id)}
                 </section>
               )
             })}
+          {thread && !showReplies && messages.slice(1).map((m: any) => to(m.id))}
+          {responses.filter((r) => !aims(r)).map(response)}
           {judgment && (
             <details className="thread-check" onClick={(e) => e.stopPropagation()}>
               <summary>
@@ -1152,6 +1221,7 @@ export function Card({
               {thread ? 'Ask about thread' : 'Ask'} {answers(c.id)}
             </button>
             {priority &&
+              !approved &&
               !priority.marked &&
               !priority.until &&
               ['action', 'review'].includes(priority.bucket) && (
@@ -1173,5 +1243,237 @@ export function Card({
         </>
       )}
     </article>
+  )
+}
+
+/** Who started it and who had the last word. */
+const lastWords = (c: Comment) => {
+  const said = [...(c.speakers?.values() ?? c.voices ?? [])],
+    ends = said.length ? [said[0], said[said.length - 1]] : []
+  return [...new Map(ends.map((v) => [v.key, v])).values()]
+}
+const Replies = ({ count }: { count: number }) => (
+  <small className="replies" title={`${count} ${count === 1 ? 'reply' : 'replies'}`}>
+    <Reply />
+    {count}
+  </small>
+)
+/** What waits for you in a discussion that isn't open. */
+function Prepared({ c }: { c: Comment }) {
+  const open = (c.responses ?? []).filter((r) => r.status !== 'pending').length
+  return (
+    <>
+      {isReady(c) && (
+        <i className="prepared ready" title="Approved, not submitted yet">
+          <Check />
+        </i>
+      )}
+      {open > 0 && (
+        <i className="prepared" title={`${open} ${open === 1 ? 'response' : 'responses'} to decide on`}>
+          <Sparkles />
+          {open}
+        </i>
+      )}
+    </>
+  )
+}
+/** A comment in one row: people, first words, how it stands and where. */
+export function OneLine({
+  comment: c,
+  org,
+  talks,
+  where,
+}: {
+  comment: Comment
+  org?: string
+  talks?: Talk[]
+  /** Where it is, when that isn't here. */
+  where?: string
+}) {
+  const said = c.kind === 'thread' ? c.raw.comments.filter((m: any) => !m.is_deleted).length : 0
+  return (
+    <>
+      {lastWords(c).map((v) => (
+        <AuthorFace key={v.key} kind={v.kind} name={v.name} id={v.id} org={org} size={20} />
+      ))}
+      <span className="crop grow">{plain(c.title || c.body)}</span>
+      <TalkSign talks={talks} />
+      {c.unread && <i className="led" title="Unread activity" aria-label="Unread activity" />}
+      <Prepared c={c} />
+      {said > 1 && <Replies count={said - 1} />}
+      {c.kind === 'thread' && closedThread(c.status) && (
+        <CircleCheck className="settled" aria-label={pretty(c.status)} />
+      )}
+      <small>{where ?? lines(c)}</small>
+    </>
+  )
+}
+
+/** An answer, a like or a new state for a discussion, at the place where it will be on Azure. */
+function Response({
+  comment: c,
+  thread,
+  actions: a,
+  org,
+}: {
+  comment: Comment
+  thread: Comment
+  actions: CardActions
+  org?: string
+}) {
+  const memory = a.memory.get(c.id) ?? {}
+  a.memory.set(c.id, memory)
+  const remember = useCard(memory),
+    seat = useId(),
+    mode = memory.mode || ''
+  const d = c.raw,
+    ready = c.status === 'pending',
+    who: Speaker = c.voices?.[0] ?? { key: '', kind: 'unknown', name: c.author },
+    talks = a.talks.get(c.id) ?? [],
+    count = talks.find((t) => t.topic === c.id)?.answers,
+    source = a.behind.get(c.id),
+    check = c.stale ? a.later.get(c.id) : undefined
+  const set = (next: string) =>
+    remember({ mode: next, seat, text: undefined, approve: undefined, notes: undefined })
+  const target = thread.raw.comments.find((m: any) => m.id === d.comment_id),
+    liked = target && (thread.speakers?.get(target.id) ?? speakerOf(target))
+  return (
+    <section
+      className={`reply response${ready ? ' approved' : ''}`}
+      data-comment={c.id}
+      data-tone={tone(c)}
+      aria-label={`${ready ? 'Approved' : c.ai ? 'Suggested' : 'Draft'} by ${who.kind === 'you' ? 'you' : who.name}`}
+    >
+      <TalkStrip talks={talks} open={a.converse} />
+      <div className="byline">
+        <AuthorFace kind={who.kind} name={who.name} id={who.id} org={org} size={22} />
+        <b className="crop">{who.kind === 'you' ? 'You' : who.name}</b>
+        <time title={new Date(c.when).toLocaleString()}>{ago(c.when)}</time>
+        <span className="grow" />
+        <span
+          className="badge"
+          data-status={c.stale ? 'stale' : ready ? 'approved' : 'draft'}
+          title={
+            ready
+              ? 'It goes to Azure when you submit your review'
+              : 'Only you can see this until you approve and submit it'
+          }
+        >
+          {c.stale
+            ? ready
+              ? 'Approved · check again'
+              : 'Thread changed'
+            : ready
+              ? 'Approved'
+              : c.ai
+                ? 'Suggested'
+                : 'Draft'}
+        </span>
+      </div>
+      {d.operation_type === 'thread_status_change' && (
+        <p className="deed">
+          <CircleCheck />
+          Set the discussion to <b>{pretty(d.to_thread_status)}</b>
+        </p>
+      )}
+      {d.operation_type === 'comment_reaction' && (
+        <p className="deed">
+          <ThumbsUp />
+          {pretty(d.reaction)}{' '}
+          {liked ? (liked.kind === 'you' ? 'your message' : `${firstName(liked.name)}’s message`) : 'a message'}
+        </p>
+      )}
+      {c.stale && (
+        <small className="wait">
+          {check?.reason ??
+            'The discussion went on since this was written. Check it again before you submit it.'}
+        </small>
+      )}
+      {c.body && mode !== 'edit' && <Markdown source={c.body} file={thread.file} discussion />}
+      {source && !mode && (
+        <button
+          className="text-btn came-from"
+          title="The conversation this came from. Only you see it"
+          onClick={() => a.converse(source)}
+        >
+          <Sparkles />
+          <span className="crop">From “{source.name || source.question || 'a conversation'}”</span>
+        </button>
+      )}
+      {mode === 'history' && (
+        <div className="revisions">
+          <b>Original</b>
+          <Markdown source={d.original_body} discussion />
+          {d.edits?.map((rev: any, i: number) => (
+            <div key={i}>
+              <b>
+                {pretty(rev.actor)} · {ago(rev.at)}
+              </b>
+              <Markdown source={rev.body} discussion />
+            </div>
+          ))}
+        </div>
+      )}
+      {mode === 'edit' && (
+        <Composer
+          memory={memory}
+          write={a.write}
+          focus={!memory.seat || memory.seat === seat}
+          restore={(text) => remember({ mode: 'edit', seat, text })}
+          value={c.body}
+          id={c.id}
+          approved={ready}
+          close={() => set('')}
+        />
+      )}
+      <div className="response-acts">
+        <button
+          className={'small' + (ready ? '' : ' green')}
+          disabled={(c.stale && !ready) || d.submission_in_progress}
+          title={c.stale && !ready ? 'The discussion changed. Edit it or discard it.' : undefined}
+          onClick={() => a.write(ready ? 'unapprove' : 'approve', { id: c.id })}
+        >
+          <Check />
+          {ready ? 'Unapprove' : 'Approve'}
+        </button>
+        {d.body && !d.submission_in_progress && (
+          <button className="small" title="Edit wording" onClick={() => set('edit')}>
+            <Pencil />
+          </button>
+        )}
+        {!ready && (
+          <button
+            className="small danger"
+            title="Discard draft"
+            onClick={() => a.write('delete', { id: c.id })}
+          >
+            <ArchiveX />
+          </button>
+        )}
+        {d.original_body && (
+          <button className="small" onClick={() => set(mode === 'history' ? '' : 'history')}>
+            <History />
+            Edited
+          </button>
+        )}
+        <span className="grow" />
+        {c.run && (
+          <button className="small purple" title="Inspect supporting evidence" onClick={() => a.proof(c)}>
+            <Link />
+            Evidence
+          </button>
+        )}
+        {c.ai && (
+          <button
+            className="small purple"
+            title={count ? 'Continue your private conversation' : 'Ask about this suggestion'}
+            onClick={() => a.ask(chatAbout(c))}
+          >
+            <Sparkles />
+            Ask {!!count && <i className="answers">{count}</i>}
+          </button>
+        )}
+      </div>
+    </section>
   )
 }

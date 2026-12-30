@@ -74,7 +74,6 @@ import { About } from './about'
 import {
   annotationTitle,
   AskedAbout,
-  AuthorFace,
   lines,
   Marker,
   located,
@@ -90,10 +89,11 @@ import {
   needed,
   useAttentionTime,
   type Bucket,
+  type Attention,
   type Judgment,
 } from './attention'
 import { ChangeStream } from './change-stream'
-import { ActivityFeed, plain, Since, unseen } from './changes'
+import { ActivityFeed, Since, unseen } from './changes'
 import { copyText, sayCopied, selecting } from './clipboard'
 import { attachText } from './ask-box'
 import { Conversation } from './conversation'
@@ -111,11 +111,19 @@ import {
 import { AiAsks, AiWorking } from './glyphs'
 import { AiStatus } from './coverage'
 import { Confirm, type QueueTarget } from './dialogs'
-import { Card, chatAbout, commentsFor, Composer, type CardActions, type Write } from './discussions'
+import { Card, chatAbout, commentsFor, Composer, OneLine, type CardActions, type Write } from './discussions'
 import { Editor, type StreamSize } from './editor'
 import { ProofDialog, type Proof } from './evidence'
 import { Explorer } from './explorer'
-import { layoutChoice, layouts, useReviewLayout, type CommentLayout, type LayoutChoice } from './layout'
+import {
+  densities,
+  layoutChoice,
+  layouts,
+  useReviewLayout,
+  type CommentLayout,
+  type Density,
+  type LayoutChoice,
+} from './layout'
 import { Leads } from './leads'
 import { LiveState, useLiveReview } from './live-review'
 import { Mentions, useDirectory } from './mentions'
@@ -132,7 +140,6 @@ import {
   placeOf,
   standing,
   TalkList,
-  TalkSign,
   tally,
   type Questions,
   type Talk,
@@ -159,14 +166,18 @@ import {
   arrangeComments,
   asideSummary,
   findingText,
+  gather,
+  isReady,
   lasting,
   laterChecks,
   quietSections,
   sorts,
+  together,
   unwritten,
   type Section,
   type Sort,
 } from './triage'
+import { giveUp, onRevisit } from './trail'
 import { Empty, Loading, Modal } from './ui'
 import { learn } from './vocabulary'
 import { everyone, heard, picky, Voices, type Facets } from './voices'
@@ -215,16 +226,16 @@ const modes: Record<Mode, [string, any]> = {
 }
 const closed = ['closed', 'fixed', 'wont_fix', 'by_design']
 const emptyMarkers: Comment[] = []
+const without = <T,>(all: Record<string, T> | undefined, key: string) => {
+  const { [key]: _, ...rest } = all ?? {}
+  return rest
+}
 const noRuns: Run[] = []
 const panels = ['Discuss', 'Agent', 'Activity', 'Details']
 const clean = (s: string) => s?.replace(/^refs\/heads\//, '')
 const isMarkdown = (path: string) => /\.(md|markdown|mdown|mdx)$/i.test(path)
 const fileDir = (path: string) => path.substring(0, path.lastIndexOf('/')) || '/'
 const normalized = (path?: string) => path?.replaceAll('\\', '/').replace(/^(?:\.\/|\/)+/, '')
-const lastWords = (c: Comment) => {
-  const said = [...(c.speakers?.values() ?? c.voices ?? [])]
-  return said.length ? [said[0], said[said.length - 1]] : []
-}
 /** Files by their name now, or by the one they had before. */
 function pathsOf(files: any[]) {
   const aliases = new Map<string, string>()
@@ -312,7 +323,7 @@ export default function Cockpit({
     only = (fileOnly: boolean) => !lone && options({ fileOnly })
   const [facets, hear] = useState<Facets>(everyone)
   const [panel, tab] = useState(initial.reportId ? 'Agent' : 'Discuss'),
-    [discussionFilter, filterBy] = useState(initial.capabilities?.remote ? attentionFilter : 'All'),
+    [discussionFilter, filterBy] = useState('All'),
     [selection, select] = useState<Anchor>(),
     [creating, compose] = useState(false)
   const [chosen, focus] = useState(''),
@@ -400,8 +411,7 @@ export default function Cockpit({
     : runs.find((r) => r.completed) || runs[0]
   const runId = selectedRun?.id
   const { deck, update } = presentation.cards(panel, runId)
-  const minimized = new Set(deck.minimized ?? []),
-    pinned = new Set(deck.pinned ?? [])
+  const pinned = new Set(deck.pinned ?? [])
   const selectedJob = runId ? jobs.find((job) => job.run === runId) : undefined
   // Work in progress always comes first. The run being read in Agent only takes
   // this place when nothing is running.
@@ -687,6 +697,10 @@ export default function Cockpit({
         : [],
     [board, selectedRun, view.comparison, s.iteration.source_commit],
   )
+  const gathered = useMemo(() => gather(comments), [comments])
+  /** The card a comment is on: its own, or the discussion it answers. */
+  const homeOf = (c: Comment) =>
+    (c.kind === 'draft' && c.raw.thread_id && gathered.find((t) => t.id === `thread:${c.raw.thread_id}`)) || c
   const drafts = comments.filter((c) => c.kind === 'draft'),
     pending = drafts.filter((c) => c.status === 'pending')
   const judgments = useMemo(() => {
@@ -700,13 +714,12 @@ export default function Cockpit({
     return result
   }, [runs, view.comparison, compare])
   const attentionTime = useAttentionTime(presentation.attention)
-  const attention = useMemo(
-    () =>
-      !local && !compare
-        ? classify(view, comments, judgments, presentation.attention, attentionTime, later)
-        : new Map(),
-    [local, compare, view, comments, judgments, presentation.attention, attentionTime, later],
-  )
+  const attention = useMemo(() => {
+    if (local || compare) return new Map<string, Attention>()
+    const all = classify(view, comments, judgments, presentation.attention, attentionTime, later)
+    for (const c of gathered) if (c.responses) all.set(c.id, together(c, all))
+    return all
+  }, [local, compare, view, comments, gathered, judgments, presentation.attention, attentionTime, later])
   // Older drafts that still matter: find the lines they were written about in this version.
   const dated =
     compare || !found
@@ -759,7 +772,7 @@ export default function Cockpit({
   }
   const toDisplay = useMemo(
     () =>
-      (panel === 'Agent' ? findings : comments).map((c) => {
+      (panel === 'Agent' ? findings : gathered).map((c) => {
         const path =
           c.kind === 'draft' && historic && originalIteration(c) === to ? c.raw.anchor?.file || c.file : c.file
         const atOrigin = c.kind !== 'thread' && historic && !from && originalIteration(c) === to
@@ -776,7 +789,7 @@ export default function Cockpit({
             }
           : shown
       }),
-    [panel, findings, comments, paths, historic, from, to, history, selectedRun?.iteration, places, compare],
+    [panel, findings, gathered, paths, historic, from, to, history, selectedRun?.iteration, places, compare],
   )
   const anchored = useMemo(() => {
     const map = new Map<string, Comment[]>()
@@ -806,32 +819,30 @@ export default function Cockpit({
   const scope = triage ? toDisplay.filter((c) => here(c) && heard(c, facets)) : []
   const attentionCount = scope.filter((c) => needed(attention.get(c.id))).length
   const countOf = (bucket: Bucket) => scope.filter((c) => attention.get(c.id)?.bucket === bucket).length
-  const passing = useMemo(
-    () =>
-      toDisplay.filter(
-        (c) =>
-          filter === 'All' ||
-          (filter === attentionFilter && (needed(attention.get(c.id)) || setAside(c))) ||
-          (triage && attention.get(c.id)?.bucket === filter) ||
-          (filter === 'Drafts' && c.kind === 'draft') ||
-          (filter === 'To me' && c.toMe) ||
-          (filter === 'Other replies' && c.unread && !c.toMe) ||
-          (filter === 'Resolved' && closed.includes(c.status)) ||
-          (filter === 'My threads' && c.kind === 'thread' && c.mine) ||
-          (filter === 'My comments' &&
-            (c.kind === 'draft'
-              ? !c.ai && ['comment', 'reply'].includes(c.raw.operation_type)
-              : c.kind === 'thread' &&
-                c.raw.comments.some(
-                  (m: any) => !m.is_deleted && me && m.author.id?.toLowerCase() === me.toLowerCase(),
-                ))) ||
-          (filter === 'My resolved' && c.mine && closed.includes(c.status)) ||
-          (filter === 'Won’t fix' && c.status === 'wont_fix') ||
-          (filter === 'Unresolved' && ['active', 'pending'].includes(c.status) && c.kind === 'thread') ||
-          (filter === 'Approved' && c.status === 'pending' && c.kind === 'draft'),
-      ),
-    [toDisplay, filter, me, attention, triage],
-  )
+  const passing = useMemo(() => {
+    const listed = (c: Comment): boolean =>
+      !!c.responses?.some(listed) ||
+      filter === 'All' ||
+      (filter === attentionFilter && (needed(attention.get(c.id)) || setAside(c))) ||
+      (triage && attention.get(c.id)?.bucket === filter) ||
+      (filter === 'Drafts' && c.kind === 'draft') ||
+      (filter === 'To me' && c.toMe) ||
+      (filter === 'Other replies' && c.unread && !c.toMe) ||
+      (filter === 'Resolved' && closed.includes(c.status)) ||
+      (filter === 'My threads' && c.kind === 'thread' && c.mine) ||
+      (filter === 'My comments' &&
+        (c.kind === 'draft'
+          ? !c.ai && ['comment', 'reply'].includes(c.raw.operation_type)
+          : c.kind === 'thread' &&
+            c.raw.comments.some(
+              (m: any) => !m.is_deleted && me && m.author.id?.toLowerCase() === me.toLowerCase(),
+            ))) ||
+      (filter === 'My resolved' && c.mine && closed.includes(c.status)) ||
+      (filter === 'Won’t fix' && c.status === 'wont_fix') ||
+      (filter === 'Unresolved' && ['active', 'pending'].includes(c.status) && c.kind === 'thread') ||
+      (filter === 'Approved' && c.status === 'pending' && c.kind === 'draft')
+    return toDisplay.filter(listed)
+  }, [toDisplay, filter, me, attention, triage])
   const filtered = useMemo(() => passing.filter((c) => heard(c, facets)), [passing, facets])
   const currentFile = filtered.filter((c) => c.file === file)
   // The order depends on the comments, never on the file being read. Otherwise
@@ -853,18 +864,37 @@ export default function Cockpit({
   const isOpen = (s: Section) =>
     s.items.some((c) => c.id === chosen) ||
     ((lasting(s.key) ? panes.sections : fileSections)?.[s.key] ??
-      (sections.length === 1 || !quietSections.includes(s.key)))
+      (sections.length === 1 || picky(facets) > 0 || !quietSections.includes(s.key)))
   const fold = (s: Section, open: boolean) => {
     if (!open && s.items.some((c) => c.id === chosen)) focus('')
     if (lasting(s.key)) options({ sections: { ...panes.sections, [s.key]: open } })
     else foldFile((old) => ({ ...old, [s.key]: open }))
   }
   const reachable = checking ? [] : sections.filter((s) => !s.title || isOpen(s)).flatMap((s) => s.items)
+  /** Comments opened from the text while the list leaves them out. */
+  const [peeked, peek] = useState<string[]>([])
+  useEffect(() => peek([]), [filter, facets, panel, file])
+  // The text keeps a hint of every comment, also of those that are done or not in the list.
   const markers = useMemo(() => {
     const ids = new Set(filtered.map((c) => c.id))
-    return new Map([...anchored].map(([path, items]) => [path, items.filter((c) => ids.has(c.id))]))
-  }, [anchored, filtered])
-  const eligible = useMemo(() => markers.get(file) ?? [], [markers, file])
+    const why = (c: Comment) => {
+      if (!ids.has(c.id)) return 'Not in this list'
+      const a = attention.get(c.id)
+      if (isReady(c) || !a || !['done', 'later', 'aside'].includes(a.bucket)) return
+      return a.bucket === 'later' ? `Snoozed ${a.reason[0].toLowerCase()}${a.reason.slice(1)}` : a.reason
+    }
+    return new Map(
+      [...anchored].map(([path, items]) => [
+        path,
+        items.map((c) => {
+          const quiet = why(c)
+          return quiet ? { ...c, quiet } : c
+        }),
+      ]),
+    )
+  }, [anchored, filtered, attention])
+  const listed = new Set(filtered.map((c) => c.id)),
+    eligible = (markers.get(file) ?? emptyMarkers).filter((c) => listed.has(c.id))
   const counts = useMemo(() => {
     const all = new Map<string, number>()
     for (const c of filtered)
@@ -889,18 +919,28 @@ export default function Cockpit({
   const floats = Object.fromEntries(Object.entries(deck.floats || {}).filter(([id]) => visibleIds.has(id)))
   const stacked = deck.stack ?? (layout === 'floating' ? toDisplay.map((c) => c.id) : [])
   const stack = stacked.filter((id) => visibleIds.has(id) && !floats[id])
-  const onPage = eligible.filter((c) => {
+  const placeOfCard = (c: Comment) =>
+    // On Azure it has another name, and stays where it was written.
+    deck.inline?.[c.id] ?? (c.kind === 'thread' && c.draftId ? deck.inline?.[c.draftId] : undefined)
+  const onPage = (markers.get(file) ?? emptyMarkers).filter((c) => {
+    if (!listed.has(c.id) && !peeked.includes(c.id)) return false
     if (floats[c.id] || stack.includes(c.id) || (c.side === 'left' && mode !== 'split' && !diff?.right.missing))
       return false
-    const choice = deck.inline?.[c.id]?.surface
+    const choice = placeOfCard(c)?.surface
     return choice ? choice !== 'panel' : layout === 'inline'
   })
   const expandedIds = new Set(onPage.map((c) => c.id))
-  function minimize(id: string, value: boolean) {
-    const next = new Set(minimized)
-    if (value) next.add(id)
-    else next.delete(id)
-    update({ minimized: [...next] })
+  const usualDensity = panes.density ?? 'expanded'
+  const ownDensity = (id: string): Density | undefined =>
+    deck.density?.[id] ?? (deck.minimized?.includes(id) ? 'minimized' : undefined)
+  function setDensity(density: Density | undefined, ...ids: string[]) {
+    update((old) => {
+      const next = { ...old.density }
+      for (const id of ids)
+        if (density) next[id] = density
+        else delete next[id]
+      return { ...old, density: next, minimized: old.minimized?.filter((id) => !ids.includes(id)) }
+    })
   }
   function placeAll(inline: boolean) {
     const targets = inline ? eligible : visible
@@ -922,7 +962,6 @@ export default function Cockpit({
         floats,
         inline: places,
         stack: inline ? rest : [...rest, ...ids],
-        minimized: inline ? old.minimized?.filter((id) => !ids.has(id)) : old.minimized,
       }
     })
   }
@@ -1210,7 +1249,8 @@ export default function Cockpit({
   useInputs(() => {
     if (conversation) converse(conversation.talk)
   }, [conversation])
-  function navigate(c: Comment) {
+  function navigate(wanted: Comment) {
+    const c = homeOf(wanted)
     // Selecting an old or file-level card must still advance traversal, even if
     // this comparison has no line to reveal for it.
     const selectCard = (jumpToSource: boolean) => {
@@ -1220,7 +1260,7 @@ export default function Cockpit({
       requestJump(jumpToSource && c.start ? c.id : undefined)
       inspect(true)
       requestAnimationFrame(() => {
-        const card = root.current?.querySelector(`[data-comment="${CSS.escape(c.id)}"]`)
+        const card = root.current?.querySelector(`[data-comment="${CSS.escape(wanted.id)}"]`)
         if (!card?.closest('.inline-thread')) card?.scrollIntoView({ block: 'nearest' })
         root.current?.querySelector('.file.chosen')?.scrollIntoView({ block: 'nearest' })
       })
@@ -1247,7 +1287,8 @@ export default function Cockpit({
     selectCard(true)
   }
   /** Go to a comment. The list stays as it is when it can show the comment. */
-  function visitComment(c: Comment) {
+  function visitComment(wanted: Comment) {
+    const c = homeOf(wanted)
     if (panel !== 'Discuss' || chat) selectPanel('Discuss')
     if (panel !== 'Discuss' || !filtered.some((shown) => shown.id === c.id)) {
       filterBy('All')
@@ -1255,7 +1296,7 @@ export default function Cockpit({
     }
     // Its file opens with it. Only a comment on the whole pull request has none.
     if (!paths.resolve(c.file)) only(false)
-    navigate(c)
+    navigate(wanted)
   }
   /** Open one Azure discussion, from the change strip or the activity list. */
   function openThread(id: number) {
@@ -1265,6 +1306,7 @@ export default function Cockpit({
     presentation.cards('Discuss', undefined, path).update((old) => ({
       ...old,
       minimized: old.minimized?.filter((k) => k !== target.id),
+      density: { ...old.density, [target.id]: 'expanded' },
       replies: { ...old.replies, [target.id]: true },
       inline: layout === 'markers' ? { ...old.inline, [target.id]: { surface: 'source' } } : old.inline,
     }))
@@ -1300,6 +1342,28 @@ export default function Cockpit({
     window.addEventListener('keydown', ask, true)
     return () => window.removeEventListener('keydown', ask, true)
   })
+  useEffect(() => {
+    if (!selection || creating) return
+    const drop = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open], [role=menu]'))
+        return
+      if ((e.target as HTMLElement).closest?.('textarea:not(.inputarea), input, select')) return
+      document.getSelection()?.removeAllRanges()
+      select(undefined)
+    }
+    window.addEventListener('keydown', drop)
+    return () => window.removeEventListener('keydown', drop)
+  }, [selection, creating])
+  // Back and forward can lead to a place in another file, or in the rendered text of this one.
+  const revisiting = useRef((_: string) => {})
+  revisiting.current = (wanted) => {
+    const path = paths.resolve(wanted)
+    if (!path || continuous) return giveUp()
+    const shown = presentation.readerOf(path).mode ?? (isMarkdown(path) ? 'both' : undefined)
+    if (shown !== 'both' && shown !== 'preview') updateReader({ mode: 'both' }, path)
+    choose(path)
+  }
+  useEffect(() => onRevisit((path) => revisiting.current(path)), [])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
@@ -1348,10 +1412,11 @@ export default function Cockpit({
     group: string[] = [id],
     replace?: string,
   ) {
-    const talk = talks.find((t) => t.topic === id)
+    // A conversation about a comment has the comment's name. The number is always the comment.
+    const c = inFile.find((c) => c.id === id),
+      talk = !c && talks.find((t) => t.topic === id)
     if (talk) return converse(talk)
     if (creating) return
-    const c = inFile.find((c) => c.id === id)
     if (!c?.start) return
     const open = replace ? [] : group.filter((key) => expandedIds.has(key))
     if (open.length) {
@@ -1370,9 +1435,11 @@ export default function Cockpit({
         floats: locations,
         stack: stacked.filter((k) => k !== id),
         minimized: (old.minimized ?? []).filter((k) => k !== id),
+        density: without(old.density, id),
         inline: places,
       }
     })
+    if (!listed.has(id)) peek((old) => [...old, id])
     select(undefined)
     focus(id)
     showInline(id)
@@ -1387,6 +1454,7 @@ export default function Cockpit({
       ...old,
       stack: old.stack?.filter((k) => k !== c.id),
       minimized: old.minimized?.filter((k) => k !== c.id),
+      density: without(old.density, c.id),
       inline: { ...old.inline, [c.id]: { surface: 'source' } },
     }))
     navigate(c)
@@ -1430,7 +1498,7 @@ export default function Cockpit({
         // Stay in the list being worked on when it will show the new draft.
         if (panel !== 'Discuss' || ![attentionFilter, 'All', 'Drafts'].includes(filter)) {
           selectPanel('Discuss')
-          filterBy(triage || panel !== 'Discuss' ? attentionFilter : 'All')
+          filterBy('All')
         } else if (shelf.at === 'expanded' || (chat && args.conversation === chat.topic))
           notify(approve ? 'Saved and approved' : 'Saved as a draft', false, {
             label: 'Show it',
@@ -1443,7 +1511,15 @@ export default function Cockpit({
           yours = { voices: [{ key: 'you' }] } as Comment
         if (!moved && !heard(yours, facets)) hear(everyone)
         if (action === 'restore' || (action === 'create' && !args.file)) only(false)
-        focus(result.id)
+        const op = result.view.session.draft_operations[result.id],
+          home = op?.thread_id && gathered.some((c) => c.id === `thread:${op.thread_id}`)
+        focus(home ? `thread:${op.thread_id}` : result.id)
+        // What was written in the text is read there.
+        if (action === 'create' && args.start && ['source', 'preview'].includes(args.origin as string))
+          presentation.cards('Discuss', undefined, args.file as string).update((old) => ({
+            ...old,
+            inline: { ...old.inline, [result.id]: { surface: args.origin as Surface } },
+          }))
         if (action === 'state' || action === 'reaction')
           notify(
             approve && !result.waits
@@ -1558,6 +1634,12 @@ export default function Cockpit({
     fresh,
     markAttention: (id, mark) => {
       presentation.markAttention(id, mark)
+      // What is prepared for a discussion is read with it.
+      for (const r of gathered.find((c) => c.id === id)?.responses ?? []) {
+        const stamp = attention.get(r.id)?.stamp
+        presentation.markAttention(r.id, mark && stamp && { ...stamp, until: mark.until })
+      }
+      if (mark && (floats[id] || stack.includes(id) || expandedIds.has(id))) dock(id)
       highlight([])
       if (chosen === id) focus('')
       notify(
@@ -1585,8 +1667,21 @@ export default function Cockpit({
       dest(iteration)
     },
     originalIteration,
-    collapsed: minimized,
-    minimize,
+    density: (c, elsewhere) => ownDensity(c.id) ?? (elsewhere || c.id === chosen ? 'expanded' : usualDensity),
+    resize: (c, to, elsewhere) => {
+      const now = ownDensity(c.id)
+      // In a list of short comments the one being read is open, and closes when it is put away.
+      const usual = !elsewhere && usualDensity !== 'expanded'
+      if (to === 'more') {
+        setDensity(usual ? undefined : 'expanded', c.id)
+        if (usual) navigate(c)
+      } else if (now === 'minimized' || (usual && usualDensity === 'minimized' && c.id !== chosen))
+        setDensity('compact', c.id)
+      else {
+        setDensity(usual ? undefined : 'minimized', c.id)
+        if (usual && c.id === chosen) focus('')
+      }
+    },
     pinned,
     pin: (id, value) =>
       update((old) => ({
@@ -1595,7 +1690,6 @@ export default function Cockpit({
       })),
     replies: deck.replies ?? {},
     setReplies: (id, value) => update((old) => ({ ...old, replies: { ...old.replies, [id]: value } })),
-    mineOnly: filter === 'My comments',
     memory: notebook.cards,
     inline: showInText,
     hovered,
@@ -1757,7 +1851,7 @@ export default function Cockpit({
     })
   }
   for (const expanded of onPage) {
-    const inline = deck.inline?.[expanded.id]
+    const inline = placeOfCard(expanded)
     const surface = inline?.surface === 'preview' || mode === 'preview' ? 'preview' : 'source'
     const same = (diff?.path === file ? marksIn(diff) : eligible).filter(
       (c) => inline?.group?.includes(c.id) || (c.start === expanded.start && c.side === expanded.side),
@@ -1953,7 +2047,7 @@ export default function Cockpit({
     return comment ? [{ comment, at }] : []
   })
   const panelCount: Record<string, [number, string]> = {
-    Discuss: [local || found ? comments.filter((c) => !setAside(c)).length : 0, ''],
+    Discuss: [local || found ? gathered.filter((c) => !setAside(c)).length : 0, ''],
     Agent: [findings.length, ''],
     Activity: [news.length, 'need'],
   }
@@ -2111,9 +2205,13 @@ export default function Cockpit({
   const special = !['All', attentionFilter].includes(filter)
   const voices = (
     <Voices
-      items={passing.filter((c) => here(c) && !setAside(c))}
+      items={toDisplay.filter((c) => here(c) && !setAside(c))}
       chosen={facets}
-      choose={hear}
+      choose={(next) => {
+        hear(next)
+        // Whoever is picked by name is wanted, even if nothing of theirs needs an answer.
+        if (picky(next) && !passing.some((c) => here(c) && heard(c, next))) filterBy('All')
+      }}
       org={org}
       runLabel={(id) => {
         const r = runs.find((run) => run.id === id)
@@ -2151,8 +2249,12 @@ export default function Cockpit({
       any={!!visible.length}
       canInline={!!eligible.length}
       changed={!!Object.keys(deck).length}
-      minimize={() => update({ minimized: [...new Set([...minimized, ...visibleIds])] })}
-      expand={() => update({ minimized: [...minimized].filter((id) => !visibleIds.has(id)) })}
+      density={usualDensity}
+      dense={(density) => {
+        options({ density })
+        setDensity(undefined, ...visibleIds)
+        focus('')
+      }}
       inline={() => placeAll(true)}
       float={() => placeAll(false)}
       reset={() => {
@@ -2365,13 +2467,12 @@ export default function Cockpit({
                           {c.ordinal}
                         </i>
                       )}
-                      {/* Who started it and who had the last word */}
-                      {[...new Map(lastWords(c).map((v) => [v.key, v])).values()].map((v) => (
-                        <AuthorFace key={v.key} kind={v.kind} name={v.name} id={v.id} org={org} size={20} />
-                      ))}
-                      <span className="crop grow">{plain(c.title || c.body)}</span>
-                      <TalkSign talks={talksAbout.get(c.id)} />
-                      <small>{away ? 'Floating' : lines(c)}</small>
+                      <OneLine
+                        comment={c}
+                        org={org}
+                        talks={talksAbout.get(c.id)}
+                        where={away ? 'Floating' : 'In the text'}
+                      />
                       <PanelRightOpen />
                     </button>
                   ) : (
@@ -2546,7 +2647,7 @@ export default function Cockpit({
         notes,
         from,
       })
-      minimize(card.id, false)
+      setDensity('expanded', homeOf(card).id)
       if (to.parent) actions.setReplies(card.id, true)
       return visitComment(card)
     }
@@ -3219,8 +3320,8 @@ function Arrange({
   any,
   canInline,
   changed,
-  minimize,
-  expand,
+  density,
+  dense,
   inline,
   float,
   reset,
@@ -3230,8 +3331,8 @@ function Arrange({
   any: boolean
   canInline: boolean
   changed: boolean
-  minimize: () => void
-  expand: () => void
+  density: Density
+  dense: (density: Density) => void
   inline: () => void
   float: () => void
   reset: () => void
@@ -3279,6 +3380,22 @@ function Arrange({
               )
             })}
           </fieldset>
+          <div className="arrange-density">
+            <small id="density-label">How much of each in the panel</small>
+            <div className="segmented" role="group" aria-labelledby="density-label">
+              {(Object.keys(densities) as Density[]).map((key) => (
+                <button
+                  key={key}
+                  className={density === key ? 'on' : ''}
+                  aria-pressed={density === key}
+                  title={densities[key][1]}
+                  onClick={act(() => dense(key))}
+                >
+                  {densities[key][0]}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="arrange-actions" role="group" aria-label="The comments listed now">
             <small>The comments listed now</small>
             <button
@@ -3294,12 +3411,6 @@ function Arrange({
               onClick={act(float)}
             >
               All floating
-            </button>
-            <button disabled={!any} onClick={act(minimize)}>
-              Minimize all
-            </button>
-            <button disabled={!any} onClick={act(expand)}>
-              Expand all
             </button>
           </div>
           {changed && (
@@ -3343,7 +3454,10 @@ function Legend() {
         <span>
           <i className="key-dot automation" /> Automation
         </span>
-        <p>Round marks are people, square marks are machines.</p>
+        <p>Round marks are people, square marks are machines. A tick means approved, not submitted yet.</p>
+        <p>
+          An empty mark is a comment that is done, snoozed or not in your list. It still opens with a click.
+        </p>
         <p>Click a number to show its comment in the text, and again to put it back.</p>
         <p>A dashed number is a comment on an older version, at the place its lines have now.</p>
         <p>Drag a card by its grip to float it.</p>

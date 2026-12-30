@@ -28,13 +28,13 @@ def exercise(page, click, screen):
     page.keyboard.press('Control+f');page.get_by_label('Find in file').fill('item083')
     page.locator('.modified .file-hit.current').first.wait_for()
     page.get_by_label('Find in file').fill('item001');settled();page.keyboard.press('Escape')
-    arrange(page,'Minimize all');assert page.locator('.comments .comment.minimized').count()==4
+    arrange(page,'Short');assert page.locator('.comments .comment.minimized').count()==4
     assert code.locator('.pin').count()==2
-    arrange(page,'Expand all');arrange(page,'All floating');assert page.locator('.float-stack .comment').count()==4
+    arrange(page,'Whole');arrange(page,'All floating');assert page.locator('.float-stack .comment').count()==4
     click('Return all');page.locator('.float-stack').wait_for(state='detached')
     page.get_by_label('Filter comments').select_option('My comments')
     assert page.locator('.comments .comment').count()==2
-    assert not page.get_by_text('The order may be empty.',exact=True).count()
+    assert page.get_by_text('The order may be empty.',exact=True).count(),'A discussion is always read as a whole'
     page.get_by_label('Filter comments').select_option('All')
     page.get_by_title('Show in Azure DevOps',exact=True).first.click()
     page.locator('.comments .ado-mention').first.wait_for()
@@ -85,12 +85,13 @@ def exercise(page, click, screen):
     assert '@[Alex Chen]' in inline.locator('textarea').input_value()
     screen('line-comment')
     page.keyboard.press('Control+Enter')
+    inline.locator('.comment').filter(has_text='Whole line via plus').wait_for();inline.get_by_label('Show in the text').click()
     page.locator('.inspector .comment').filter(has_text='Whole line via plus').wait_for()
     page.locator('.original .line-numbers').filter(has_text='5').first.click()
     inline.get_by_text('Original · L5').wait_for()
     inline.locator('textarea').fill('Left line via number')
     click('Save draft')
-    page.get_by_text('Left line via number', exact=True).wait_for()
+    inline.get_by_text('Left line via number', exact=True).wait_for();inline.get_by_label('Show in the text').click()
     line(3).click(position=dict(x=36,y=10))
     page.keyboard.press('Control+Enter')
     inline.locator('.mini-header').filter(has_text='L3').wait_for()
@@ -99,7 +100,7 @@ def exercise(page, click, screen):
     page.keyboard.press('Shift+End')
     near(line(12));screen('selection-code')
     click('Comment');inline.locator('textarea').fill('Only the selected text')
-    click('Save draft');page.get_by_text('Only the selected text',exact=True).wait_for()
+    click('Save draft');inline.get_by_text('Only the selected text',exact=True).wait_for()
     page.get_by_title('Close PR view').click()
     click('Open review');page.get_by_text('Text or Markdown file').click()
     paper = page.locator('.preview-pane')
@@ -127,7 +128,8 @@ def exercise(page, click, screen):
     selection.dblclick()
     near(selection);screen('selection-paper')
     click('Note');paper.locator('.paper-thread textarea').fill('Remember this heading')
-    click('Save note');paper.locator('.paper-pin').first.wait_for()
+    click('Save note');paper.locator('.paper-thread').get_by_text('Remember this heading',exact=True).wait_for()
+    paper.locator('.paper-pin').first.click();paper.locator('.paper-thread').wait_for(state='detached')
     section(9).locator('span').first.hover(position=dict(x=20,y=8))
     page.locator('.inspector .comment.linked').wait_for()
     paper.locator('.paper-pin').first.click()
@@ -144,7 +146,7 @@ def exercise(page, click, screen):
     assert page.evaluate('Array.from(CSS.highlights.get("file-current"))[0].toString()')=='Review the details'
     screen('find-rendered');page.get_by_title('Close search').click()
     scroll_to(24);start=top();assert start>1000
-    section(25).locator('span').first.click();settled()
+    section(25).locator('span').first.dblclick();settled()
     assert abs(top()-start)<3, (top(),start)
     near(section(25));screen('rendered-only')
     click('Raw + rendered');raw.locator('.view-line').filter(has_text='Section 024').first.wait_for()
@@ -155,7 +157,7 @@ def exercise(page, click, screen):
     click('Rendered')
     section(17).locator('span').first.dblclick()
     click('Note');paper.locator('.paper-thread textarea').fill('Second heading')
-    click('Save note');page.locator('.comments .comment').nth(1).wait_for()
+    click('Save note');paper.locator('.paper-thread',has_text='Second heading').wait_for()
     arrange(page,'All in the text');paper.locator('.paper-thread').nth(1).wait_for(state='attached')
     paper.locator('.paper-thread',has_text='Second heading').wait_for()
     scroll_to(9)

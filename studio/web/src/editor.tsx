@@ -33,6 +33,7 @@ import {
   SelectionTools,
   fullLine,
   located,
+  loudFirst,
   markerTitle,
   Marker,
   tone,
@@ -504,10 +505,11 @@ export function Editor({
         if (!groups.has(c.start)) groups.set(c.start, [])
         groups.get(c.start)!.push(c)
       }
-      for (const [line, group] of groups) {
+      for (const [line, found] of groups) {
+        const group = loudFirst(found)
         const first = group[0],
           button = document.createElement('button')
-        button.className = `pin ${tone(first)}${first.place ? ' tentative' : ''} ${group.map((c) => traceClass(c.id)).join(' ')}`
+        button.className = `pin ${tone(first)}${first.place ? ' tentative' : ''}${first.quiet ? ' quiet' : ''} ${group.map((c) => traceClass(c.id)).join(' ')}`
         next.push({ node: button, group })
         if (first.kind === 'talk') button.dataset.state = first.status
         button.title = markerTitle(group)
@@ -542,7 +544,13 @@ export function Editor({
   useEffect(() => {
     const groups = Object.entries(edit.current).map(([side, pane]) => {
       const m = pane.getModel()!
-      const marked = comments.filter((c) => located(c) && c.side === side && c.start! <= m.getLineCount())
+      const marked = comments.filter(
+        (c) =>
+          located(c) &&
+          c.side === side &&
+          c.start! <= m.getLineCount() &&
+          (!c.quiet || hovered.includes(c.id) || focus?.id === c.id),
+      )
       return pane.createDecorationsCollection(
         marked.map((c) => {
           const a = c.start!,
@@ -736,7 +744,7 @@ export function Editor({
           comments={comments}
           selection={selection}
           onSelect={(s, where) => {
-            location.current = where
+            if (where) location.current = where
             onSelect(s)
           }}
           onCreate={onCreate}

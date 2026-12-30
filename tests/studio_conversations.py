@@ -909,7 +909,7 @@ def composing(c):
         # Whoever is still talking stays there. The comment and the conversation lead to each other.
         out = p.at.locator('.came-out', has_text='Your comment on L16–18 · Draft')
         out.click()
-        saved = page.locator('.comments .comment', has_text='Who releases')
+        saved = page.locator('.inline-thread .comment', has_text='Who releases')
         saved.locator('.came-from', has_text='From “Holds”').click()
         out.wait_for()
         p.box.fill('')
@@ -1000,18 +1000,18 @@ def composing(c):
         reply.get_by_role('button', name='Cancel').click()
 
         # One's own draft gets a new wording in its own card, and shows what it said before.
-        mine = page.locator('.comments .comment', has_text='Who releases')
+        mine = page.locator('.inline-thread .comment', has_text='Who releases')
         mine.get_by_role('button', name='Ask', exact=False).last.click()
         p.ask('Too short?', text='Say when.')
         p.hear('Say when.')
         c.pen(text='Who releases `stock17`, and when?')
         write_it(draft('Rewrite your draft'))
-        edit = page.locator('.comments .comment .composer')
+        edit = page.locator('.inline-thread .comment .composer')
         edit.wait_for()
         assert 'one ```suggestion block' in c.written()[-1]['instructions'], 'A draft can keep its suggestion'
         assert edit.locator('.mini-header').inner_text().startswith('Edit draft') and edit.locator('textarea').input_value() == 'Who releases `stock17`, and when?' and c.written()[-1]['input']['current'] == 'Who releases `stock17`?'
         edit.get_by_role('button', name='Save edit').click()
-        page.locator('.comments .comment', has_text='and when?').locator('.came-from').wait_for()
+        page.locator('.inline-thread .comment', has_text='and when?').locator('.came-from').wait_for()
         c.pen()
         page.get_by_title('Close PR view').click()
     browser(c.desk, c.url, None, CAPTURES, scenario=scenario)

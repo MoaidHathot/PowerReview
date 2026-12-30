@@ -715,6 +715,36 @@ html[data-resizing] .editor-host {
 .both .preview-pane {
   border-left: 1px solid var(--line);
 }
+/* The way back after a link in the page led somewhere else */
+.jumped-here {
+  position: sticky;
+  bottom: 14px;
+  left: 14px;
+  z-index: 8;
+  display: flex;
+  width: fit-content;
+  margin: -46px 0 14px 14px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--ink);
+  box-shadow: var(--float);
+  animation: lead 0.16s ease-out;
+}
+.jumped-here button {
+  gap: 7px;
+  padding: 5px 9px;
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: 600;
+}
+.jumped-here button:hover {
+  background: color-mix(in srgb, var(--bg) 16%, transparent);
+  color: var(--bg);
+}
+.jumped-here svg {
+  width: 14px;
+  height: 14px;
+}
 .page-sheet {
   position: relative;
 }
@@ -850,6 +880,63 @@ html[data-resizing] .editor-host {
   background: none;
   box-shadow: none;
   color: var(--pin);
+}
+/* Done, snoozed or not in the list: a hint, in the colour and shape of whoever wrote it */
+:root :is(.pin, .paper-pin).quiet {
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--pin);
+}
+:is(.pin, .paper-pin).quiet::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--pin);
+  border-radius: 2px;
+  opacity: 0.7;
+}
+:is(.pin, .paper-pin).quiet:is(.you, .discussion)::before {
+  border-radius: 50%;
+}
+:is(.pin, .paper-pin).quiet:hover::before {
+  background: var(--pin);
+  opacity: 1;
+}
+:is(.pin, .paper-pin).quiet:has(.snoozed)::before {
+  display: none;
+}
+.quiet .snoozed {
+  width: 13px;
+  height: 13px;
+  opacity: 0.8;
+}
+:is(.pin, .paper-pin) .ready {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: grid;
+  place-items: center;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 1.5px var(--code);
+}
+:is(.pin, .paper-pin) .unread {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--code);
+  border-radius: 50%;
+  background: var(--need);
+}
+:is(.pin, .paper-pin) .ready svg {
+  width: 8px;
+  height: 8px;
+  stroke-width: 4;
 }
 .monaco-editor button.pin,
 .paper-pin {
@@ -1480,6 +1567,14 @@ html[data-resizing] .editor-host {
   display: block;
   font-weight: 400;
 }
+.arrange-density small {
+  display: block;
+  padding-bottom: 6px;
+}
+.arrange-density .segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
 .arrange-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1799,14 +1894,16 @@ html[data-resizing] .editor-host {
 .minimized .comment-head {
   align-items: center;
 }
-.minimized :is(.where, .badge, .gravity) {
+.minimized :is(.where, .gravity) {
   display: none;
 }
 .minimized .card-tools {
   bottom: -3px;
 }
 .compact-thread {
-  display: block;
+  display: flex;
+  justify-content: flex-start;
+  gap: 7px;
   width: 100%;
   padding: 0 0 0 32px;
   color: var(--mute);
@@ -1815,6 +1912,161 @@ html[data-resizing] .editor-host {
 }
 .compact-thread:hover {
   background: none;
+}
+.compact-thread .crop {
+  flex: 1;
+}
+/* A comment in one line: solid where it is, dashed (.pin-trail) where it is only remembered */
+.comment.compact {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  padding: 0 9px 0 11px;
+  border-radius: 8px;
+}
+.comment.compact:not(:has(+ .compact)) {
+  margin-bottom: 9px;
+}
+.compact .line {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  color: var(--soft);
+  font: 400 13px/1.4 var(--text);
+  text-align: left;
+}
+.compact .line:hover {
+  background: none;
+  color: var(--ink);
+}
+:is(.compact, .pin-trail) .author-face + .author-face {
+  margin-left: -13px;
+}
+:is(.compact, .pin-trail) .author-face + .author-face .face {
+  box-shadow: 0 0 0 2px var(--lift);
+}
+.compact small {
+  font-family: var(--ui);
+  font-size: 12.5px;
+}
+.replies {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--mute);
+  font: 400 12.5px/1 var(--ui);
+  font-variant-numeric: tabular-nums;
+}
+:is(.compact, .pin-trail, .compact-thread) .replies svg {
+  width: 12px;
+  height: 12px;
+}
+:is(.compact, .pin-trail) .settled {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--ok);
+}
+/* What waits for you in it: something to decide, or something that is ready to go */
+.prepared {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--ai);
+  font: 600 12px/1 var(--ui);
+}
+:is(.compact, .pin-trail, .compact-thread) .prepared svg {
+  width: 13px;
+  height: 13px;
+}
+.prepared.ready {
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ok);
+  color: var(--on-colour);
+}
+:is(.compact, .pin-trail, .compact-thread) .prepared.ready svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 3;
+}
+/* Ready to go out: its own stripe, and its own part of the tray */
+.comment.approved:not(.chosen, .linked) {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--edge));
+}
+.comment.approved {
+  background: linear-gradient(color-mix(in srgb, var(--ok) 6%, transparent) 0 0), var(--lift);
+}
+.comment-group[data-section='ready'] {
+  margin: 0 -10px 9px -13px;
+  padding: 0 10px 1px 13px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ok) 45%, transparent);
+  background: color-mix(in srgb, var(--ok) 9%, transparent);
+}
+[data-section='ready'] .group-bar {
+  background: linear-gradient(color-mix(in srgb, var(--ok) 9%, var(--well)) 82%, transparent);
+}
+[data-section='ready'] .group-bar :is(span, svg, small) {
+  color: var(--ok);
+}
+/* Prepared for this discussion, at the place it will have on Azure */
+.reply.response {
+  margin-left: 15px;
+  padding: 8px 10px 5px 14px;
+  border: 1px dashed color-mix(in srgb, var(--pin) 60%, var(--edge));
+  border-left: 3px solid var(--pin);
+  border-radius: 3px 8px 8px 3px;
+  background: color-mix(in srgb, var(--pin) 5%, transparent);
+}
+.reply .reply.response {
+  margin: 6px 0 2px;
+}
+.reply.response.approved {
+  border: 1px solid color-mix(in srgb, var(--ok) 55%, transparent);
+  border-left: 3px solid var(--ok);
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+}
+.response .talk-strip {
+  margin: -8px -10px 7px -14px;
+}
+.deed {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 2px 0;
+}
+.deed svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--pin);
+}
+.response-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px;
+  margin: 3px 0 0 -5px;
+}
+.response-acts .small {
+  color: var(--soft);
+}
+.response-acts .small:hover {
+  color: var(--ink);
+}
+.response-acts .small.purple {
+  color: var(--ai);
+}
+.response-acts .small.danger:hover {
+  color: var(--no);
 }
 .comment p {
   font-size: 14px;
@@ -1883,7 +2135,7 @@ html[data-resizing] .editor-host {
 .comment-actions .small.purple {
   color: var(--ai);
 }
-.comment-actions .small.green {
+:is(.comment-actions, .response-acts) .small.green {
   margin-right: 3px;
   padding-inline: 9px;
   border-color: color-mix(in srgb, var(--ok) 60%, transparent);
@@ -1892,7 +2144,7 @@ html[data-resizing] .editor-host {
   color: var(--ok);
   font-weight: 600;
 }
-.comment-actions .small.green:hover:not(:disabled) {
+:is(.comment-actions, .response-acts) .small.green:hover:not(:disabled) {
   background: color-mix(in srgb, var(--ok) 22%, var(--lift));
 }
 .comment-actions .small.danger:hover {
@@ -2135,9 +2387,6 @@ html[data-resizing] .editor-host {
 .pin-trail:has(+ .pin-trail) {
   margin-bottom: 4px;
 }
-.pin-trail .author-face + .author-face {
-  margin-left: -13px;
-}
 .pin-trail .author-face + .author-face .face {
   box-shadow: 0 0 0 2px var(--well);
 }
@@ -2165,8 +2414,12 @@ html[data-resizing] .editor-host {
   background: var(--lift);
   box-shadow: var(--stand);
 }
+/* Inside a card the card scrolls, and the box is as high as its text needs. */
 .comment .composer {
+  flex: none;
+  max-height: none;
   margin: 3px 0;
+  overflow: visible;
   background: var(--bg);
   box-shadow: var(--press);
 }
@@ -2185,6 +2438,12 @@ html[data-resizing] .editor-host {
   margin-bottom: -10px;
   padding-bottom: 10px;
   background: inherit;
+}
+.comment .composer .footer {
+  bottom: 0;
+}
+.comment:has(.composer) .comment-actions {
+  position: static;
 }
 .composer .footer :is(button, .check) {
   white-space: nowrap;
