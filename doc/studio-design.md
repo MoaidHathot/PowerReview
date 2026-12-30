@@ -74,3 +74,15 @@ Studio is the desktop client of PowerReview and PowerReviewer. The earlier CLI, 
 - The text is written in the background and opens by itself only if nobody is typing. Otherwise the next words would end up in another box. It survives its conversation, its tab and a new version of the pull request, and looks for its lines once more before it opens.
 - The box for a comment scrolls itself into view. Jumping to its lines afterwards put them in the middle and the Save button below the edge. Only the view of all files still jumps, because there the page scrolls and not the editor.
 - A conclusion stands where the conversation ended and not on top. A long conversation opens at its end, and nobody would have seen it.
+
+## Whole discussions (0.17.0)
+
+A real pull request with one document, 36 discussions and 41 open drafts showed where the panel misled its reader. A submitted answer seemed lost, because it had been a card of its own and then became a line in a discussion the default list left out. A colleague with 17 messages couldn't be found, because the faces were built from the filtered list.
+
+- **A draft for a discussion is part of it.** `gather` moves replies, likes and new states into the thread's card. Filters, voices and counts look at the whole (`whole`), and `together` decides what the card needs from its reader. What is approved always comes first.
+- **All is the default.** A filter should be something the reader did.
+- **The text never forgets.** Comments that are done, snoozed or filtered keep an empty mark. Opening one from there (`peeked`) changes neither the list nor the filter.
+- **The number means the comment.** A private conversation about a comment has the comment's ID as its topic. Whatever opens one has to say which of the two it wants.
+- **A click selects nothing.** Rendered text used to select the block under the pointer, which put the toolbar on screen at every click.
+- **Links are steps.** `trail.ts` puts jumps inside a page into the window's one history. The page only says where it was and goes where it is told, so Back works in the same order as everywhere else.
+- **Files wait with their draft.** The text has `attachment:<hash>/<name>`. The core sends the files right before the comment and replaces the references in what it posts. Names on Azure contain the hash: the same file isn't sent twice, and two screenshots called `image.png` don't collide. For reading, Studio takes only the pull request and the file name from an address and builds its own request, so a comment can't make it call anything else.

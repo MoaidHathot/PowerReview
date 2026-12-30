@@ -1,5 +1,6 @@
 using System.Text.Json;
 using PowerReview.Core.Models;
+using PowerReview.Core.Providers;
 using PowerReview.Core.Providers.AzureDevOps;
 
 namespace PowerReview.Core.Services;
@@ -24,6 +25,33 @@ public sealed partial class ReviewService
         current.Checks = checks;
         _store.Save(current);
         return checks;
+    }
+
+    /// <summary>What is attached to the pull request, with its comments or without one.</summary>
+    public async Task<List<PullRequestAttachment>> AttachmentsAsync(string url, CancellationToken ct = default)
+    {
+        var (s, azure) = await RemoteAsync(url, ct);
+        return await azure.GetAttachmentsAsync(s.PullRequest.Id, ct);
+    }
+
+    /// <summary>Reads a file that a comment shows or links to. Only attachments in the same organization are read.</summary>
+    public async Task<(string Name, byte[] Data)> DownloadAttachmentAsync(string url, string address, int limit, CancellationToken ct = default)
+    {
+        var (_, azure) = await RemoteAsync(url, ct);
+        var (pr, name) = azure.FindAttachment(address) ?? throw new ArgumentException("This isn't a file attached to a pull request here.");
+        return (name, await azure.DownloadAttachmentAsync(pr, name, limit, ct));
+    }
+
+    private static async Task<string?> PublishFilesAsync(IProvider provider, int pr, string? body, Func<string, byte[]>? read, CancellationToken ct)
+    {
+        var files = DraftFiles.In(body);
+        if (files.Count == 0) return body;
+        if (read == null) throw new ReviewServiceException("This draft has files that only PowerReviewer Studio can send. Submit it there.");
+        if (provider is not AzDoProvider azure) throw new ReviewServiceException("Files in comments require Azure DevOps.");
+        var addresses = new Dictionary<(string, string), string>();
+        foreach (var file in files)
+            addresses[file] = await azure.UploadAttachmentAsync(pr, DraftFiles.RemoteName(file.Id, file.Name), read(file.Id), ct);
+        return DraftFiles.Resolve(body!, addresses);
     }
 
     public async Task<List<JsonElement>> CommitsAsync(string url, CancellationToken ct = default)

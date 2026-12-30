@@ -6,6 +6,7 @@ import { lineStarts } from './reading-position'
 import { registerPane } from './surfaces'
 import { ArrowLeft, X } from './icons'
 import { leap, leapBack, openPage } from './trail'
+import { addressable, fileAt, Files, isVideo, loadFile, nameAt } from './files'
 import DOMPurify from 'dompurify'
 import { api, external, useLoad, type Anchor, type Comment } from './api'
 import {
@@ -169,7 +170,7 @@ export function Markdown({
   const starts = useMemo(() => lineStarts(source), [source])
   const [plus, setPlus] = useState<{ line: number; top: number }>()
   const { value: html, error } = useLoad(async () => {
-    const text = discussion ? source.replace(/@<([\da-f-]{36})>/gi, '@&lt;$1&gt;') : source
+    const text = discussion ? addressable(source.replace(/@<([\da-f-]{36})>/gi, '@&lt;$1&gt;')) : source
     const fragment = DOMPurify.sanitize(await api<string>('markdown', { text, discussion }), {
       ...(discussion
         ? {
@@ -265,12 +266,25 @@ export function Markdown({
     }
     for (const link of fragment.querySelectorAll('a'))
       if (!/^(https?:|#)/i.test(link.getAttribute('href') || '')) link.removeAttribute('href')
+      else if (discussion) {
+        const attached = fileAt(link.getAttribute('href')!)
+        if (!attached) continue
+        link.dataset.file = attached
+        link.className = 'file-link' + (isVideo(nameAt(attached)) ? ' video' : '')
+      }
     let imageBytes = 0
     await Promise.all(
       Array.from(fragment.querySelectorAll('img')).map(async (img, index) => {
         const src = img.getAttribute('src') || ''
         if (/^data:image\/(?:png|jpeg|webp|gif);base64,/.test(src)) return
         img.removeAttribute('src')
+        const attached = discussion && fileAt(src)
+        if (attached) {
+          // It takes a moment, and nobody has to wait for it to read the text.
+          img.dataset.file = attached
+          img.className = 'shown-file'
+          return
+        }
         if (/^https?:/i.test(src)) {
           const link = document.createElement('a')
           link.href = src
@@ -325,6 +339,22 @@ export function Markdown({
       spine: () => (root.current?.getBoundingClientRect().left ?? 0) - 10,
     })
   }, [html, file, !!onSelect])
+  const { url: review = '', look } = useContext(Files)
+  useEffect(() => {
+    let live = true
+    for (const img of root.current?.querySelectorAll<HTMLImageElement>('img[data-file]') ?? [])
+      loadFile(review, img.dataset.file!).then(
+        ({ src, mime }) => {
+          if (live && mime.startsWith('image/')) img.src = src
+        },
+        (e) => {
+          if (!live) return
+          img.title = `This picture can’t be shown. ${e.message ?? e}`
+          img.classList.add('missing')
+        },
+      )
+    return () => void (live = false)
+  }, [html, review])
   /** How many links were followed inside this page and can be taken back. */
   const [jumps, setJumps] = useState(0)
   useEffect(() => setJumps(0), [file])
@@ -520,9 +550,18 @@ export function Markdown({
           onKeyUp={select}
           onClick={(e) => {
             const target = e.target as HTMLElement,
-              link = target.closest('a')
+              link = target.closest('a'),
+              shown = target.closest<HTMLElement>('[data-file]')
+            if (shown && look && (!link || isVideo(nameAt(shown.dataset.file!)))) {
+              e.preventDefault()
+              e.stopPropagation()
+              const source = shown.dataset.file!
+              return look({ source, name: shown.getAttribute('alt') || shown.textContent || nameAt(source) })
+            }
             if (link) {
               e.preventDefault()
+              if (shown?.dataset.file!.startsWith('attachment:'))
+                return look?.({ source: shown.dataset.file!, name: shown.textContent || 'File' })
               if (link.hash && link.getAttribute('href')?.startsWith('#')) {
                 const target = root.current?.querySelector('#' + CSS.escape(fragment(link.hash)))
                 if (!target) return

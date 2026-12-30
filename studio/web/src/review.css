@@ -1897,8 +1897,9 @@ html[data-resizing] .editor-host {
 .minimized :is(.where, .gravity) {
   display: none;
 }
+/* On the second row, so they don't cover how it stands */
 .minimized .card-tools {
-  bottom: -3px;
+  bottom: -24px;
 }
 .compact-thread {
   display: flex;
@@ -2441,6 +2442,8 @@ html[data-resizing] .editor-host {
 }
 .comment .composer .footer {
   bottom: 0;
+  margin-bottom: -9px;
+  padding-bottom: 9px;
 }
 .comment:has(.composer) .comment-actions {
   position: static;
@@ -2465,6 +2468,128 @@ html[data-resizing] .editor-host {
 .ado-mention {
   color: var(--people);
   font-weight: 600;
+}
+
+.composer[data-dragging] {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--ok) 9%, var(--bg));
+}
+.mini-header .icon {
+  padding: 4px;
+}
+.mini-header .icon svg {
+  width: 14px;
+  height: 14px;
+}
+/* Pictures and files that go along with a comment */
+.file-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.file-strip li {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--lift);
+}
+.file-look {
+  gap: 7px;
+  min-width: 0;
+  max-width: 210px;
+  padding: 4px 4px 4px 6px;
+  font-size: 12.5px;
+}
+.file-look img {
+  width: 34px;
+  height: 26px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+.file-strip svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.file-strip .icon {
+  padding: 5px;
+}
+.markdown .shown-file {
+  display: block;
+  min-width: 60px;
+  min-height: 34px;
+  max-height: 340px;
+  margin: 6px 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--well);
+  cursor: zoom-in;
+}
+.markdown .shown-file.missing {
+  padding: 8px 10px;
+  border-style: dashed;
+  color: var(--mute);
+  cursor: help;
+}
+.markdown .file-link {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--well);
+  text-decoration: none;
+}
+.markdown .file-link.video::before {
+  content: '▶';
+  margin-right: 6px;
+  font-size: 0.8em;
+}
+.file-viewer {
+  display: grid;
+  place-items: center;
+  overflow: auto;
+}
+.file-viewer :is(img, video) {
+  max-width: 100%;
+  max-height: 74vh;
+  border-radius: 6px;
+}
+.file-viewer img {
+  cursor: zoom-in;
+}
+.file-viewer[data-full] {
+  display: block;
+  max-height: 74vh;
+}
+.file-viewer[data-full] img {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+.files-along {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--soft);
+}
+.files-along svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.attached-file > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--mute);
+}
+.attached-file small {
+  display: block;
 }
 
 /* Comments in the text: the same cards, with the nub toward the line above. */

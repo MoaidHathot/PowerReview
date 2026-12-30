@@ -237,7 +237,7 @@ public sealed partial class ReviewService
     /// Submit all pending draft operations to the remote provider.
     /// </summary>
     public async Task<SubmitResult> SubmitAsync(string prUrl, CancellationToken ct = default,
-        IReadOnlySet<string>? ids = null, long? expectedRevision = null)
+        IReadOnlySet<string>? ids = null, long? expectedRevision = null, Func<string, byte[]>? draftFile = null)
     {
         var (session, provider) = await ResolveSessionAndProviderAsync(prUrl, ct);
 
@@ -289,6 +289,8 @@ public sealed partial class ReviewService
             {
                 ReviewSession current;
                 DraftOperation live;
+                // Its files go first. If one can't, nothing of this comment is out, and trying again is safe.
+                var body = operation.Outdated ? operation.Body : await PublishFilesAsync(provider, session.PullRequest.Id, operation.Body, draftFile, ct);
                 using (_store.AcquireLock(session.Id))
                 {
                     current = ResolveSession(prUrl);
@@ -306,6 +308,7 @@ public sealed partial class ReviewService
                     current.History.Add(new(Timestamp(), "submission_started", live.FilePath, current.Iteration.SourceCommit, Id: operationId));
                     _store.Save(current);
                 }
+                live.Body = body;
                 // The session remains available for new drafts while the provider responds.
                 Action<ReviewSession> merge;
                 try
@@ -328,6 +331,7 @@ public sealed partial class ReviewService
                 {
                     current = ResolveSession(prUrl);
                     var published = current.DraftOperations[operationId];
+                    published.Body = live.Body;
                     published.PublishedCommentId = live.PublishedCommentId;
                     published.PublishedThreadId = live.PublishedThreadId;
                     published.SubmissionInProgress = published.Outdated = false;

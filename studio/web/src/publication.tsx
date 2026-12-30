@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { LoaderCircle, RefreshCw, Send, SquareCheckBig } from './icons'
+import { LoaderCircle, Paperclip, RefreshCw, Send, SquareCheckBig } from './icons'
 import { api, notify, type Comment } from './api'
 import { Modal } from './ui'
+import { filesIn } from './files'
 import { Markdown } from './markdown'
 import type { Write } from './discussions'
 
@@ -25,6 +26,9 @@ export function Submission({ url, preview, revision, drafts, write, load, close 
     [error, fail] = useState('')
   const [ids, select] = useState(() => preview.operations.filter((o) => !o.blocked).map((o) => o.id))
   const changed = revision !== plan.revision
+  const files = new Set(
+    drafts.filter((c) => ids.includes(c.id)).flatMap((c) => filesIn(c.body).map((f) => f.source)),
+  ).size
   const blocked = plan.operations.filter((o) => o.blocked).map((o) => o.id)
   async function refresh(adding?: string) {
     const next = await api<Preview>('preview', { url })
@@ -88,54 +92,64 @@ export function Submission({ url, preview, revision, drafts, write, load, close 
       )}
       {!drafts.length && <p>No unpublished drafts.</p>}
       <div className="submission-list">
-        {drafts.map((c) => {
-          const ready = c.status === 'pending',
-            locked = blocked.includes(c.id)
-          return (
-            <div key={c.id} className="choice">
-              <input
-                type="checkbox"
-                aria-label={'Include ' + (c.title || c.file || 'general comment')}
-                disabled={!ready || locked || busy || changed}
-                checked={ids.includes(c.id)}
-                onChange={(e) => select(e.target.checked ? [...ids, c.id] : ids.filter((id) => id !== c.id))}
-              />
-              <div className="grow">
-                <b>
-                  {c.title || c.file || 'General'}
-                  {c.start ? ' · L' + c.start : ''}
-                </b>
-                <small>
-                  {c.author}
-                  {c.raw.original_body ? ' · edited' : ''}
-                  {c.stale ? (c.raw.thread_id ? ' · discussion changed' : ' · check the location') : ''}
-                  {locked ? ' · blocked' : ''}
-                </small>
-                <Markdown source={c.body} discussion file={c.file} />
+        {[...drafts.filter((c) => c.status === 'pending'), ...drafts.filter((c) => c.status !== 'pending')].map(
+          (c) => {
+            const ready = c.status === 'pending',
+              locked = blocked.includes(c.id)
+            return (
+              <div key={c.id} className="choice">
+                <input
+                  type="checkbox"
+                  aria-label={'Include ' + (c.title || c.file || 'general comment')}
+                  disabled={!ready || locked || busy || changed}
+                  checked={ids.includes(c.id)}
+                  onChange={(e) => select(e.target.checked ? [...ids, c.id] : ids.filter((id) => id !== c.id))}
+                />
+                <div className="grow">
+                  <b>
+                    {c.title || c.file || 'General'}
+                    {c.start ? ' · L' + c.start : ''}
+                  </b>
+                  <small>
+                    {c.author}
+                    {c.raw.original_body ? ' · edited' : ''}
+                    {c.stale ? (c.raw.thread_id ? ' · discussion changed' : ' · check the location') : ''}
+                    {locked ? ' · blocked' : ''}
+                  </small>
+                  <Markdown source={c.body} discussion file={c.file} />
+                </div>
+                <button
+                  className="outline"
+                  disabled={busy || changed || c.raw.submission_in_progress || (!ready && c.stale)}
+                  onClick={() =>
+                    perform(async () => {
+                      if (await write(ready ? 'unapprove' : 'approve', { id: c.id })) await refresh(c.id)
+                      else fail('Review changed. Refresh the preview and try again.')
+                    })
+                  }
+                >
+                  {ready ? (
+                    <>
+                      <SquareCheckBig />
+                      Unapprove
+                    </>
+                  ) : (
+                    'Approve'
+                  )}
+                </button>
               </div>
-              <button
-                className="outline"
-                disabled={busy || changed || c.raw.submission_in_progress || (!ready && c.stale)}
-                onClick={() =>
-                  perform(async () => {
-                    if (await write(ready ? 'unapprove' : 'approve', { id: c.id })) await refresh(c.id)
-                    else fail('Review changed. Refresh the preview and try again.')
-                  })
-                }
-              >
-                {ready ? (
-                  <>
-                    <SquareCheckBig />
-                    Unapprove
-                  </>
-                ) : (
-                  'Approve'
-                )}
-              </button>
-            </div>
-          )
-        })}
+            )
+          },
+        )}
       </div>
+      {files > 0 && (
+        <p className="files-along">
+          <Paperclip />
+          {files === 1 ? '1 file goes' : `${files} files go`} to Azure DevOps with{' '}
+          {ids.length === 1 ? 'it' : 'them'}. Everyone who can read the pull request can open{' '}
+          {files === 1 ? 'it' : 'them'}.
+        </p>
+      )}
       {!!blocked.length && (
         <div className="warning">
           Blocked items are excluded. Check changed discussions, earlier line locations or unconfirmed

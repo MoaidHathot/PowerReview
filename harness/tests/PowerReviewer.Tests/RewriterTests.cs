@@ -41,6 +41,15 @@ public sealed class RewriterTests
     }
 
     [Fact]
+    public async Task AnAttachedFileStaysAttached()
+    {
+        const string text = "Look at this pls ![shot](attachment:0123456789abcdef/shot.png)";
+        var model = new Model("Look at this, please: ![shot](⟦1⟧)");
+        Assert.Equal("Look at this, please: ![shot](attachment:0123456789abcdef/shot.png)", (await Reword(model, text)).Text);
+        Assert.DoesNotContain("0123456789abcdef", Assert.Single(model.Asked).Input);
+    }
+
+    [Fact]
     public async Task ALostNameOrLinkIsAskedForAgain()
     {
         var model = new Model("Can we stop here?", "⟦1⟧ can we stop here?");

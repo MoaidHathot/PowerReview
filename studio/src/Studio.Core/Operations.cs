@@ -108,7 +108,7 @@ public sealed partial class StudioDesk
                 var ids = Value<string[]>(p, "ids").ToHashSet();
                 if (ids.Count == 0 || IsDocument(Url())) throw new ArgumentException("Select approved operations.");
                 Observe(Session(Url()));
-                var submitted = await Reviews.SubmitAsync(Url(), ct, ids, Revision(p));
+                var submitted = await Reviews.SubmitAsync(Url(), ct, ids, Revision(p), Upload);
                 RecordOwn(Url());
                 return submitted;
             case "vote":
@@ -146,6 +146,10 @@ public sealed partial class StudioDesk
             case "conversations": return Conversations(p.Optional("words"));
             case "attach": return Attach(p.Optional("name") ?? "", p.Optional("path") is { } attached ? await ReadForAttachingAsync(attached, ct) : Convert.FromBase64String(p.Required("data")));
             case "attachment": return ReadAttachment(Id());
+            case "stage": return StageUpload(p.Required("name"), Convert.FromBase64String(p.Required("data")));
+            case "staged": return ReadUpload(Id(), p.Required("name"));
+            case "pr_files": return await Reviews.AttachmentsAsync(Url(), ct);
+            case "pr_file": return await RemoteFileAsync(Url(), p.Required("source"), ct);
             case "ask":
                 Ask(Url(), p);
                 return Conversation(Url(), Topic());

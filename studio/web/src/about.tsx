@@ -1,6 +1,7 @@
 import { ExternalLink, Plug } from './icons'
 import { ago, external, pretty, readable, type View } from './api'
 import type { Write } from './discussions'
+import { AttachedFiles } from './files'
 import { Markdown } from './markdown'
 import { Face } from './people'
 import { SignOffList, type Reviewer } from './signoff'
@@ -48,6 +49,7 @@ export function About({
         )}
       </div>
       <Markdown source={pr.description || 'No description provided.'} discussion />
+      {remote && <AttachedFiles url={url} />}
       {!!pr.work_items?.length && (
         <section>
           <h4>Linked work items</h4>

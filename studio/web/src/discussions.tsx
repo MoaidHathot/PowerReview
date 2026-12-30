@@ -11,6 +11,7 @@ import {
   History,
   Link,
   MapPin,
+  Paperclip,
   Minus,
   Plus,
   PanelRightOpen,
@@ -36,7 +37,9 @@ import {
 import { firstName, plain } from './changes'
 import type { AttentionMark, Density } from './layout'
 import { followDrag } from './drag'
+import { FileStrip, Files, pastedFiles, stage } from './files'
 import { Markdown } from './markdown'
+import { Mentions } from './mentions'
 import { annotationTitle, authorKinds, AuthorFace, lines, located, tone } from './annotations'
 import { useCard, written, type CardMemory, type Unsaved } from './notebook'
 import { TalkSign, TalkStrip, type Talk } from './questions'
@@ -220,6 +223,8 @@ export function Composer({
   const ready = !local && (note.approve ?? (approved || habits.settings.approve_on_save))
   const [busy, setBusy] = useState(false),
     [preview, see] = useState(false),
+    [adding, setAdding] = useState(0),
+    [dragging, drag] = useState(false),
     [general, setGeneral] = useState(!!(note as Partial<Unsaved>).general)
   /** What an AI that helps with the wording gets to know. */
   const context = {
@@ -228,6 +233,17 @@ export function Composer({
     code: anchor?.text?.slice(0, 3000),
     answers: about?.slice(0, 2000),
   }
+  const { send } = useContext(Files),
+    picker = useRef<HTMLInputElement>(null),
+    takes = !!send && !local
+  async function add(files: File[]) {
+    if (!files.length) return
+    see(false)
+    setAdding((n) => n + files.length)
+    const texts = await stage(files)
+    setAdding((n) => n - files.length)
+    if (texts.length) requestAnimationFrame(() => box.current?.insert(texts.join('\n')))
+  }
   function cancel() {
     const typed = note.text
     close()
@@ -235,7 +251,7 @@ export function Composer({
       notify('Your text was discarded', false, { label: 'Undo', run: () => restore(typed) })
   }
   async function save() {
-    if (!body.trim() || busy) return
+    if (!body.trim() || busy || adding) return
     if (id && body === value && ready === approved) return close()
     setBusy(true)
     // The same words are not an edit. Only whether it may go out has changed.
@@ -264,7 +280,32 @@ export function Composer({
     if (ok) close()
   }
   return (
-    <div ref={frame} className="composer" onClick={(e) => e.stopPropagation()}>
+    <div
+      ref={frame}
+      className="composer"
+      data-dragging={dragging || undefined}
+      onClick={(e) => e.stopPropagation()}
+      onDragOver={(e) => {
+        if (!takes || !e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        drag(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) drag(false)
+      }}
+      onDrop={(e) => {
+        if (!takes || !e.dataTransfer.files.length) return
+        e.preventDefault()
+        drag(false)
+        void add(Array.from(e.dataTransfer.files))
+      }}
+      onPaste={(e) => {
+        const files = takes ? pastedFiles(e.clipboardData) : []
+        if (!files.length) return
+        e.preventDefault()
+        void add(files)
+      }}
+    >
       <div className="mini-header">
         {id
           ? 'Edit draft'
@@ -276,6 +317,28 @@ export function Composer({
                 ? 'Private note'
                 : 'New draft'}
         <span className="grow" />
+        {takes && (
+          <>
+            <button
+              className="icon"
+              title="Add pictures or files. You can also paste or drop them. They go to Azure when you submit the comment"
+              aria-label="Add pictures or files"
+              onClick={() => picker.current!.click()}
+            >
+              <Paperclip />
+            </button>
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                void add(Array.from(e.target.files ?? []))
+                e.target.value = ''
+              }}
+            />
+          </>
+        )}
         <button
           className="text-btn"
           onClick={() => {
@@ -350,6 +413,16 @@ export function Composer({
           {(state) => <Reword {...state} box={box} context={context} />}
         </WritingBox>
       </div>
+      {adding > 0 && <small className="wait">Adding {adding === 1 ? 'the file' : `${adding} files`}…</small>}
+      {takes && !preview && (
+        <FileStrip
+          text={body}
+          remove={(match) => {
+            const at = box.current!.shown().indexOf(match)
+            if (at >= 0) box.current!.put('', at, at + match.length)
+          }}
+        />
+      )}
       {!!note.notes?.length && (
         <ul className="second-look" aria-label="Before you save it">
           {note.notes.map((text, i) => (
@@ -373,7 +446,7 @@ export function Composer({
         )}
         <span className="acts">
           <button onClick={cancel}>Cancel</button>
-          <button className="primary" disabled={!body.trim() || busy} onClick={save}>
+          <button className="primary" disabled={!body.trim() || busy || adding > 0} onClick={save}>
             {local ? 'Save note' : ready ? 'Save & approve' : id ? 'Save edit' : 'Save draft'}
           </button>
         </span>
@@ -870,7 +943,9 @@ export function Card({
       </div>
       {minimized && (
         <button className="compact-thread" onClick={() => a.resize(c, 'more', elsewhere)}>
-          <span className="crop">{plain(c.title || c.body)}</span>
+          <span className="crop">
+            <Words c={c} />
+          </span>
           <Prepared c={c} />
           {messages.length > 1 && <Replies count={messages.length - 1} />}
         </button>
@@ -1246,6 +1321,14 @@ export function Card({
   )
 }
 
+/** The first words of a comment, with the people in it by name. */
+function Words({ c }: { c: Comment }) {
+  const people = useContext(Mentions)?.people,
+    text = (c.title || c.body).replace(/@<([\da-f-]{36})>/gi, (whole, id) =>
+      people?.has(id.toLowerCase()) ? `@${people.get(id.toLowerCase())!.name}` : whole,
+    )
+  return <>{plain(text)}</>
+}
 /** Who started it and who had the last word. */
 const lastWords = (c: Comment) => {
   const said = [...(c.speakers?.values() ?? c.voices ?? [])],
@@ -1296,7 +1379,9 @@ export function OneLine({
       {lastWords(c).map((v) => (
         <AuthorFace key={v.key} kind={v.kind} name={v.name} id={v.id} org={org} size={20} />
       ))}
-      <span className="crop grow">{plain(c.title || c.body)}</span>
+      <span className="crop grow">
+        <Words c={c} />
+      </span>
       <TalkSign talks={talks} />
       {c.unread && <i className="led" title="Unread activity" aria-label="Unread activity" />}
       <Prepared c={c} />

@@ -98,6 +98,8 @@ export type WritingHandle = {
   read: (text: string) => string
   /** Replace a part, or everything. Ctrl+Z takes it back. */
   put: (text: string, start?: number, end?: number) => void
+  /** Add something on lines of its own, where the cursor is. */
+  insert: (text: string) => void
   undo: () => void
   focus: () => void
 }
@@ -251,6 +253,14 @@ export function WritingBox({
     },
     read: reading,
     put: (text, start, end) => put(reading(text), start, end),
+    insert(text) {
+      const { value, selectionEnd: at } = ref.current!
+      put(
+        (at && value[at - 1] !== '\n' ? '\n' : '') + text + (value[at] && value[at] !== '\n' ? '\n' : ''),
+        at,
+        at,
+      )
+    },
     undo() {
       ref.current!.focus()
       document.execCommand('undo')

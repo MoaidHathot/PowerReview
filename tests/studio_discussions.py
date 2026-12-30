@@ -3,13 +3,16 @@
 The pull request has the shape of a real one: a single Markdown file, several people, and an AI that proposes replies, likes and
 new states for their threads. Name parts on the command line to run only those. Nothing leaves the machine.
 """
+import base64
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import struct
 import tempfile
 import time
+import zlib
 
 from studio_contract import arrange, browser, CAPTURES, Desk, listen, PATIENCE, seed_azure
 
@@ -17,14 +20,32 @@ MAJA = '3f2504e0-4f89-11d3-9a0c-0305e82c3301'
 NOAM = '3f2504e0-4f89-11d3-9a0c-0305e82c3302'
 SETTLE = 'new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(done)))))'
 PARTS = 40
+ATTACHED = 'https://dev.azure.com/example/p1/_apis/git/repositories/r1/pullRequests/4242/attachments/'
+
+
+def picture(colour, width=320, height=180):
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    rows = b''.join(b'\0' + bytes(colour) * width for _ in range(height))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
 
 
 class Bench:
     """The real bridge, with a private conversation about one comment on top."""
     def __init__(self, desk, url, path):
-        self.desk, self.url, self.path, self.talks = desk, url, path, []
+        self.desk, self.url, self.path, self.talks, self.fetched = desk, url, path, [], []
 
     def request(self, method, **args):
+        # What Azure would answer.
+        if method == 'pr_files':
+            return [dict(name='shot-01234567.png', url=ATTACHED + 'shot-01234567.png', created_at='2026-12-29T10:00:00Z', author='Maja Lind', author_id=MAJA),
+                    dict(name='steps.pdf', url=ATTACHED + 'steps.pdf', created_at='2026-12-28T10:00:00Z', author='Noam Adar', author_id=NOAM)]
+        if method == 'pr_file':
+            self.fetched.append(args['source'])
+            if args['source'].endswith('gone.png'):
+                raise ValueError('It was deleted.')
+            video = args['source'].endswith('.mp4')
+            return dict(name='x', mime='video/mp4' if video else 'image/png', data=base64.b64encode(b'no real recording' if video else picture((90, 160, 220))).decode())
         found = self.desk.request(method, **args)
         return found + self.talks if method == 'questions' else found
 
@@ -351,6 +372,7 @@ def density(bench):
         line = card(page, 'thread:21')
         assert '2' in line.locator('.replies').inner_text() and line.locator('.author-face').count() == 2
         assert line.locator('.prepared').count() == 1 and card(page, 'thread:22').locator('.settled').count() == 1
+        assert '@Maja Lind could this be simpler?' in card(page, 'thread:24').inner_text()
         screen('discussion-lines')
         # The one being read is open. The next one closes it.
         line.locator('.line').click()
@@ -395,6 +417,87 @@ def density(bench):
     return scenario
 
 
+PASTE = """([data,name,type,text])=>{const box=document.querySelector('.composer textarea'),dt=new DataTransfer(),bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+    dt.items.add(new File([bytes],name,{type}));if(text)dt.setData('text/plain',text);
+    return box.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}))}"""
+
+
+def files(bench):
+    """Pictures and files in comments: added, seen, taken out again, and announced before they go anywhere."""
+    def scenario(page, click, screen):
+        enter(page)
+        # Others attached a picture, a recording and one that is gone.
+        thread = card(page, 'thread:22')
+        shown = thread.locator('img.shown-file').first
+        soon(page, lambda: shown.evaluate('i=>i.naturalWidth') == 320)
+        soon(page, lambda: thread.locator('img.missing').count() == 1)
+        assert 'It was deleted.' in thread.locator('img.missing').get_attribute('title')
+        assert not thread.locator('img[src^="http"]').count(), 'Nothing is loaded around the bridge'
+        shown.click()
+        page.locator('.file-viewer img').wait_for()
+        screen('file-viewer')
+        page.locator('.file-viewer img').click()
+        assert page.locator('.file-viewer').get_attribute('data-full') == 'true'
+        page.get_by_title('Close dialog').click()
+        thread.locator('.file-link.video').click()
+        page.locator('.file-viewer').wait_for()
+        page.get_by_text('This recording can’t be played here.').wait_for()
+        page.get_by_role('button', name='Open in the browser').wait_for()
+        page.get_by_title('Close dialog').click()
+
+        # Paste a screenshot into an answer.
+        thread = card(page, 'thread:24')
+        thread.get_by_role('button', name='Reply', exact=True).click()
+        box = page.locator('.composer textarea')
+        box.fill('It looks like this:')
+        shot = base64.b64encode(picture((200, 90, 90))).decode()
+        assert page.evaluate(PASTE, [shot, 'image.png', 'image/png', 'Cells from a table']), 'Text on the clipboard is pasted as text'
+        assert not page.evaluate(PASTE, [shot, 'image.png', 'image/png', ''])
+        strip = page.locator('.file-strip li')
+        strip.first.wait_for()
+        text = box.input_value()
+        assert text.startswith('It looks like this:\n![screenshot.png](attachment:') and text.endswith('/screenshot.png)'), text
+        soon(page, lambda: strip.locator('img').count() == 1)
+        # Files from a dialog. What Azure doesn't take is refused with a reason, and the others arrive.
+        page.locator('.composer input[type=file]').set_input_files([
+            dict(name='run [1].txt', mimeType='text/plain', buffer=b'It ran.'), dict(name='tool.exe', mimeType='application/octet-stream', buffer=b'MZ'),
+            dict(name='fake.png', mimeType='image/png', buffer=b'no picture')])
+        soon(page, lambda: strip.count() == 2)
+        page.locator('.toast', has_text='isn’t a PNG picture').or_(page.locator('.toast', has_text="isn't a PNG picture")).wait_for()
+        assert '[run (1).txt](attachment:' in box.input_value() and '/run-1.txt)' in box.input_value(), box.input_value()
+        screen('file-composer')
+        page.locator('.composer').get_by_role('button', name='Preview').click()
+        soon(page, lambda: page.locator('.composer img.shown-file').evaluate('i=>i.naturalWidth') == 320)
+        page.locator('.composer').get_by_role('button', name='Write').click()
+        strip.nth(1).get_by_title('Remove').or_(strip.nth(1).locator('.icon')).first.click()
+        soon(page, lambda: strip.count() == 1)
+        assert 'run-1.txt' not in box.input_value()
+        box.press('Control+z')
+        soon(page, lambda: strip.count() == 2)
+        page.locator('.composer').get_by_label('Approve right away').check()
+        page.locator('.composer').get_by_role('button', name='Save & approve').click()
+        answer = thread.locator('.response')
+        soon(page, lambda: answer.locator('img.shown-file').count() == 1 and answer.locator('img.shown-file').evaluate('i=>i.naturalWidth') == 320)
+        assert answer.locator('.file-link', has_text='run (1).txt').count() == 1
+        body = next(o['body'] for o in bench.session()['draft_operations'].values() if 'It looks like this' in (o.get('body') or ''))
+        assert body.count('](attachment:') == 2, body
+        page.locator('.review-head button', has_text='Submit review').click()
+        page.get_by_text('2 files go to Azure DevOps with it.', exact=False).wait_for()
+        screen('file-submission')
+        page.locator('dialog').get_by_role('button', name='Cancel').click()
+        # The whole list is in Details.
+        page.locator('.inspector-tabs button', has_text='Details').click()
+        page.locator('.attached-file', has_text='steps.pdf').wait_for()
+        assert page.locator('.attached-file').count() == 2
+        screen('file-details')
+        page.locator('.attached-file', has_text='shot-').click()
+        page.locator('.file-viewer img').wait_for()
+        page.get_by_title('Close dialog').click()
+        assert len(bench.fetched) == len(set(bench.fetched)) + bench.fetched.count(ATTACHED + 'gone.png') - 1, bench.fetched
+        leave(page)
+    return scenario
+
+
 def fixture(desk, path, root):
     local = desk.request('local', path=str(root), mode='staged')
     url = seed_azure(desk.request('open', url=local)['session'], path.parent)
@@ -414,9 +517,9 @@ def fixture(desk, path, root):
     s['pull_request'].update(title='Write the design', author=dict(name='Noam Adar', id=NOAM))
     s['threads'] = dict(items=[
         thread(21, 3, 'Active', ('me', 'We should preserve the state. We can create a small table for it.'), (MAJA, 'Agree.'), (NOAM, 'Added a task for the activation API.' + ' It keeps the state.' * 30)),
-        thread(22, 6, 'Fixed', (MAJA, 'Name the owner of this step.'), (NOAM, 'Done.')),
+        thread(22, 6, 'Fixed', (MAJA, f'Name the owner of this step.\n\n![shot]({ATTACHED}shot-01234567.png)\n\n![old]({ATTACHED}gone.png)\n\n[the run]({ATTACHED}run.mp4)'), (NOAM, 'Done.')),
         thread(23, 9, 'Active', (MAJA, 'What happens after a timeout?'), (NOAM, 'It retries.')),
-        thread(24, 12, 'Active', ('me', 'Could this be simpler?'))], unread={})
+        thread(24, 12, 'Active', ('me', f'@<{MAJA}> could this be simpler?'))], unread={})
     s['draft_operations'] = {
         'ai-1': draft(file_path='Design.md', line_start=line(15), line_end=line(15), body='The limit is missing here.'),
         'like': draft('CommentReaction', thread_id=21, comment_id=3, reaction='Like', note='The task covers the request.'),
@@ -430,7 +533,7 @@ def main():
     CAPTURES.mkdir(parents=True, exist_ok=True)
     temp = Path(os.environ.get('LOCALAPPDATA', '')) / 'Temp/opencode'
     only = [name for name in sys.argv[1:] if not name.startswith('-')]
-    for part in (reading, talking, replying, threads, staying, density):
+    for part in (reading, talking, replying, threads, staying, density, files):
         if only and part.__name__ not in only:
             continue
         with tempfile.TemporaryDirectory(dir=temp if temp.exists() else None) as tmp:
