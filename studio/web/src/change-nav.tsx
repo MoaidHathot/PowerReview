@@ -1,10 +1,18 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown } from './icons'
+import { ArrowDown, ArrowUp, Check, ChevronDown, MessageCircleQuestion } from './icons'
 import { Panel } from './menu'
 import { listChanges, reveal, type ChangeKind, type TrackedChange } from './tracked'
 
 /** What the reader wants to see of the differences between two versions of a document. */
 export type TrackedView = { show?: ChangeKind[]; only?: boolean }
+/** What the reader has looked at, and where the list of what is left wants to go. */
+export type ChangeTrail = {
+  looked: ReadonlySet<string>
+  see: (key: string) => void
+  /** Go to this one. A new object asks again. */
+  seek?: { key: string }
+  explain: (key: string) => void
+}
 export const usualKinds: ChangeKind[] = ['added', 'modified', 'moved', 'removed']
 const kinds: [ChangeKind, string][] = [
   ['added', 'Added'],
@@ -22,6 +30,7 @@ export function ChangeNav({
   view,
   look,
   at,
+  trail,
 }: {
   root: RefObject<HTMLElement | null>
   html: string
@@ -31,6 +40,7 @@ export function ChangeNav({
   look: (view: TrackedView) => void
   /** The lines of the change being looked at. */
   at: (lines?: [number, number]) => void
+  trail?: ChangeTrail
 }) {
   const [found, set] = useState<TrackedChange[]>([]),
     [current, choose] = useState(-1),
@@ -65,6 +75,26 @@ export function ChangeNav({
       next = found.findIndex((c) => c.els[0].getBoundingClientRect().bottom > pane.top + 4)
     go(by > 0 ? Math.max(next, 0) : ((next < 0 ? found.length : next) - 1 + found.length) % found.length)
   }
+  // Somebody who stays with a change has read it. Flicking past it isn't reading.
+  const key = found[current]?.key,
+    see = useRef(trail?.see)
+  see.current = trail?.see
+  useEffect(() => {
+    if (!key) return
+    const timer = window.setTimeout(() => see.current?.(key), 1200)
+    return () => window.clearTimeout(timer)
+  }, [key])
+  const sought = useRef<ChangeTrail['seek']>(undefined)
+  useEffect(() => {
+    const { seek } = trail ?? {}
+    if (!seek || seek === sought.current || !found.length) return
+    const index = found.findIndex((c) => c.key === seek.key)
+    if (index < 0) return
+    sought.current = seek
+    // The page finds its own place first when it has just been opened.
+    const timer = window.setTimeout(() => go(index), 60)
+    return () => window.clearTimeout(timer)
+  }, [trail?.seek, found])
   const stepping = useRef(step)
   stepping.current = step
   useEffect(() => {
@@ -101,6 +131,15 @@ export function ChangeNav({
       <button title="Next change · F7" disabled={!found.length} onClick={() => step(1)}>
         <ArrowDown />
       </button>
+      {trail && key && (
+        <button
+          title="Before, after and why"
+          aria-label="Before, after and why"
+          onClick={() => trail.explain(key)}
+        >
+          <MessageCircleQuestion />
+        </button>
+      )}
       {open && (
         <Panel anchor={owner} close={() => show(false)} label="Changes" className="change-list" align="end">
           <div className="change-kinds">
@@ -144,7 +183,8 @@ export function ChangeNav({
                     }}
                   >
                     <i />
-                    <span className="crop">{c.words || 'A picture'}</span>
+                    <span className="crop grow">{c.words || 'A picture'}</span>
+                    {trail?.looked.has(c.key) && <Check aria-label="Looked at" />}
                   </button>
                 ))}
               </section>

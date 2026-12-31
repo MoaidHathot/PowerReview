@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useRef, type ReactNode } from 'react'
 import {
   CircleCheck,
   CircleDot,
@@ -212,16 +212,19 @@ export function Since({
   compare,
   open,
   seen,
+  trail,
 }: {
   changes?: Changes
   visit: (thread: number) => void
   compare: (from: number, to: number) => void
   open: () => void
   seen: () => void
+  /** A review that isn't finished, such as v18 → v20. */
+  trail?: string
 }) {
   const last = useRef<Record<string, number>>({})
   const phrases = digest(changes)
-  if (!phrases.length) return null
+  if (!phrases.length && !trail) return null
   function follow(p: Phrase) {
     if (p.versions) return compare(...p.versions)
     if (!p.threads?.length) return open()
@@ -232,9 +235,11 @@ export function Since({
   return (
     <div className="since" role="status" aria-label="Changes since you looked">
       <span className="since-when">
-        {changes?.seen_at
-          ? `Since ${new Date(changes.seen_at).toLocaleString(undefined, sameDay(changes.seen_at) ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', month: 'short', day: 'numeric' })}`
-          : 'Since you looked'}
+        {!phrases.length
+          ? `You haven’t finished ${trail}`
+          : changes?.seen_at
+            ? `Since ${new Date(changes.seen_at).toLocaleString(undefined, sameDay(changes.seen_at) ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', month: 'short', day: 'numeric' })}`
+            : 'Since you looked'}
       </span>
       {phrases.map((p) => (
         <button
@@ -253,10 +258,14 @@ export function Since({
         </button>
       ))}
       <span className="grow" />
-      <button onClick={open}>All activity</button>
-      <button onClick={seen} title="Clear these marks here and in your lists">
-        Mark all seen
+      <button className={trail ? 'catch-up-now' : undefined} onClick={open}>
+        {trail ? 'Catch up' : 'All activity'}
       </button>
+      {phrases.length > 0 && (
+        <button onClick={seen} title="Clear these marks here and in your lists">
+          Mark all seen
+        </button>
+      )}
     </div>
   )
 }
@@ -283,7 +292,9 @@ export function ActivityFeed({
   open,
   versions,
   seen,
+  children,
 }: {
+  children?: ReactNode
   view: View
   open: (thread: number, comment?: number) => void
   versions: (from: number, to: number) => void
@@ -307,6 +318,7 @@ export function ActivityFeed({
   for (const c of rows) days.set(dayName(c.at), [...(days.get(dayName(c.at)) ?? []), c])
   return (
     <div className="scroll activity-feed">
+      {children}
       <header>
         <p>
           {fresh

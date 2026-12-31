@@ -68,6 +68,8 @@ type Review = {
   positions?: Record<string, BookmarkPosition>
   /** How a document is read, whichever versions are compared. */
   pages?: Record<string, Page>
+  /** How far the reader is with what changed since the last review. */
+  trail?: import('./catch-up').Trail
 }
 type Page = { tracked?: boolean; mode?: Mode; view?: TrackedView }
 export type Layout = { panes: Panes; review: Review }
@@ -174,6 +176,8 @@ export function useReviewLayout(
     reader,
     readerOf: (path: string) => review.readers?.[keyFor(path)] ?? {},
     updateReader,
+    trail: review.trail,
+    follow: (trail: Review['trail']) => setReview((old) => ({ ...old, trail })),
     pageOf: (path: string): Page => review.pages?.[path] ?? {},
     updatePage: (path: string, change: Page) =>
       setReview((old) => ({ ...old, pages: { ...old.pages, [path]: { ...old.pages?.[path], ...change } } })),
@@ -186,6 +190,9 @@ export function useReviewLayout(
       })),
     key,
     initialPosition: positions.current[key],
+    /** Where somebody is in what is on screen, and a place to begin in what comes next. */
+    positionOf: (key: string) => positions.current[key],
+    begin: (key: string, position: BookmarkPosition) => void (positions.current[key] = position),
     remember,
   }
 }

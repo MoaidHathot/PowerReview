@@ -39,6 +39,14 @@ def engine():
         page = chrome.new_page()
         page.set_content('<body></body>')
         page.add_script_tag(path=str(out))
+        place = Path(tmp) / 'place.js'
+        subprocess.run(['node', str(WEB / 'node_modules/esbuild/bin/esbuild'), str(WEB / 'src/reading-position.ts'), '--bundle', '--format=iife', '--global-name=Place', f'--outfile={place}', '--log-level=error', '--define:process.env.NODE_ENV="production"'], check=True)
+        page.add_script_tag(path=str(place))
+        carry = lambda was, now, line: page.evaluate('([a,b,n])=>Place.carryLine(a,b,n)', ['\n'.join(was), '\n'.join(now), line])
+        rows = [f'Line number {n}' if n % 3 else '' for n in range(1, 40)]
+        assert carry(rows, rows, 17.5) == 17.5 and carry(rows, ['New', '', *rows], 17.5) == 19.5
+        assert carry(rows, rows[:9] + rows[14:], 20) == 15 and carry(rows, rows[:9] + rows[14:], 11) in (9, 10, 11), 'A line that is gone leads to its neighbour'
+        assert carry(rows, ['Something else'], 30) == 1 and carry(rows, ['New', '', *rows], 1) == 1
 
         def run(was, now, show=ALL, only=False):
             found = page.evaluate(RUN, [was, now, show, only])
@@ -151,6 +159,22 @@ def engine():
             assert (found['n'] == 0) == (html(was) == html(now)), (round, was, now)
             if not any(k in ('table', 'ul') for k, _ in was + now):
                 assert flat(found['back']) == flat(found['old']), (round, was, now, found['html'], found['back'])
+        # The same with columns that come and go, and lists inside lists.
+        def deep(level=0):
+            return '<ul>' + ''.join(f'<li>{say(rnd.randint(1, 5))}{deep(level + 1) if level < 3 and rnd.random() < .4 else ""}</li>' for _ in range(rnd.randint(1, 4))) + '</ul>'
+        for round in range(150):
+            heads = rnd.sample(['Name', 'Kind', 'Limit', 'Unit', 'Owner', 'Note'], rnd.randint(1, 6))
+            other = [h for h in heads if rnd.random() < .7] + rnd.sample(['New', 'Other'], rnd.randint(0, 2)) or ['Only']
+            lines = [say(1) for _ in range(rnd.randint(1, 9))]
+            wide = lambda cols, keep: grid(cols, *[[k] + [say(rnd.randint(0, 3)) for _ in cols[1:]] for k in lines if rnd.random() < keep])
+            run(wide(heads, 1) + deep(), wide(other, .7) + deep())
+            run(f'<blockquote>{deep()}<p>{say(5)}</p></blockquote>', f'<blockquote>{deep()}<p>{say(5)}</p></blockquote>')
+        # A change has the same name wherever it is found, until its words change.
+        a, b = p + parts, p.replace('three', 'five') + parts
+        names = lambda x, y: page.evaluate("([a,b,show])=>{const m=h=>{const d=document.createElement('div');d.innerHTML=h;return d};const o=m(a),n=m(b);Tracked.trackChanges(o,n,{before:'',after:'',show:new Set(show)});return Tracked.listChanges(n).map(c=>[c.key,c.was,c.now])}", [x, y, ALL])
+        [[key, was_, now_]] = names(a, b)
+        assert 'three' in was_ and 'five' in now_ and 'three' not in now_ and 'five' not in was_, (was_, now_)
+        assert names(a, '<p>Something else entirely.</p>' + b)[-1][0] == key and names(a, b.replace('five', 'six'))[0][0] != key
         # A long document takes no noticeable time.
         was = [part() for _ in range(900)]
         a, b = html(was), html(edit(was))
@@ -318,6 +342,14 @@ def screen(bench):
         page.locator('.source-pane .change-traced').first.wait_for()
         page.evaluate(SETTLE)
         shot('tracked-both')
+        # Pointing at one side shows it on the other, in both directions.
+        page.mouse.move(5, 5)
+        paper.locator('[data-kind=added]', has_text='This paragraph is new').hover()
+        page.locator('.source-pane .change-traced').first.wait_for()
+        page.locator('.source-pane .modified .view-line', has_text='This paragraph is new').first.hover(position=dict(x=60, y=8))
+        soon(page, lambda: paper.locator('.change-hover', has_text='This paragraph is new').count() == 1, 'The source finds its text')
+        page.mouse.move(5, 5)
+        soon(page, lambda: not paper.locator('.change-hover').count())
         # Off and on again, the reader stays where they were.
         before = paper.locator('h2', has_text='Part 9').bounding_box()['y']
         toggle.click()
@@ -327,16 +359,29 @@ def screen(bench):
         assert abs(paper.locator('h2', has_text='Part 9').bounding_box()['y'] - before) < 120, (paper.locator('h2', has_text='Part 9').bounding_box(), before)
         toggle.click()
         nav.wait_for()
+        row = paper.locator('tr.gone', has_text='Old mode')
+        row.scroll_into_view_if_needed()
+        row.hover()
+        row.locator('.gone-comment').click()
+        page.locator('.composer .mini-header', has_text='Original · L11').wait_for()
+        page.locator('.composer').get_by_role('button', name='Cancel').click()
+        click('Raw + rendered')
+        nav.wait_for()
         gone = paper.locator('details.gone').first
         gone.locator('summary').click()
-        gone.locator('.gone-comment').click()
+        gone.locator('.gone-comment').last.click()
         page.locator('.composer .mini-header', has_text='Original · L21–').wait_for()
         assert page.locator('.canvas.split').count(), 'Old lines have a column of their own'
         page.locator('.composer').get_by_role('button', name='Cancel').click()
         click('Rendered')
-        # Another comparison is read the same way.
+        # Another comparison is read the same way, from the same place.
+        page.locator('.canvas.preview h2', has_text='Part 7').evaluate('h=>h.scrollIntoView()')
+        page.evaluate(SETTLE)
+        height = paper.locator('h2', has_text='Part 7').bounding_box()['y'] - paper.bounding_box()['y']
         page.get_by_label('Base iteration').select_option('1')
         nav.get_by_text('v1 → v2').wait_for()
+        soon(page, lambda: abs(paper.locator('h2', has_text='Part 7').bounding_box()['y'] - paper.bounding_box()['y'] - height) < 12,
+             lambda: (paper.locator('h2', has_text='Part 7').bounding_box()['y'] - paper.bounding_box()['y'], height))
         assert page.locator('.canvas.preview').count() and paper.locator('.came-word', has_text='five').count() == 1
         page.get_by_label('Base iteration').select_option('')
         # A new file is all addition. The version before says more.

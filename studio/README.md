@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Preferences** show the running version. From a local checkout with the published 0.18.0 payload, close any previous Studio window and run:
+The title bar and **Preferences** show the running version. From a local checkout with the published 0.19.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.18.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.19.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -71,6 +71,23 @@ When you return to a PR, a line under its title says what happened in the meanti
 
 **Activity** has the full list, with a line where you stopped last time. Your own actions are never listed as news. A change counts as seen when you leave the review after a few seconds, or when you click **Mark all seen**; glancing at a tab doesn't clear it. The first time Studio sees a PR it records the current state without reporting anything. Azure doesn't say who resolved or reopened a discussion, so those entries don't name anyone.
 
+## Catching up with a pull request
+
+When a new version was pushed since your last review, **Catch up** appears in that line, and **Activity** opens with everything that happened since, in the order it deserves your time:
+
+- **Waiting for your answer**: replies and mentions. Answer them right there.
+- **Your points**: what became of each comment you made. *Addressed*, *partly addressed* and *still applies* come only from an AI review of this very version, with its reason. *Marked resolved. Not checked* means that somebody closed the discussion on Azure, and *Its lines changed* that the text it is about is different now. Neither says that your point is settled.
+- **New from the AI**: what a review of this version found.
+- **What changed**: every change since then, by section in a document and by line in code.
+
+**Start** takes you through them, and **Next** or **F8** marks one as looked at and goes on. Click a change to see it in the file, with **Before**, **After** and **Why**: the discussions on those lines. **Ask about this change** gives the agents both versions and those discussions. In a document, the question mark beside the change counter opens the same. Staying with a change for a moment counts as looking at it, and the circle beside it takes that back.
+
+You can stop anywhere. What you looked at is kept, also when a newer version arrives in the meantime, unless its words change again. Studio stores only fingerprints for this, not the text.
+
+**Before you approve** lists what is still open as far as Studio knows: answers, your points, changes you haven't seen, suggestions, failed checks and conflicts, and also what nobody has checked. It is a list, not advice. **Ask for a second opinion** hands it to an agent, together with what changed.
+
+**Finish with v20** ends the review. The next one starts from there, and files you looked at completely are marked as reviewed. Voting does the same, except for the files. Nothing is sent to Azure by finishing. To compare with another version, choose it at the top. If Studio doesn't know when you were here last, it starts from the newest version you reviewed or commented on.
+
 ## Versions
 
 The scale under the title is the life of the PR, one tick per version (iteration). Click a tick to see that version, or drag across several to compare two of them. The two lists on the left do the same: **Base → v5** shows the PR at v5, **v5 → v6** shows what changed since v5. **Return to latest** restores the current diff.
@@ -91,14 +108,14 @@ A Markdown file can show its changes where they are, in **Rendered** and in **Ra
 
 - **Words** that are new have a green background, and removed ones are struck through in red. A rail beside the text says where something was added (green), changed (amber), moved (blue) or removed (red).
 - **Lists and tables** are compared by item, row and cell. If a column is gone, the earlier table is one click away.
-- **Longer removed passages** are folded to one line at their old place. Open one to read it as it was, or choose **Comment on it** to comment on the old lines in **Side by side**.
+- **Longer removed passages** are folded to one line at their old place. Open one to read it as it was. **Comment on it**, also on removed rows and items, opens the old lines in **Side by side**.
 - **Code** is compared by line. A changed diagram or picture is shown as it is now, with the previous one below it.
 - **Links** with a wavy line lead somewhere else than before. Point at one to see where it went.
-- In **Raw + rendered**, the source becomes a diff. Both sides scroll together.
+- In **Raw + rendered**, the source becomes a diff. Both sides scroll together, and pointing at a change on one side lights it up on the other.
 
 **F7** and **Shift+F7** go from one change to the next, and so do the arrows at the bottom. The list beside them has all changes by section. There you choose which kinds to see, and **Fold what stayed the same** leaves only the changes and what is right around them. Changes that affect only the formatting are left out unless you ask for them. How the source is wrapped doesn't count as a change.
 
-You can select, comment and ask as usual, also on words that were just added. A file that isn't in the older version is all new, so it isn't marked; **Compare v19 → v20** shows its last step instead.
+When you switch to other versions, the document stays at the passage you are reading. You can select, comment and ask as usual, also on words that were just added. A file that isn't in the older version is all new, so it isn't marked; **Compare v19 → v20** shows its last step instead.
 
 ## Finding your next action
 
@@ -411,6 +428,7 @@ python tests/studio_conversations.py --browser
 python tests/studio_writing.py --browser
 python tests/studio_discussions.py
 python tests/studio_tracked.py
+python tests/studio_catchup.py
 pwsh -NoProfile -File tests/studio_publish.ps1
 pwsh -File studio/Publish.ps1 -SmokeTest
 ```

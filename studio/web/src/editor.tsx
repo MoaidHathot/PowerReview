@@ -27,7 +27,7 @@ import 'monaco-editor/languages/definitions/css/register.js'
 import 'monaco-editor/languages/definitions/html/register.js'
 import { isDark, type Anchor, type Diff, type Mode, type Comment } from './api'
 import { registerPane } from './surfaces'
-import { Markdown } from './markdown'
+import { Markdown, type Before } from './markdown'
 import {
   CodeThread,
   SelectionTools,
@@ -46,7 +46,6 @@ import { selecting, withLineEnds } from './clipboard'
 import { useReadingPosition } from './reading-position'
 import { FileFind, centerStreamLine } from './file-find'
 import type { BookmarkPosition } from './layout'
-import type { TrackedView } from './change-nav'
 import type { Spot } from './menu'
 import { languageOf, showDiff } from './snippets'
 import { Separator } from './split'
@@ -95,7 +94,9 @@ type Props = {
   split?: number | null
   onSplit?: (share?: number) => void
   /** Show in rendered text what changed. Only documents have one, and only if there is something to compare with. */
-  tracked?: { label: string; view: TrackedView; look: (view: TrackedView) => void }
+  /** Lines to light up, without anything to do with them. */
+  lit?: { side: string; start: number; end: number }
+  tracked?: Omit<Before, 'source' | 'version' | 'file' | 'at' | 'point'>
 }
 const text = (s: string | null) => (s || '').replace(/\r\n?/g, '\n')
 
@@ -127,6 +128,7 @@ export function Editor({
   split: share,
   onSplit,
   tracked,
+  lit,
 }: Props) {
   // A cleared size is saved as null, so a default parameter isn't enough.
   const split = share ?? 0.5
@@ -136,9 +138,24 @@ export function Editor({
     compared = useRef<monaco.editor.IStandaloneDiffEditor>(undefined),
     /** The code that was selected last. */
     picked = useRef<{ pane: Pane; range: monaco.IRange }>(undefined),
-    latest = useRef({ comments, onMarker, onSelect, onCreate, onCopied, onHover, selection }),
+    latest = useRef({ comments, onMarker, onSelect, onCreate, onCopied, onHover, selection, follow }),
     location = useRef<Locate>(() => undefined)
-  latest.current = { comments, onMarker, onSelect, onCreate, onCopied, onHover, selection }
+  latest.current = { comments, onMarker, onSelect, onCreate, onCopied, onHover, selection, follow }
+  /** The pointer is on a line of the source. Light up what became of it in the rendered text. */
+  function follow(line?: number, gone?: [number, number]) {
+    if (!paper || !tracked) return
+    const covers = (range: string | undefined, a: number, b = a) => {
+      const [from, to] = range?.split('-').map(Number) ?? []
+      return from <= b && a <= to
+    }
+    for (const el of paper.querySelectorAll<HTMLElement>('[data-change]')) {
+      const old = el.classList.contains('gone')
+      el.classList.toggle(
+        'change-hover',
+        gone ? covers(el.dataset.was, ...gone) : !!line && !old && covers(el.dataset.lines, line),
+      )
+    }
+  }
   const comparing = !!tracked && !diff.left.missing && (mode === 'both' || mode === 'preview')
   const combined = mode === 'split' || mode === 'inline' || (mode === 'both' && comparing),
     code = mode !== 'preview'
@@ -209,7 +226,9 @@ export function Editor({
   }, [selection])
   const source = useMemo(() => text(diff.right.text), [diff.right.text])
   const originalSource = useMemo(() => text(diff.left.text), [diff.left.text])
-  const [traced, trace] = useState<[number, number]>()
+  const [stepped, trace] = useState<[number, number]>(),
+    [beneath, point] = useState<[number, number]>(),
+    traced = beneath ?? stepped
   const raw = code ? (edit.current.right ?? edit.current.left) : undefined
   useReadingPosition(
     diff.right.missing && !combined ? originalSource : source,
@@ -220,6 +239,16 @@ export function Editor({
   )
   // Both texts show a comment. One that is being written stays where it started,
   // and only the pane that was clicked scrolls to it.
+  /** Old lines that one column shows after a line. */
+  function goneAt(after: number): [number, number] | undefined {
+    const c = compared.current
+      ?.getLineChanges()
+      ?.find(
+        (c) =>
+          c.originalEndLineNumber && c.modifiedStartLineNumber - (c.modifiedEndLineNumber ? 1 : 0) === after,
+      )
+    return c && [c.originalStartLineNumber, c.originalEndLineNumber]
+  }
   const shownIn = (pane: Surface) =>
     threads
       .filter((t) => mode !== 'both' || !t.fresh || t.surface === pane)
@@ -360,6 +389,7 @@ export function Editor({
       }
       function clearHover() {
         movePlus(0)
+        latest.current.follow()
         latest.current.onHover([])
       }
       pane.onMouseLeave(clearHover)
@@ -372,11 +402,16 @@ export function Editor({
         if (
           target.type === monaco.editor.MouseTargetType.CONTENT_VIEW_ZONE ||
           target.type === monaco.editor.MouseTargetType.GUTTER_VIEW_ZONE
-        )
-          return clearHover()
+        ) {
+          clearHover()
+          const gone = goneAt(target.detail.afterLineNumber)
+          if (gone) latest.current.follow(undefined, gone)
+          return
+        }
         const pos = target.position
         if (!pos) return clearHover()
         const line = pos.lineNumber
+        if (side === 'right') latest.current.follow(line)
         const nearby = latest.current.comments.filter(
           (c) => c.side === side && c.start && c.start <= line && (c.end || c.start) >= line,
         )
@@ -667,6 +702,18 @@ export function Editor({
     ])
     return () => lines.clear()
   }, [traced, epoch])
+  useEffect(() => {
+    const pane = lit && edit.current[lit.side],
+      model = pane?.getModel()
+    if (!lit || !pane || !model || lit.start > model.getLineCount()) return
+    const lines = pane.createDecorationsCollection([
+      {
+        range: new monaco.Range(lit.start, 1, Math.min(lit.end, model.getLineCount()), 1),
+        options: { isWholeLine: true, linesDecorationsClassName: 'change-trace', className: 'change-traced' },
+      },
+    ])
+    return () => lines.clear()
+  }, [lit?.side, lit?.start, lit?.end, epoch])
   if (diff.right.binary || diff.left.binary) return <div className="empty">Binary file · No text preview</div>
   /** What the right mouse button is about: the selection under it, or else its line. */
   function under(node: Element, { x, y }: Spot): Anchor | undefined {
@@ -679,16 +726,10 @@ export function Editor({
     if (target.type === CONTENT_VIEW_ZONE || target.type === GUTTER_VIEW_ZONE) {
       // One column shows removed lines between the others. They belong to the old text.
       const after = target.detail.afterLineNumber,
-        gone = compared.current
-          ?.getLineChanges()
-          ?.find(
-            (c) =>
-              c.originalEndLineNumber &&
-              c.modifiedStartLineNumber - (c.modifiedEndLineNumber ? 1 : 0) === after,
-          ),
+        gone = goneAt(after),
         old = edit.current.left?.getModel()
       if (!['inline', 'both'].includes(mode) || !gone || !old) return
-      const [a, b] = [gone.originalStartLineNumber, gone.originalEndLineNumber]
+      const [a, b] = gone
       return passage(diff.path, 'left', edit.current.left, new monaco.Range(a, 1, b, old.getLineMaxColumn(b)))
     }
     const line = target.position?.lineNumber,
@@ -766,6 +807,7 @@ export function Editor({
                   version: diff.left.revision,
                   file: diff.left.path,
                   at: trace,
+                  point,
                   ...tracked!,
                 }
               : undefined

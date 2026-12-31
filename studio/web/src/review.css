@@ -2970,6 +2970,416 @@ html[data-resizing] .editor-host {
   border-top: 1px solid var(--line);
 }
 
+/* What happened since the last review, one thing after the other */
+.catch-up {
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.catch-up.first {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 14px 16px;
+  color: var(--soft);
+  font-size: 13.5px;
+}
+.activity-feed .catch-up > header {
+  position: static;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px 12px;
+  padding: 14px 16px 12px;
+  background: none;
+}
+.catch-up h3 {
+  font-size: 16px;
+}
+.versions-since {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.versions-since select {
+  padding: 2px 20px 2px 7px;
+  font-size: 13px;
+}
+.tiles,
+.trail-bar {
+  grid-column: 1 / -1;
+}
+.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tiles button {
+  display: grid;
+  flex: 1 1 88px;
+  justify-items: start;
+  gap: 0;
+  padding: 6px 10px 7px;
+  border-color: var(--edge);
+  border-left: 3px solid var(--tint, var(--mute));
+  background: var(--raised), var(--lift);
+  box-shadow: var(--rest);
+  color: var(--soft);
+  font-size: 12.5px;
+  line-height: 1.25;
+  text-align: left;
+}
+.tiles b {
+  color: var(--ink);
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+}
+[data-tone='need'] {
+  --tint: var(--need);
+}
+.tiles [data-tone='no'] {
+  --tint: var(--no);
+}
+.tiles [data-tone='wait'] {
+  --tint: var(--wait);
+}
+.tiles [data-tone='ok'] {
+  --tint: var(--ok);
+}
+.tiles [data-tone='ai'] {
+  --tint: var(--ai);
+}
+.trail-bar {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.trail-bar progress {
+  flex: 1;
+  min-width: 40px;
+  height: 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 3px;
+  background: var(--well);
+}
+.trail-bar progress::-webkit-progress-bar {
+  background: var(--well);
+}
+.trail-bar progress::-webkit-progress-value {
+  border-radius: 3px;
+  background: var(--ok);
+}
+.trail-bar button {
+  padding: 5px 14px;
+  font-size: 13px;
+}
+.all-seen {
+  width: 20px;
+  height: 20px;
+  color: var(--ok);
+}
+.activity-feed .catch-up section {
+  padding: 0;
+}
+.activity-feed .catch-up h4 {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 7px 10px 5px;
+  background: var(--bg);
+}
+.catch-up h4 button {
+  gap: 5px;
+  padding: 3px 5px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.catch-up h4 svg {
+  width: 14px;
+  height: 14px;
+  color: var(--mute);
+}
+.catch-up h4 small {
+  margin-left: 4px;
+  font-weight: 400;
+}
+.catch-up :is(h5, h6) {
+  margin: 0;
+  padding: 6px 16px 2px;
+  font-size: 13px;
+}
+.catch-up h6 {
+  color: var(--mute);
+  font-weight: 600;
+}
+.activity-feed .catch-up ol {
+  margin: 0 10px 6px;
+  padding: 0;
+  list-style: none;
+}
+.catch-up .step + .step {
+  border-top: 1px solid var(--line);
+}
+.activity-feed .step > .step-line {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 0 8px 0 3px;
+}
+.activity-feed .catch-up .step > div {
+  width: auto;
+}
+.look-tick {
+  flex: none;
+  padding: 7px;
+  color: var(--mute);
+}
+.look-tick svg {
+  width: 15px;
+  height: 15px;
+}
+.seen .look-tick {
+  color: var(--ok);
+}
+.step-go {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 2px;
+  color: var(--ink);
+  font: 400 13px/1.4 var(--text);
+  text-align: left;
+}
+.step-go:hover {
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.step.seen:not([aria-current]) .step-go {
+  color: var(--mute);
+}
+.step-go .settled,
+.step-go .prepared svg {
+  width: 13px;
+  height: 13px;
+}
+.step-go .author-face + .author-face {
+  margin-left: -13px;
+}
+.step-go small {
+  color: var(--mute);
+}
+.step-go .replies svg {
+  width: 12px;
+  height: 12px;
+}
+.step-go .rail {
+  flex: none;
+  width: 4px;
+  height: 15px;
+  border-radius: 2px;
+  background: var(--ok);
+}
+.rail[data-kind='removed'] {
+  background: var(--no);
+}
+.rail[data-kind='modified'] {
+  background: var(--wait);
+}
+.rail[data-kind='moved'] {
+  background: var(--people);
+}
+.step[aria-current] {
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1.5px var(--soft);
+}
+.standing {
+  margin: -4px 12px 7px 34px;
+  color: var(--mute);
+  font-size: 12.5px;
+}
+.standing[data-standing='open'] {
+  color: var(--no);
+}
+.standing:is(
+    [data-standing='partly'],
+    [data-standing='touched'],
+    [data-standing='claimed'],
+    [data-standing='unclear']
+  ) {
+  color: var(--wait);
+}
+.standing[data-standing='addressed'] {
+  color: var(--ok);
+}
+.standing span {
+  display: block;
+  margin-top: 3px;
+  color: var(--soft);
+}
+.activity-feed .step > .step-card,
+.activity-feed .because + .step-card {
+  display: block;
+  padding: 0 8px 8px;
+}
+.step-card .comment {
+  margin: 0;
+}
+.step-card .comment::before {
+  display: none;
+}
+.activity-feed .step > .step-detail {
+  display: grid;
+  gap: 9px;
+  padding: 2px 12px 9px 34px;
+  font-size: 13px;
+}
+.step-detail p {
+  font: 400 13.5px/1.5 var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.step-detail > div > b {
+  display: block;
+  color: var(--mute);
+  font-size: 12px;
+}
+.step-detail :is(.was, .now) p {
+  max-height: 190px;
+  padding: 5px 9px;
+  overflow: auto;
+  border-left: 3px solid var(--ok);
+  border-radius: 3px 6px 6px 3px;
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+  color: var(--ink);
+}
+.step-detail .was p {
+  border-color: var(--no);
+  background: color-mix(in srgb, var(--no) 7%, transparent);
+  color: var(--soft);
+}
+.because {
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 0;
+  color: var(--soft);
+  font: 400 13px/1.45 var(--text);
+  text-align: left;
+}
+.step-acts,
+.verdict-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.step-acts .small.purple,
+.verdict-acts .small.purple {
+  color: var(--ai);
+}
+.trail-note {
+  padding: 8px 16px;
+  color: var(--mute);
+  font-size: 13px;
+}
+.trail-note svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+}
+.activity-feed .before-vote {
+  margin: 8px 10px 14px;
+  padding: 4px 4px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--lift);
+}
+.activity-feed .before-vote h4 {
+  position: static;
+  padding: 8px 9px 4px;
+  background: none;
+  font-size: 14px;
+}
+.before-vote ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.activity-feed .before-vote li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 9px;
+  border: 0;
+  color: var(--soft);
+  font-size: 13px;
+}
+.activity-feed .catch-up .before-vote li > button {
+  flex: none;
+  width: auto;
+  padding: 1px 3px;
+  border-radius: 4px;
+}
+.before-vote li svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--mute);
+}
+.before-vote li[data-tone='ok'] svg {
+  color: var(--ok);
+}
+.before-vote li[data-tone='need'] {
+  color: var(--ink);
+}
+.before-vote li[data-tone='need'] svg {
+  color: var(--need);
+}
+.verdict-acts {
+  margin-top: 8px;
+  padding: 0 6px;
+}
+.verdict-acts button {
+  font-size: 13px;
+}
+.since .catch-up-now {
+  border-color: var(--edge);
+  background: var(--raised), var(--lift);
+  color: var(--ink);
+  font-weight: 600;
+}
+.markdown .change-hover:not(tr, span) {
+  border-radius: 3px;
+  outline: 2px solid color-mix(in srgb, var(--people) 60%, transparent);
+  outline-offset: 5px;
+}
+.markdown :is(tr, span).change-hover {
+  outline: 2px solid color-mix(in srgb, var(--people) 60%, transparent);
+}
+.markdown :is(li.gone, tr.gone):not(:hover, :focus-within) .gone-comment {
+  opacity: 0;
+}
+.markdown :is(li.gone, tr.gone) .gone-comment {
+  display: inline-block;
+  margin-left: 10px;
+}
+.change-list section > button svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--ok);
+}
+
+.activity-feed .step-detail .hint {
+  padding: 0;
+  color: var(--mute);
+}
+
 /* Activity */
 .activity-feed {
   border-radius: 0 0 9px 9px;
@@ -3303,7 +3713,7 @@ html[data-resizing] .editor-host {
   text-decoration: line-through color-mix(in srgb, var(--no) 70%, transparent);
 }
 .markdown .gone-word {
-  margin-right: 0.25em;
+  margin-right: 0.3em;
   text-decoration: none;
 }
 .markdown .gone-line {

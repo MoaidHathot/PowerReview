@@ -469,7 +469,9 @@ def enter(page):
 
 
 def drag(page, first, last):
-    a, b = (page.locator('.modified .view-line').nth(n - 1).bounding_box() for n in (first, last))
+    # From top to bottom. The editor adds lines to its page in the order they come into view.
+    rows = sorted((r for r in (line.bounding_box() for line in page.locator('.modified .view-line').all()) if r), key=lambda r: r['y'])
+    a, b = rows[first - 1], rows[last - 1]
     page.mouse.move(a['x'] + 2, a['y'] + 10)
     page.mouse.down()
     page.mouse.move(b['x'] + 120, b['y'] + 10, steps=6)
@@ -1225,7 +1227,14 @@ def moving_on(c):
         assert c.asked()[-1]['input']['brief'] and not note.count() and 'v4' in p.at.locator('.message.me').last.inner_text()
         # The code moves on while the text is being written. It opens at the same lines, wherever they are by then.
         page.get_by_title('Back to discussions').click()
-        page.locator('.modified .view-line', has_text='A third').wait_for()
+        # It opened where the reader was. The first lines are further up.
+        def up():
+            box = page.locator('.source-pane').bounding_box()
+            page.mouse.move(box['x'] + box['width'] * .75, box['y'] + 200)
+            page.mouse.wheel(0, -3000)
+            return page.locator('.modified .view-line', has_text='A third').count()
+        page.locator('.modified .view-line', has_text='var stock20 = 0;').wait_for()
+        soon(page, up, 'the top of the file')
         drag(page, 8, 9)
         page.locator('.selection-menu').get_by_role('button', name='Ask', exact=True).click()
         p.ask('These two?')

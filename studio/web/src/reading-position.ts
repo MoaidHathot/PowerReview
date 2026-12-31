@@ -8,6 +8,28 @@ export function lineStarts(source: string) {
   return starts
 }
 
+/** Where a line of one version is in another: beside the nearest line that both have exactly once. */
+export function carryLine(before: string, after: string, line: number) {
+  // The top stays the top, whatever was put above the first line.
+  if (before === after || line < 2) return line
+  const a = before.split('\n'),
+    b = after.split('\n'),
+    count = (lines: string[]) => {
+      const seen = new Map<string, number>()
+      lines.forEach((l, i) => l.trim().length > 3 && seen.set(l, seen.has(l) ? -1 : i))
+      return seen
+    },
+    [old, now] = [count(a), count(b)],
+    whole = Math.floor(line) - 1
+  for (let d = 0; d < a.length; d++)
+    for (const at of d ? [whole - d, whole + d] : [whole]) {
+      const text = a[at],
+        to = text === undefined || old.get(text) !== at ? undefined : now.get(text)
+      if (to !== undefined && to >= 0) return Math.max(1, Math.min(b.length, line + to - at))
+    }
+  return Math.min(line, b.length)
+}
+
 // A source line can be a tall heading, a wrapped row, or invisible Markdown
 // syntax. Interpolate between real Markdown source spans rather than percentages.
 type Stop = { line: number; raw: number; paper: number }

@@ -7,7 +7,7 @@ import { registerPane } from './surfaces'
 import { ArrowLeft, X } from './icons'
 import { leap, leapBack, openPage } from './trail'
 import { addressable, fileAt, Files, isVideo, loadFile, nameAt } from './files'
-import { ChangeNav, usualKinds, type TrackedView } from './change-nav'
+import { ChangeNav, usualKinds, type ChangeTrail, type TrackedView } from './change-nav'
 import { reveal, trackChanges } from './tracked'
 import DOMPurify from 'dompurify'
 import { api, external, useLoad, type Anchor, type Comment } from './api'
@@ -117,6 +117,50 @@ type Props = {
   /** The version it is compared with. Its differences are shown where they are. */
   before?: Before
 }
+/** Markdig marks a diagram for Mermaid's own script, which isn't here. As code it keeps its text, and Snippets draws it. */
+function drawable(fragment: DocumentFragment) {
+  for (const el of fragment.querySelectorAll<HTMLElement>('div.mermaid, pre.mermaid')) {
+    const pre = document.createElement('pre'),
+      code = document.createElement('code')
+    code.className = 'language-mermaid'
+    code.textContent = el.textContent
+    for (const name of ['data-pr-start', 'data-pr-end'])
+      if (el.hasAttribute(name)) pre.setAttribute(name, el.getAttribute(name)!)
+    pre.append(code)
+    el.replaceWith(pre)
+  }
+}
+const unsafe = {
+  FORBID_TAGS: ['style', 'script', 'iframe', 'form', 'button', 'object', 'embed'],
+  FORBID_ATTR: ['style', 'srcset', 'target'],
+}
+/** A document as a page nobody looks at, to compare it with another version. */
+export async function hiddenPage(source: string) {
+  const box = document.createElement('div'),
+    fragment = DOMPurify.sanitize(await api<string>('markdown', { text: source, discussion: false }), {
+      ...unsafe,
+      RETURN_DOM_FRAGMENT: true,
+    })
+  if (!fragment) return box
+  drawable(fragment)
+  for (const link of fragment.querySelectorAll('a'))
+    if (!/^(https?:|#)/i.test(link.getAttribute('href') || '')) link.removeAttribute('href')
+  for (const img of fragment.querySelectorAll('img')) {
+    const src = img.getAttribute('src') || '',
+      stand = document.createElement(/^https?:/i.test(src) ? 'a' : 'img')
+    // Nothing is loaded for a page that isn't shown.
+    if (stand instanceof HTMLAnchorElement) {
+      stand.setAttribute('href', src)
+      stand.textContent = img.alt || 'View hosted image'
+    } else {
+      stand.setAttribute('alt', src)
+      stand.className = src
+    }
+    img.replaceWith(stand)
+  }
+  box.append(fragment)
+  return box
+}
 export type Before = {
   source: string
   version: string
@@ -125,6 +169,9 @@ export type Before = {
   view: TrackedView
   look: (view: TrackedView) => void
   at: (lines?: [number, number]) => void
+  /** The lines of the change under the pointer. */
+  point: (lines?: [number, number]) => void
+  trail?: ChangeTrail
 }
 function PaperThread({
   box,
@@ -281,23 +328,12 @@ export function Markdown({
             ALLOW_ARIA_ATTR: false,
           }
         : {}),
-      FORBID_TAGS: ['style', 'script', 'iframe', 'form', 'button', 'object', 'embed'],
-      FORBID_ATTR: ['style', 'srcset', 'target'],
+      ...unsafe,
       RETURN_DOM_FRAGMENT: true,
     })
     const box = document.createElement('div')
     if (!fragment) return box
-    // Markdig marks a diagram for Mermaid's own script, which isn't here. As code it keeps its text, and Snippets draws it.
-    for (const el of fragment.querySelectorAll<HTMLElement>('div.mermaid, pre.mermaid')) {
-      const pre = document.createElement('pre'),
-        code = document.createElement('code')
-      code.className = 'language-mermaid'
-      code.textContent = el.textContent
-      for (const name of ['data-pr-start', 'data-pr-end'])
-        if (el.hasAttribute(name)) pre.setAttribute(name, el.getAttribute(name)!)
-      pre.append(code)
-      el.replaceWith(pre)
-    }
+    drawable(fragment)
     if (discussion) {
       for (const el of fragment.querySelectorAll('[class]'))
         if (el.tagName !== 'CODE' || !/^language-[\w+#.-]+$/.test(el.className)) el.removeAttribute('class')
@@ -584,7 +620,17 @@ export function Markdown({
     el.scrollIntoView({ block: 'center' })
     onJump()
   }, [focus?.id, html, ticks, onJump])
+  const pointed = useRef('')
+  /** Its source lights up beside it. */
+  function pointChange(target?: EventTarget) {
+    const lines =
+      (target as HTMLElement | undefined)?.closest<HTMLElement>('[data-change]')?.dataset.lines ?? ''
+    if (!before || lines === pointed.current) return
+    pointed.current = lines
+    before.point(lines ? (lines.split('-').map(Number) as [number, number]) : undefined)
+  }
   function hover(e: React.MouseEvent) {
+    pointChange(e.target)
     if (!onHover || e.buttons || !root.current) return
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-pr-start]')
     const caret = document.caretRangeFromPoint(e.clientX, e.clientY)
@@ -622,6 +668,7 @@ export function Markdown({
       className={onSelect ? 'preview-pane' : 'md-compact'}
       onMouseLeave={() => {
         setPlus(undefined)
+        pointChange()
         onHover?.([])
       }}
     >
@@ -741,6 +788,7 @@ export function Markdown({
           view={before.view}
           look={before.look}
           at={before.at}
+          trail={before.trail}
         />
       )}
       {jumps > 0 && (

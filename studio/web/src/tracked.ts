@@ -66,7 +66,7 @@ function wordsIn(nodes: Node[]) {
     const walker = document.createTreeWalker(top, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
     for (let node: Node | null = top; node; node = walker.nextNode())
       if (node.nodeType === Node.TEXT_NODE)
-        text += node.parentElement?.tagName === 'BUTTON' ? '' : (node as Text).data
+        text += node.parentElement?.closest('button, .snippet-head') ? '' : (node as Text).data
       else if (blocky.has((node as Element).tagName) || /^T[DH]$/.test((node as Element).tagName)) text += ' '
   }
   return text
@@ -339,11 +339,13 @@ export function trackChanges(older: HTMLElement, newer: HTMLElement, options: Tr
     }
     return to < 0 ? undefined : [line(from), line(Math.max(from, to - 1))]
   }
-  function mark(el: HTMLElement, kind: ChangeKind, number: number, title?: string) {
+  function mark(el: HTMLElement, kind: ChangeKind, number: number, title?: string, was?: Node[]) {
     el.dataset.change = String(number)
     el.dataset.kind = kind
     const lines = span([el], newLine)
     if (lines) el.dataset.lines = lines.join('-')
+    const before = was && span(was, oldLine)
+    if (before) el.dataset.was = before.join('-')
     if (title) el.title = title
   }
   /** Something to put a mark on: the element, or a wrapper around what has none. */
@@ -388,6 +390,7 @@ export function trackChanges(older: HTMLElement, newer: HTMLElement, options: Tr
     box.className = 'gone' + (short ? ' short' : '')
     box.dataset.change = String(number)
     box.dataset.kind = 'removed'
+    if (lines) box.dataset.was = lines.join('-')
     const body = document.createElement('div')
     body.className = 'gone-body'
     body.append(...clean(nodes))
@@ -424,6 +427,8 @@ export function trackChanges(older: HTMLElement, newer: HTMLElement, options: Tr
       }
     } else box.append(...clean(Array.from(b.el!.childNodes)))
     const lines = span([b.el!], oldLine)
+    if (lines) box.dataset.was = lines.join('-')
+    if (lines && options.comment) (tag === 'tr' ? (box.lastElementChild ?? box) : box).append(remark(lines))
     if (lines)
       box.title = `Removed. It was ${lines[0] === lines[1] ? `line ${lines[0]}` : `lines ${lines.join('–')}`}`
     return box
@@ -474,7 +479,7 @@ export function trackChanges(older: HTMLElement, newer: HTMLElement, options: Tr
   function code(was: Block, is: Block, number: number) {
     const of = (b: Block) => b.el!.querySelector<HTMLElement>('code') ?? b.el!,
       box = holder(is)
-    mark(box, 'modified', number)
+    mark(box, 'modified', number, undefined, was.nodes)
     if (of(is).className === 'language-mermaid') {
       box.title = 'The diagram changed'
       box.after(goneBlocks([was], number, 'Previous diagram'))
@@ -569,7 +574,7 @@ export function trackChanges(older: HTMLElement, newer: HTMLElement, options: Tr
         })
         if (!kinds.length) return false
         const kind = kinds.includes('modified') ? 'modified' : 'format'
-        if (show.has(kind)) mark(now.el!, kind, number)
+        if (show.has(kind)) mark(now.el!, kind, number, undefined, old.nodes)
         return show.has(kind)
       },
     })
@@ -633,6 +638,7 @@ export function trackChanges(older: HTMLElement, newer: HTMLElement, options: Tr
             'moved',
             ++last,
             `Moved${from ? ` from line ${from[0]}` : ''}. Its words are the same`,
+            left.get(s.is.sign)!.nodes,
           )
           return [{ was: s.is, is: s.is, same: true }]
         }
@@ -670,7 +676,7 @@ export function trackChanges(older: HTMLElement, newer: HTMLElement, options: Tr
           target = holder(is),
           found = inline(inner(was), is.el ? Array.from(target.childNodes) : is.nodes)
         if (!found || !show.has(found.kind)) return false
-        mark(target, found.kind, number, found.title)
+        mark(target, found.kind, number, found.title, was.nodes)
         if (found.pictures.length && show.has('removed')) {
           const box = previous(found.pictures, number)
           // A paragraph can't hold it.
@@ -730,39 +736,119 @@ function fold(root: HTMLElement, line: (at: number) => number) {
   }
 }
 
-const says = (el: HTMLElement) =>
-  wordsIn([el.querySelector('.gone-body') ?? el])
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 90)
-export type TrackedChange = {
-  number: number
+const tidy = (text: string) => text.replace(/\s+/g, ' ').trim()
+/** A name for a change that stays the same as long as its words do. No words are in it. */
+function keyOf(...parts: string[]) {
+  let a = 0x811c9dc5,
+    b = 0x1b873593
+  for (const letter of parts.join('\u0001')) {
+    const code = letter.codePointAt(0)!
+    a = Math.imul(a ^ code, 0x01000193)
+    b = Math.imul(b ^ code, 0x5bd1e995) + 0x2f
+  }
+  return (a >>> 0).toString(36) + (b >>> 0).toString(36)
+}
+/** What stood here, or what stands here now, read from the marks. */
+function side(el: HTMLElement, kind: ChangeKind, old: boolean) {
+  if (el.classList.contains('gone')) return old ? wordsIn([el.querySelector('.gone-body') ?? el]) : ''
+  if (kind === 'added' && old) return ''
+  const copy = el.cloneNode(true) as HTMLElement
+  copy.querySelectorAll('.gone, .snippet-head').forEach((e) => e.remove())
+  if (old) {
+    copy.querySelectorAll('ins, .came-cell').forEach((e) => e.remove())
+    copy
+      .querySelectorAll<HTMLElement>('.gone-word, .gone-line')
+      .forEach((e) => e.replaceWith(e.dataset.text + (e.className === 'gone-line' ? '\n' : '')))
+  }
+  return wordsIn([copy])
+}
+type Lines = [number, number]
+/** One change between two versions of a file. */
+export type FileChange = {
+  /** Tells it from the others, also in another session. */
+  key: string
   kind: ChangeKind
   section: string
   words: string
-  els: HTMLElement[]
+  was: string
+  now: string
+  lines?: Lines
+  wasLines?: Lines
 }
+export type TrackedChange = FileChange & { number: number; els: HTMLElement[] }
+const joined = (a?: Lines, b?: Lines): Lines | undefined =>
+  a && b ? [Math.min(a[0], b[0]), Math.max(a[1], b[1])] : (a ?? b)
 /** The changes in a page, in reading order, with the heading each is under. */
 export function listChanges(root: HTMLElement): TrackedChange[] {
   const found = new Map<number, TrackedChange>()
   let section = ''
   for (const el of root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,[data-change]')) {
-    if (/^H\d$/.test(el.tagName) && !el.closest('.gone')) section = el.textContent!.trim()
+    if (/^H\d$/.test(el.tagName) && !el.closest('.gone')) section = tidy(side(el, 'modified', false))
     const number = Number(el.dataset.change)
     if (!number) continue
-    const known = found.get(number),
-      kind = el.dataset.kind as ChangeKind
-    if (known) {
-      known.els.push(el)
-      if (known.kind === kind) continue
-      // Replaced: what stands there now says more about it.
-      if (known.kind === 'removed' && says(el)) known.words = says(el)
-      known.kind = 'modified'
-    } else {
-      found.set(number, { number, kind, section, words: says(el), els: [el] })
+    const kind = el.dataset.kind as ChangeKind,
+      lines = el.dataset.lines?.split('-').map(Number) as Lines | undefined,
+      wasLines = el.dataset.was?.split('-').map(Number) as Lines | undefined,
+      was = tidy(side(el, kind, true)),
+      now = tidy(side(el, kind, false)),
+      known = found.get(number)
+    if (!known) {
+      found.set(number, { number, key: '', kind, section, words: '', was, now, lines, wasLines, els: [el] })
+      continue
     }
+    known.els.push(el)
+    // Replaced: something went and something came.
+    if (known.kind !== kind) known.kind = 'modified'
+    known.was = tidy(`${known.was} ${was}`)
+    known.now = tidy(`${known.now} ${now}`)
+    known.lines = joined(known.lines, lines)
+    known.wasLines = joined(known.wasLines, wasLines)
   }
-  return [...found.values()]
+  return named([...found.values()])
+}
+/** Give each a key, and its first words. The same words in the same section twice are two changes. */
+function named<T extends FileChange>(changes: T[]): T[] {
+  const seen = new Map<string, number>()
+  for (const c of changes) {
+    const key = keyOf(c.section, c.was, c.now),
+      n = (seen.get(key) ?? 0) + 1
+    seen.set(key, n)
+    c.key = n > 1 ? `${key}.${n}` : key
+    c.words = (c.now || c.was).slice(0, 90)
+    c.was = c.was.slice(0, 1600)
+    c.now = c.now.slice(0, 1600)
+  }
+  return changes
+}
+/** The same for a file that is read by its lines. */
+export function lineChanges(before: string, after: string): FileChange[] {
+  const a = before.split('\n'),
+    b = after.split('\n'),
+    found: FileChange[] = []
+  let i = 0,
+    j = 0
+  for (const [x, y] of [...equals(a, b, (n) => (a[n].trim() ? 1 : 0.1)), [a.length, b.length]]) {
+    if (x > i || y > j) {
+      const was = a.slice(i, x).join('\n'),
+        now = b.slice(j, y).join('\n')
+      if (was.trim() || now.trim())
+        found.push({
+          key: '',
+          kind: x === i ? 'added' : y === j ? 'removed' : 'modified',
+          section: '',
+          words: '',
+          was,
+          now,
+          lines: y > j ? [j + 1, y] : undefined,
+          wasLines: x > i ? [i + 1, x] : undefined,
+        })
+    }
+    i = x + 1
+    j = y + 1
+  }
+  named(found)
+  for (const c of found) c.words = tidy((c.now.trim() ? c.now : c.was).trim().split('\n')[0]).slice(0, 90)
+  return found
 }
 /** Open whatever hides it. */
 export function reveal(node: Node | null) {

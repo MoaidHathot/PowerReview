@@ -96,3 +96,13 @@ A design document is read, not executed. Its reader wants to know which statemen
 - **What was removed is not part of this version.** Comments can't attach to it there. A comment on removed lines goes to the old side of the comparison, with the old line numbers.
 - **Single words that survive between two rewritten passages are not kept.** They are coincidence, and a text full of them can't be read.
 - **It is a layer, not a mode.** It belongs to the document and not to the comparison, so it stays when somebody goes from one pair of versions to another.
+
+## Catching up (0.19.0)
+
+Coming back to a pull request, a reader had to put together four lists: news, discussions, AI verdicts and a diff. The parts were there. What was missing was one order to go through them, and a memory of how far one got.
+
+- **A trail, not a dashboard.** The numbers at the top lead somewhere, and the list goes on where it stopped. It ends when the reader says so. "Seen" can't do that job, because it is over as soon as somebody opens the review.
+- **Status is not evidence.** *Fixed* on Azure means that somebody closed a discussion. Only a check of the loaded version says *addressed*, and only if the discussion is still the one it looked at. Everything else says that nobody checked.
+- **Changes have names.** `listChanges` and `lineChanges` give each a fingerprint of its section and words. The page and the list work out the same one independently, so looking at it in either place counts in both, and a change that is edited again is new again. The layout file keeps fingerprints and no text.
+- **The list is about the newest version**, whatever is on screen. It classifies discussions itself, since the panel beside a historical comparison doesn't.
+- **What is left is a list of facts.** Studio doesn't recommend a vote. Unknowns are listed as unknown.

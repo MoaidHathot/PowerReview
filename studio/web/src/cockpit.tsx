@@ -93,6 +93,16 @@ import {
   type Attention,
   type Judgment,
 } from './attention'
+import {
+  basisOf,
+  changeKey,
+  concernsOf,
+  remaining,
+  useChangesSince,
+  type ChangedFile,
+  type Trail,
+} from './catch-up'
+import { CatchUp, stepsOf, type StepOf } from './catch-up-panel'
 import { ChangeStream } from './change-stream'
 import { ActivityFeed, Since, unseen } from './changes'
 import { copyText, sayCopied, selecting } from './clipboard'
@@ -181,6 +191,8 @@ import {
 } from './triage'
 import { giveUp, onRevisit } from './trail'
 import { Empty, Loading, Modal } from './ui'
+import { carryLine } from './reading-position'
+import type { FileChange } from './tracked'
 import { learn } from './vocabulary'
 import { everyone, heard, picky, Voices, type Facets } from './voices'
 import { Habits } from './writing'
@@ -575,7 +587,8 @@ export default function Cockpit({
     }
     if (!files.some((f) => f.path === file)) choose(files[0]?.path || '')
   }, [s.iteration.source_commit, historicalFiles, compare, original, to, file])
-  const available = files.some((f) => f.path === file)
+  const available = files.some((f) => f.path === file),
+    reading = useRef<{ key: string; path: string; text: string }>(undefined)
   useInputs(
     (current) => {
       pair(undefined)
@@ -584,7 +597,21 @@ export default function Cockpit({
       api<Diff>('diff', { url, file, from, to })
         .then((d) => {
           learn(url, d)
-          if (current()) pair({ key: presentation.key, diff: d })
+          if (!current()) return
+          // Other versions of the same file begin where the reader is, not at the top.
+          const was = reading.current,
+            at = was && was.key !== presentation.key && was.path === d.path && presentation.positionOf(was.key)
+          if (at)
+            presentation.begin(presentation.key, {
+              ...at,
+              line: carryLine(was.text, (d.right.text ?? '').replace(/\r\n?/g, '\n'), at.line),
+            })
+          reading.current = {
+            key: presentation.key,
+            path: d.path,
+            text: (d.right.text ?? '').replace(/\r\n?/g, '\n'),
+          }
+          pair({ key: presentation.key, diff: d })
         })
         .catch((e) => {
           if (current()) broke(e.message)
@@ -1630,6 +1657,242 @@ export default function Cockpit({
     await api('ack', { url, thread, through })
     await load()
   }
+  // What happened since the last review is about the newest version, whichever two are on screen.
+  const newest = Number(s.iteration.id) || 0,
+    basis = local ? undefined : basisOf(presentation.trail, view)
+  const follow = (change: Partial<Trail>) => {
+    if (!basis) return
+    const { trail } = presentation,
+      same = trail && trail.from === basis.from && (trail.finished === undefined || basis.finished)
+    presentation.follow({
+      ...(same ? trail : { from: basis.from, at: basis.at, looked: basis.looked }),
+      ...change,
+    })
+  }
+  // Leaving a review marks its news as seen. How far it was read has to be known before that.
+  const unfinished = !!basis && !basis.finished
+  useEffect(() => {
+    if (
+      basis &&
+      unfinished &&
+      (presentation.trail?.from !== basis.from || presentation.trail.finished !== undefined)
+    )
+      presentation.follow({ from: basis.from, at: basis.at, looked: [] })
+  }, [basis?.from, unfinished])
+  const [catching, setCatching] = useState(0),
+    [stepAt, setStep] = useState<string>(),
+    [heading, setHeading] = useState<{ file: string; change: FileChange; page: boolean }>(),
+    [seek, setSeek] = useState<{ file: string; key: string }>()
+  const progress = useChangesSince(
+    url,
+    basis?.from,
+    newest,
+    s.iteration.source_commit,
+    panel === 'Activity' || !!stepAt,
+    catching,
+  )
+  const now = useMemo(() => {
+    if (local || !basis) return
+    const own = commentsFor(view).map((c) => ({
+        ...c,
+        file: s.files.find((f: any) => f.path === normalized(c.file))?.path ?? normalized(c.file),
+      })),
+      checked = new Map<number, Judgment>(),
+      run = runs.find((r) => r.completed && r.version === view.comparison)
+    for (const r of runs)
+      if (r.version === view.comparison)
+        for (const row of r.judgments ?? [])
+          if (!checked.has(row.thread_id)) checked.set(row.thread_id, { ...row, run: r.id })
+    const all = [...own, ...unwritten(later, runs)],
+      standing = classify(view, all, checked, presentation.attention, attentionTime, later),
+      whole = gather(all),
+      waiting = whole.filter(
+        (c) => c.kind === 'thread' && standing.get(c.id)?.waiting && needed(standing.get(c.id)),
+      ),
+      // What waits for an answer is counted there, once.
+      concerns = concernsOf(whole, checked, view, basis.at, progress.files).filter(
+        (c) => !waiting.some((w) => w.id === c.comment.id),
+      )
+    const fresh = run
+      ? whole.filter(
+          (c) =>
+            (c.kind === 'finding' && c.run === run.id) ||
+            (c.kind === 'draft' &&
+              c.ai &&
+              !c.stale &&
+              c.status === 'draft' &&
+              c.raw.origin?.execution_id === run.id),
+        )
+      : []
+    return { comments: whole, all, standing, concerns, waiting, fresh, run }
+  }, [local, view, runs, later, basis?.from, basis?.at, progress.files, presentation.attention, attentionTime])
+  const steps = useMemo(
+    () => (now ? stepsOf(now.waiting, now.concerns, now.fresh, progress.files ?? []) : []),
+    [now, progress.files],
+  )
+  const lookedAt = new Set(basis?.looked),
+    leftOver = steps.filter((x) => !lookedAt.has(x.id))
+  function lookAt(ids: string[], seen: boolean) {
+    if (!basis) return
+    const next = new Set(basis.looked)
+    for (const id of ids)
+      if (seen) next.add(id)
+      else next.delete(id)
+    // Coming back to something opens the review again.
+    follow({ looked: [...next].slice(-1500), ...(seen ? {} : { finished: undefined, finished_at: undefined }) })
+  }
+  function toStep(step: StepOf) {
+    setStep(step.id)
+    if (step.kind !== 'changes') {
+      const c = step.comment,
+        path = paths.resolve(c.file) ?? c.file
+      if (!path || !c.start || c.stale || creating) return
+      choose(path)
+      if (c.side === 'left') uncover({ file: path, side: 'left' } as Anchor)
+      shine(passage(c.id, path, { ...c, file: path, start: c.start, end: c.end || c.start } as Anchor, ''))
+      return
+    }
+    if (creating) return
+    // It is shown the way the document is being read, whichever versions that was.
+    if (step.file.page && isMarkdown(file) && ['preview', 'both'].includes(mode))
+      presentation.updatePage(paths.resolve(step.file.path) ?? step.file.path, { tracked: true, mode })
+    setHeading({ file: step.file.path, change: step.change, page: step.file.page && !step.file.whole })
+    if (from !== basis!.from || to) showVersions(basis!.from, undefined)
+  }
+  // The other version has to be on screen first.
+  useEffect(() => {
+    if (!heading || !basis || from !== basis.from || to || !historicalFiles) return
+    const path = paths.resolve(heading.file)
+    setHeading(undefined)
+    if (!path) return notify('This file isn’t part of the comparison.')
+    const { change, page } = heading,
+      shown = presentation.readerOf(path).mode ?? (page ? pageMode(path) : 'split')
+    choose(path)
+    if (page && !continuous && ['preview', 'both'].includes(shown)) {
+      presentation.updatePage(path, { tracked: true, mode: shown })
+      return setSeek({ file: path, key: change.key })
+    }
+    const at = change.lines ?? change.wasLines
+    if (!at) return
+    const anchor = { file: path, side: change.lines ? 'right' : 'left', start: at[0], end: at[1] } as Anchor
+    uncover(anchor)
+    shine(passage(change.key, path, anchor, ''))
+  }, [heading, from, to, historicalFiles])
+  const lighted = steps.find((x) => x.id === stepAt),
+    lit =
+      basis && from === basis.from && !to && lighted?.kind === 'changes' && !lighted.file.whole
+        ? anchorOf(lighted)
+        : undefined
+  function anchorOf({ file, change }: { file: ChangedFile; change: FileChange }): Anchor {
+    const [start, end] = change.lines ?? change.wasLines ?? [1, 1]
+    return {
+      file: file.path,
+      side: change.lines ? 'right' : 'left',
+      start,
+      end,
+      text: change.now || change.was,
+      origin: 'source',
+    }
+  }
+  async function askAboutChange(step: { file: ChangedFile; change: FileChange }, related: Comment[]) {
+    const anchor = anchorOf(step),
+      { was, now: is, section } = step.change
+    const said = related.map((c) =>
+      c.raw.comments
+        .filter((m: any) => !m.is_deleted)
+        .map((m: any) => `${m.author.name}: ${m.body}`)
+        .join('\n'),
+    )
+    try {
+      const both = await attachText(
+        `${nameOf(anchor.file)} v${basis!.from} to v${newest}`,
+        [
+          `${anchor.file}${section ? `, section “${section}”` : ''}`,
+          `Before, in v${basis!.from}:\n${was || '(nothing)'}`,
+          `After, in v${newest}:\n${is || '(removed)'}`,
+          said.length
+            ? `Discussions on these lines:\n\n${said.join('\n\n---\n\n')}`
+            : 'There is no discussion on these lines.',
+        ].join('\n\n'),
+      )
+      talk({
+        topic: anotherAbout(passageTopic(anchor)),
+        title: 'A change',
+        anchor,
+        bring: [both],
+        begin: related.length
+          ? 'Does this change settle what was discussed here? What is still missing?'
+          : 'What does this change mean, and does it break anything that was said before?',
+      })
+    } catch (e) {
+      report(e)
+    }
+  }
+  const before = now && {
+    list: remaining({
+      view,
+      attention: now.standing,
+      comments: now.all,
+      waiting: now.waiting,
+      concerns: now.concerns,
+      unread: progress.files && leftOver.filter((x) => x.kind === 'changes').length,
+      run: now.run,
+      checks: checks || s.checks,
+    }),
+  }
+  async function secondOpinion() {
+    if (!now || !before || !basis) return
+    const changes = steps.filter((x) => x.kind === 'changes')
+    try {
+      const facts = await attachText(
+        `What is left before v${newest}`,
+        [
+          `What Studio knows about v${newest}, compared with v${basis.from}:`,
+          ...before.list.map(
+            (r) => `- ${r.tone === 'ok' ? 'fine' : r.tone === 'need' ? 'open' : 'unknown'}: ${r.text}`,
+          ),
+          '',
+          'The points of the reader:',
+          ...now.concerns.map(
+            (c) => `- #${c.comment.raw.id} ${lines(c.comment)}: ${c.says}${c.why ? ` (${c.why})` : ''}`,
+          ),
+          '',
+          'What changed:',
+          ...changes
+            .slice(0, 80)
+            .map((x) => `- ${x.file.path} ${x.change.section}: ${x.change.kind}, ${x.change.words}`),
+        ].join('\n'),
+      )
+      talk({
+        topic: anotherAbout('review'),
+        title,
+        bring: [facts],
+        begin: `What should I still look at before I approve v${newest}? Check the open points against the code and say what you couldn’t verify.`,
+      })
+    } catch (e) {
+      report(e)
+    }
+  }
+  async function finishReview() {
+    if (!basis) return
+    const read = (progress.files ?? [])
+      .filter((f) => f.changes.every((c) => lookedAt.has(changeKey(f.path, c.key))) && !reviewed.has(f.path))
+      .map((f) => f.path)
+    follow({ finished: newest, finished_at: new Date().toISOString() })
+    setStep(undefined)
+    if (from === basis.from && !to) showVersions(undefined, undefined)
+    try {
+      for (const path of read)
+        await api('reviewed', { url, file: path, value: true, comparison: view.comparison })
+    } catch (e) {
+      report(e)
+    }
+    await load()
+    notify(`Finished with v${newest}. A newer version starts from here.`, false, {
+      label: 'Undo',
+      run: () => follow({ finished: undefined, finished_at: undefined }),
+    })
+  }
   const actions: CardActions = {
     fileName,
     destination: to || s.iteration.id,
@@ -1974,12 +2237,31 @@ export default function Cockpit({
         mode={mode}
         split={panes.split}
         onSplit={(split) => options({ split })}
+        lit={lit?.file === value.path && !tracking ? lit : undefined}
         tracked={
           tracking && reading
             ? {
                 label: local ? 'before → now' : `${comparedBase} → v${shownVersion}`,
                 view: page.view ?? {},
                 look: (view) => presentation.updatePage(file, { view }),
+                trail:
+                  basis && from === basis.from && !to
+                    ? {
+                        looked: new Set(
+                          basis.looked
+                            .filter((id) => id.startsWith(`c:${file}:`))
+                            .map((id) => id.slice(`c:${file}:`.length)),
+                        ),
+                        see: (key) => {
+                          if (!lookedAt.has(changeKey(file, key))) lookAt([changeKey(file, key)], true)
+                        },
+                        seek: seek?.file === file ? seek : undefined,
+                        explain: (key) => {
+                          selectPanel('Activity')
+                          setStep(changeKey(file, key))
+                        },
+                      }
+                    : undefined,
               }
             : undefined
         }
@@ -2891,6 +3173,7 @@ export default function Cockpit({
                   visit={openThread}
                   compare={showVersions}
                   open={() => selectPanel('Activity')}
+                  trail={unfinished ? `v${basis!.from} → v${newest}` : undefined}
                   seen={() => markChanges(view.changes!.seq).catch(report)}
                 />
               )}
@@ -3215,7 +3498,91 @@ export default function Cockpit({
                         open={openThread}
                         versions={showVersions}
                         seen={() => markChanges(view.changes!.seq).catch(report)}
-                      />
+                      >
+                        {basis && now ? (
+                          <CatchUp
+                            basis={basis}
+                            latest={newest}
+                            choose={(from) => {
+                              setStep(undefined)
+                              presentation.follow({
+                                from,
+                                at: history.find((i) => i.id === from)?.created_at,
+                                looked: basis.looked,
+                              })
+                            }}
+                            steps={steps}
+                            concerns={now.concerns}
+                            progress={progress}
+                            again={() => setCatching((n) => n + 1)}
+                            left={leftOver}
+                            remaining={before!.list}
+                            org={org}
+                            fileName={fileName}
+                            comments={now.comments}
+                            at={stepAt}
+                            go={toStep}
+                            look={lookAt}
+                            card={(c) => (
+                              <Card key={c.id} comment={c} actions={actions} selected={false} detached />
+                            )}
+                            ask={(step, related) => void askAboutChange(step, related)}
+                            comment={
+                              creating
+                                ? undefined
+                                : (step) => {
+                                    const go = anchorOf(step)
+                                    if (paths.resolve(go.file) !== file || from !== basis.from || to)
+                                      return notify('Show the change first, then comment on it.')
+                                    create({
+                                      ...go,
+                                      origin: go.side === 'right' && mode === 'preview' ? 'preview' : 'source',
+                                    })
+                                  }
+                            }
+                            act={(what) =>
+                              what === 'review'
+                                ? startReview()
+                                : what === 'details'
+                                  ? selectPanel('Details')
+                                  : canPublish && api('preview', { url }).then(submitPreview).catch(report)
+                            }
+                            finish={() => void finishReview()}
+                            vote={
+                              canPublish
+                                ? () => {
+                                    startVote(s.revision)
+                                    voting(s.vote || 'approve')
+                                  }
+                                : undefined
+                            }
+                            verdict={() => void secondOpinion()}
+                          />
+                        ) : (
+                          !local &&
+                          newest > 0 && (
+                            <div className="catch-up first">
+                              <p>
+                                This is your first review here. When you are done, Studio starts from v{newest}{' '}
+                                the next time.
+                              </p>
+                              <button
+                                className="outline"
+                                onClick={() =>
+                                  presentation.follow({
+                                    from: newest,
+                                    looked: [],
+                                    finished: newest,
+                                    finished_at: new Date().toISOString(),
+                                  })
+                                }
+                              >
+                                Finish with v{newest}
+                              </button>
+                            </div>
+                          )
+                        )}
+                      </ActivityFeed>
                     ) : (
                       <>
                         {panel === 'Agent' && agent}
@@ -3338,6 +3705,8 @@ export default function Cockpit({
                   label="Send vote"
                   action={async () => {
                     install(await api('vote', { url, vote, revision: voteRevision }))
+                    // Whoever votes has read what they wanted to read.
+                    if (unfinished) follow({ finished: newest, finished_at: new Date().toISOString() })
                     notify('Vote recorded')
                   }}
                 >
