@@ -17,7 +17,11 @@ public record DiscoveryQuery(string? Organization = null, string? Project = null
     string Sort = "attention", string Refresh = "fast", string Mode = "all", string? State = null, long? Since = null,
     int[]? HintPrs = null, bool Checks = false, bool UnreadOnly = false, string? ExpectedUser = null,
     string Channel = "default", bool DirectOnly = false, bool Preview = false, DiscoverySweep? InitialSweep = null,
-    bool Paced = false);
+    bool Paced = false)
+{
+    /// <summary>Give this configured subscription the next turn in a paced refresh.</summary>
+    public string? PreferredRepository { get; init; }
+}
 
 public record RepositoryMatch(string Key, string Availability, string? Path, string? WorkingPath, string? Destination, string[] Candidates);
 public record RepositoryInventory(List<RepositoryMatch> Items, List<string> Warnings);

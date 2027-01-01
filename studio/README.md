@@ -8,10 +8,10 @@ On Windows x64, run **PowerReviewer-Studio-win-x64.msi**, then open **PowerRevie
 
 For a portable copy, extract **PowerReviewer-Studio-win-x64.zip** and run `PowerReviewer.Studio.exe` in the extracted directory. Keep its companion files together. Both distributions include the .NET runtime and the UI. They use the [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/), included with current Windows installations. There is no local HTTP server. Node and npm are build tools, not prerequisites for the desktop interface.
 
-The title bar and **Preferences** show the running version. From a local checkout with the published 0.19.0 payload, close any previous Studio window and run:
+The title bar and **Preferences** show the running version. From a local checkout with the published 0.20.0 payload, close any previous Studio window and run:
 
 ```powershell
-.\studio\artifacts\win-x64-0.19.0\PowerReviewer.Studio.exe
+.\studio\artifacts\win-x64-0.20.0\PowerReviewer.Studio.exe
 ```
 
 | To use | Set up |
@@ -203,11 +203,18 @@ Archive a row in **Inbox** with its archive icon or **E**, or select several PRs
 
 ## Choosing inbox repositories
 
-Click **Manage** next to **Repositories** in the sidebar, or open **Preferences → Inbox repositories**. Pick a policy for each repository and click **Save preferences**. These policies filter PRs discovered by PowerReview and saved sessions in this workspace. They do not subscribe you to every Azure PR in the repository.
+Click **Manage** next to **Repositories** in the sidebar, or open **Preferences → Inbox repositories**. Each repository has two choices:
 
-| Inbox policy | What appears |
+- **Subscription** controls which PRs PowerReview looks for across workspaces. With **No subscription**, you can still see assignments to you and your teams, personal @mentions and saved reviews. Choose **All active PRs** to include unassigned PRs. If the repository is missing, click **Subscribe by name**, enter the Azure project and exact repository name, then click **Subscribe**.
+- **Inbox filter** controls which of those results and saved reviews appear in this workspace. Choose **No filter** to see them all. Your own PRs appear in **My pull requests**. If you limited the workspace to specific Azure projects, click **Add project** beside an out-of-scope subscription to include it here.
+
+Click **Save preferences**. Studio checks one subscription per project per refresh, starting with newly added subscriptions. If you use manual refresh, press **F5** in the Inbox. **Via subscription** beside a PR number means the subscription alone brought it into the Inbox.
+
+Studio saves subscriptions in `powerreview.json` under `discovery.repositories` with `scope: "all"`. They're shared with the CLI and other PowerReview clients. Choose **No subscription** to remove the rule. Studio shows custom and disabled rules as read-only; edit those in [powerreview.json](../doc/discovery.md#configuration).
+
+| Inbox filter | What appears |
 | --- | --- |
-| **All matching PRs** (`all`) | Any matching review, including team assignments. |
+| **No filter** (`all`) | All discovered PRs and eligible saved reviews, including team assignments. |
 | **Direct assignments & mentions** (`direct`) | Individual assignments of any origin and personal @mentions. |
 | **Personal requests** (`personal`) | A personal @mention or an individual addition attributed to a person in Azure's reviewer history. |
 | **Mentions only** (`mentions`) | Personal @mentions. |
@@ -215,7 +222,7 @@ Click **Manage** next to **Repositories** in the sidebar, or open **Preferences 
 
 Azure's required/optional flag does not say who assigned you. Studio uses the reviewer-change events already retrieved with discussions. An incomplete event, missing identity or unverified assignment can leave the origin **unknown**. Turn on **Include unverified direct assignments in Personal requests** to include those as well. Known automated additions still need a mention under this policy.
 
-By default, new repositories appear automatically. To see only a few, choose **Hide all**, then select a policy for the ones you want or use **Show by name**. **Show all** restores the default. The setting applies to this workspace's Inbox, its counts and repository shortcuts. **Ctrl+K** opens or queues any PR by URL or number. **My pull requests**, **Saved**, **Review history** and **AI reviews** remain available.
+By default, new repositories appear automatically. To see only a few, choose **Hide all**, then select a filter for the ones you want or use **Show by name**. **Show all** clears the filters. Both buttons keep your subscriptions. Filters apply to this workspace's Inbox, its counts and repository shortcuts. **Ctrl+K** opens or queues any PR by URL or number. **My pull requests**, **Saved**, **Review history** and **AI reviews** remain available.
 
 ### Azure traffic
 
@@ -375,7 +382,7 @@ Studio looks for `studio.json` beside `powerreview.json` and `powerreviewer.json
 .\PowerReviewer.Studio.exe --workspace experiments
 ```
 
-All `studio.json` fields can be set from **Preferences**. The **Startup & paths** tab manages the default workspace, reviewer configuration, research connection catalog and repository mappings. Select **Save all tabs as startup defaults in studio.json** to write the complete file as formatted JSON. Paths and startup workspace apply at the next launch. Ordinary preferences apply to this workspace without writing dotfiles.
+All `studio.json` fields can be set from **Preferences**. The **Startup & paths** tab manages the default workspace, reviewer configuration, research connection catalog and repository mappings. Select **Save all tabs as startup defaults in studio.json** to write the complete file as formatted JSON. Paths and startup workspace apply at the next launch. Ordinary preferences apply to this workspace without writing dotfiles. [Repository subscription changes](#choosing-inbox-repositories) always go to `powerreview.json`.
 
 - `projects`: Azure `organization/project` strings or `https://server/collection/project`. Empty uses PowerReview profiles, subscriptions and existing sessions. Add a project in Preferences if your inbox is empty on a new machine.
 - `inbox_repositories`: Use `{"exclude": ["contoso/Commerce/Inventory"]}` to hide listed repositories, or `{"include": ["contoso/Commerce/Orders"]}` to show only those listed. Keys are case-insensitive `organization/project/repository` names (or `https://server/collection/project/repository`). Default: `{"exclude": []}`. A `policies` map overrides the list for individual repositories. For example, `{"include": [], "policies": {"contoso/Commerce/Orders": "personal", "contoso/Commerce/Inventory": "mentions"}, "include_unknown": false}` hides all other repositories.

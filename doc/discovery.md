@@ -21,6 +21,8 @@ powerreview inbox --scope mine --state needs-response --checks
 
 Merge these sections into the file located by `powerreview config --path-only`. Cloud names and configured HTTPS Server collection URLs are accepted. Scope discovery by listing projects in the corresponding profile. Git mappings are separate from subscriptions, so PRs can be found without a clone.
 
+In [Studio → Preferences → Inbox repositories](../studio/README.md#choosing-inbox-repositories), **All active PRs** adds a repository subscription with `scope: "all"` to this file. **No subscription** removes it. The adjacent **Inbox filter** applies only to that Studio workspace. Use the file for custom scopes, branch limits and draft settings.
+
 ```json
 {
   "providers": { "azdo": { "profiles": [

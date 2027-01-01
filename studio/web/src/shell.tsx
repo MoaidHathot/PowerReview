@@ -208,7 +208,7 @@ export function Rail({
         <h2>Repositories</h2>
         <button
           className="text-btn"
-          title="Choose which repositories reach your inbox"
+          title="Manage repository subscriptions and Inbox filters"
           onClick={() => modal('repositories')}
         >
           Manage

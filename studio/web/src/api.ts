@@ -74,6 +74,7 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
 }
 
 export type Policy = 'all' | 'direct' | 'personal' | 'mentions' | 'hidden'
+export type SubscriptionChange = { key: string; subscribe: boolean }
 export type InboxRepositories = {
   include?: string[]
   exclude?: string[]
@@ -215,6 +216,8 @@ export type Setup = {
   spelling_languages: string[]
   spelling_active: string[]
   config_path: string
+  subscription_file: string
+  subscriptions: { key: string; scope: string; editable: boolean }[]
   open_code_file: string
   connection_warning?: string
   default_profile: string

@@ -295,7 +295,14 @@ public sealed partial class InboxService(AzureConnections connections, SessionSt
                 foreach (var reviewer in teamWindow.Prepend(old.Owner).Distinct(Names))
                     lists.Add(token => client.ActiveAsync(project, token, reviewerId: reviewer));
                 var subscriptions = activeRules.Where(r => deep || r.Scope == "all");
-                foreach (var rule in query.Paced ? Window(subscriptions, old.Version, 1) : subscriptions)
+                if (query.Paced)
+                {
+                    // A newly subscribed repository can take the next turn. Never
+                    // broaden the configured set or the one-repository budget.
+                    var preferred = subscriptions.FirstOrDefault(r => Names.Equals(r.Repository, query.PreferredRepository));
+                    subscriptions = preferred == null ? Window(subscriptions, old.Version, 1) : [preferred];
+                }
+                foreach (var rule in subscriptions)
                     lists.Add(token => client.ActiveAsync(project, token, repository: rule.Repository));
             }
         }

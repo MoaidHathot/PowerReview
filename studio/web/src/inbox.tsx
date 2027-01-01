@@ -471,6 +471,9 @@ export function ReviewList(props: Props) {
                 <span className="wants-you">needs your approval</span>
               )}
               {r.reasons.includes('mentioned') && <span className="wants-you">@mention</span>}
+              {inbox && r.reasons.length === 1 && r.reasons[0] === 'repository' && (
+                <span title="You subscribed to all active PRs in this repository">via subscription</span>
+              )}
               {r.mergeStatus === 'conflicts' && <span className="no">conflicts</span>}
               {r.build === 'failed' && <span className="no">build failed</span>}
               {r.saved && (
@@ -704,25 +707,36 @@ export function ReviewList(props: Props) {
                 icon={InboxIcon}
               >
                 {query || filter !== 'All' ? (
-                  <button
-                    className="outline"
-                    onClick={() => {
-                      filterBy('All')
-                      search('')
-                    }}
-                  >
-                    Clear filters
-                  </button>
+                  <>
+                    {inbox && !found.length && (
+                      <p>Search covers your Inbox. Open any PR with Ctrl+K or subscribe to its repository.</p>
+                    )}
+                    <button
+                      className="outline"
+                      onClick={() => {
+                        filterBy('All')
+                        search('')
+                      }}
+                    >
+                      Clear filters
+                    </button>
+                    {inbox && !found.length && (
+                      <button className="text-btn" onClick={props.settings}>
+                        Manage inbox repositories
+                      </button>
+                    )}
+                  </>
                 ) : dismissed ? (
                   'Dismissed PRs return when you are mentioned again or added as a reviewer.'
                 ) : (
                   <>
-                    <p>Open a PR or a local file with Ctrl+K.</p>
-                    <button
-                      className="outline"
-                      onClick={inbox && props.restricted ? props.restricted.edit : props.settings}
-                    >
-                      {inbox && props.restricted ? 'Manage inbox repositories' : 'Configure discovery'}
+                    <p>
+                      {inbox
+                        ? 'Open a PR with Ctrl+K or subscribe to all active PRs in a repository.'
+                        : 'Open a PR or a local file with Ctrl+K.'}
+                    </p>
+                    <button className="outline" onClick={props.settings}>
+                      {inbox ? 'Manage inbox repositories' : 'Configure discovery'}
                     </button>
                   </>
                 )}

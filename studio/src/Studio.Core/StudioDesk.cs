@@ -27,6 +27,7 @@ public sealed partial class StudioDesk : IAsyncDisposable
     private readonly ConcurrentDictionary<string,(DateTimeOffset Threads,DateTimeOffset Metadata)> _activity = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _documents = new();
     private readonly SemaphoreSlim _refresh = new(1);
+    private readonly HashSet<string> _newSubscriptions = new(StringComparer.OrdinalIgnoreCase);
     private int _statusOffset;
     private DateTimeOffset _lastDiscovery;
     private InboxItem[] _lastInbox = [];
@@ -49,14 +50,17 @@ public sealed partial class StudioDesk : IAsyncDisposable
         _queue = new(files, ExecuteAsync);
     }
 
-    private string[] Projects()
+    private string[] Projects(List<SessionSummary>? sessions = null)
     {
         if (Settings.Projects.Length > 0) return Settings.Projects;
-        var explicitScopes = Platform.Providers.AzDo.Profiles.SelectMany(p => p.Projects.Select(x => p.Organization + "/" + x))
-            .Concat(Platform.Discovery.Repositories.Select(r => r.Organization + "/" + r.Project)).Distinct().ToArray();
-        if (explicitScopes.Length > 0) return explicitScopes;
-        return _sessions.List().Where(s => s.ProviderType == ProviderType.AzDo && s.Project.Length > 0)
-            .Select(s => s.Organization + "/" + s.Project).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        // Adding a first subscription should keep the projects the workspace was
+        // already checking, including those inferred from review sessions.
+        var projects = Platform.Providers.AzDo.Profiles.SelectMany(p => p.Projects.Select(x => p.Organization + "/" + x)).ToList();
+        if (projects.Count == 0)
+            projects.AddRange((sessions ?? _sessions.List()).Where(s => s.ProviderType == ProviderType.AzDo && s.Project.Length > 0)
+                .Select(s => s.Organization + "/" + s.Project));
+        return projects.Concat(Platform.Discovery.Repositories.Select(r => r.Organization + "/" + r.Project))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     private static string RepositoryKey(string organization, string project, string name) => $"{organization.TrimEnd('/')}/{project}/{name}";
@@ -118,6 +122,8 @@ public sealed partial class StudioDesk : IAsyncDisposable
         var profiles = _files.BaseProfiles.Select(name => DescribeProfile(Preview(null,name))).ToArray();
         return new { _files.Workspace, settings = Settings, workspaces = ConfigLoader.Workspaces(Platform), _files.InboxView,
             tabs = _files.Read<OpenTab[]>("tabs", []),
+            subscriptions = Platform.Discovery.Repositories.Select(RepositorySubscriptions.Describe).ToArray(),
+            subscriptionFile = RepositorySubscriptions.Path,
             projects = Projects(), _files.ConfigPath, _files.OpenCodeFile, _files.Reviewer.DefaultProfile,
             agents = ConversationAgents.All.Select(a => new { a.Role, a.Name, a.Good }),
             spellingLanguages = Spelling.Languages, spellingActive = Spelling.Active(Settings.Writing?.Languages), defaults = _files.Defaults, profiles, hasBindings = _files.Reviewer.Bindings is {Length:>0}, sources = personal.Connections, connectionWarning = personal.Warning, Version, Build };
@@ -140,13 +146,17 @@ public sealed partial class StudioDesk : IAsyncDisposable
             }
             if (refresh) _lastDiscovery = DateTimeOffset.UtcNow;
             var sessions = _sessions.List();
-            var scopes = Projects();
+            var scopes = Projects(sessions);
             async Task Load(string? org, string? project)
             {
                 try
                 {
+                    var preferred = refresh && _newSubscriptions.Count > 0 ? Platform.Discovery.Repositories.FirstOrDefault(r =>
+                        string.Equals(r.Organization, org, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(r.Project, project, StringComparison.OrdinalIgnoreCase) && _newSubscriptions.Contains(r.Key)) : null;
                     var data = await _inbox.DiscoverAsync(new(org, project, Refresh: refresh ? "adaptive" : "cached",
-                        HintPrs: refresh ? DismissalHints(org, project) : null, Paced: true), ct);
+                        HintPrs: refresh ? DismissalHints(org, project) : null, Paced: true) { PreferredRepository = preferred?.Repository }, ct);
+                    if (preferred != null) _newSubscriptions.Remove(preferred.Key);
                     items.AddRange(data.Items);
                     removed.AddRange(data.Events.Where(e => e.Type == "no_longer_eligible"));
                     warnings.AddRange(data.Warnings);
@@ -159,6 +169,11 @@ public sealed partial class StudioDesk : IAsyncDisposable
                 int split = scope.LastIndexOf('/');
                 if (split > 0) await Load(scope[..split], scope[(split + 1)..]);
             }
+            // Cached results can outlive a subscription for several paced refreshes.
+            // Keep assignments, mentions and the normal saved-session fallback.
+            var subscribed = Platform.Discovery.Repositories.Where(r => r.Enabled && r.Scope == "all")
+                .Select(r => r.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            items.RemoveAll(i => i.Reasons is ["repository"] && !subscribed.Contains(RepositoryKey(i)));
             // A former assignment vanishing from the active feed is not evidence
             // of a merge. Check tracked PRs with the provider, keeping failed reads unknown.
             // Azure accepts both dev.azure.com and visualstudio.com links; use the

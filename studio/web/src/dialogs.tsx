@@ -23,6 +23,7 @@ import {
   type Row,
   type Setup,
   type Settings,
+  type SubscriptionChange,
   type AzureTraffic,
   type Assignment,
   type Defaults,
@@ -666,7 +667,7 @@ export function SettingsDialog({
 }: {
   setup: Setup
   repositories: string[]
-  update: (s: Setup) => void
+  update: (s: Setup, subscriptionsChanged: boolean) => void
   close: () => void
   initial: string
 }) {
@@ -677,6 +678,8 @@ export function SettingsDialog({
   const edit = (changes: Partial<Settings>) => set((v) => ({ ...v, ...changes }))
   const [startup, configure] = useState<Defaults>(setup.defaults)
   const [repos, setRepos] = useState(() => Object.entries(setup.defaults.repositories || {}))
+  const [subscriptions, setSubscriptions] = useState<SubscriptionChange[]>([])
+  const [saving, setSaving] = useState(false)
   const [persist, setPersist] = useState(false)
   const kept = useRef(setup.settings.theme)
   // The appearance shows itself while choosing. Closing without saving takes it back.
@@ -724,6 +727,9 @@ export function SettingsDialog({
     }
   }
   async function save() {
+    if (saving) return
+    setSaving(true)
+    fail('')
     try {
       if (persist && new Set(repos.map(([name]) => name.trim().toLowerCase())).size !== repos.length)
         throw Error('Use a unique key for each repository.')
@@ -731,6 +737,7 @@ export function SettingsDialog({
       update(
         await api('settings', {
           settings: { ...config, projects },
+          subscription_changes: subscriptions.length ? subscriptions : undefined,
           defaults: persist
             ? {
                 workspace: clean(startup.workspace),
@@ -744,17 +751,25 @@ export function SettingsDialog({
               }
             : undefined,
         }),
+        subscriptions.length > 0,
       )
       kept.current = config.theme
       if (persist) notify('studio.json saved. Startup workspace, paths and checkouts apply on next launch.')
+      if (subscriptions.length)
+        notify(
+          config.refresh_minutes
+            ? 'Subscriptions saved in powerreview.json. Refreshing the Inbox…'
+            : 'Subscriptions saved in powerreview.json. Press F5 in the Inbox to refresh.',
+        )
       close()
     } catch (e: any) {
       fail(e.message)
+      setSaving(false)
     }
   }
   return (
-    <Modal title={`Preferences · v${setup.version}`} close={close} wide>
-      <div className="tabs">
+    <Modal title={`Preferences · v${setup.version}`} close={() => !saving && close()} wide>
+      <div className="tabs" inert={saving}>
         <button className={page === 'settings' ? 'selected' : ''} onClick={() => changePage('settings')}>
           Workspace
         </button>
@@ -780,7 +795,7 @@ export function SettingsDialog({
           Startup & paths
         </button>
       </div>
-      <div className="settings-body" key={page}>
+      <div className="settings-body" key={page} inert={saving}>
         {page === 'writing' ? (
           <WritingPreferences
             setup={setup}
@@ -797,8 +812,12 @@ export function SettingsDialog({
           />
         ) : page === 'repositories' ? (
           <RepositorySettings
+            setup={setup}
             repositories={repositories}
-            projects={projects.length ? projects : setup.projects}
+            projects={projects}
+            addProject={(project) => edit({ projects: [...projects, project] })}
+            changes={subscriptions}
+            changeSubscriptions={setSubscriptions}
             rules={config.inbox_repositories}
             change={(inbox_repositories) => edit({ inbox_repositories })}
           />
@@ -1006,7 +1025,7 @@ export function SettingsDialog({
                 onChange={(e) => edit({ projects: e.target.value.split('\n') })}
               />
             </label>
-            <small>Leave empty to discover using PowerReview profiles and saved sessions.</small>
+            <small>Leave empty to use PowerReview profiles, repository subscriptions and saved sessions.</small>
             <label className="check">
               <input
                 type="checkbox"
@@ -1157,7 +1176,12 @@ export function SettingsDialog({
         )}
       </div>
       <label className="check">
-        <input type="checkbox" checked={persist} onChange={(e) => setPersist(e.target.checked)} />
+        <input
+          type="checkbox"
+          checked={persist}
+          disabled={saving}
+          onChange={(e) => setPersist(e.target.checked)}
+        />
         Save all tabs as startup defaults in studio.json
       </label>
       {error && (
@@ -1167,9 +1191,18 @@ export function SettingsDialog({
         </div>
       )}
       <div className="footer">
-        <button onClick={close}>Cancel</button>
-        <button className="primary" onClick={save}>
-          <Check /> {persist ? 'Save preferences & studio.json' : 'Save preferences'}
+        {subscriptions.length > 0 && (
+          <small className="grow" role="status">
+            {subscriptions.length} subscription {subscriptions.length === 1 ? 'change' : 'changes'} in{' '}
+            <b>powerreview.json</b> · all workspaces
+          </small>
+        )}
+        <button onClick={close} disabled={saving}>
+          Cancel
+        </button>
+        <button className="primary" onClick={save} disabled={saving}>
+          {saving ? <LoaderCircle className="spin" /> : <Check />}
+          {persist ? 'Save preferences & studio.json' : 'Save preferences'}
         </button>
       </div>
     </Modal>

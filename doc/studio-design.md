@@ -106,3 +106,11 @@ Coming back to a pull request, a reader had to put together four lists: news, di
 - **Changes have names.** `listChanges` and `lineChanges` give each a fingerprint of its section and words. The page and the list work out the same one independently, so looking at it in either place counts in both, and a change that is edited again is new again. The layout file keeps fingerprints and no text.
 - **The list is about the newest version**, whatever is on screen. It classifies discussions itself, since the panel beside a historical comparison doesn't.
 - **What is left is a list of facts.** Studio doesn't recommend a vote. Unknowns are listed as unknown.
+
+## Inbox subscriptions (0.20.0)
+
+An active PR with no reviewers or @mentions could be missing even when the repository showed **All matching PRs**. That setting only filtered reviews PowerReview had already found.
+
+- **Subscription** controls what PowerReview fetches from Azure. **All active PRs** includes unassigned work. Studio saves this rule in `powerreview.json` for all workspaces and leaves custom rules to the file's owner.
+- **Inbox filter** controls what appears in this workspace. Hiding a repository keeps its subscription. Removing a subscription leaves assignments, mentions and saved reviews available.
+- **New subscriptions get the next turn.** Studio still checks one subscription per project per refresh. An Inbox row marked **via subscription** tells the reader why it appeared.

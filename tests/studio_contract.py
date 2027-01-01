@@ -588,6 +588,110 @@ def repository_ui(page,click,screen):
     row(4569).wait_for();assert not row(4242).count()
 
 
+def subscription_ui(page,click,screen):
+    def subscription(key):return page.get_by_label('Subscription for '+key,exact=True)
+    def policy(key):return page.get_by_label('Inbox policy for '+key,exact=True)
+    orders='example/team/Orders'
+    inventory='example/other/Inventory'
+    click('Manage inbox repositories')
+    assert subscription(orders).input_value()=='none' and policy(orders).input_value()=='direct'
+    assert subscription('example/team/Commerce').input_value()=='all'
+    assert not subscription('example/team/Contracts').count()
+    page.locator('tr',has_text='Contracts').get_by_text('Set in powerreview.json').wait_for()
+    subscription(orders).select_option('all');click('Cancel')
+    click('Manage');assert subscription(orders).input_value()=='none'
+    subscription(orders).select_option('all')
+    assert policy(orders).input_value()=='direct'
+    page.get_by_text('Choose No filter to see all active PRs').wait_for()
+    page.get_by_label('Search repositories').fill('Inventory');click('Subscribe by name')
+    page.get_by_label('Azure project',exact=True).fill('example/other')
+    click('Subscribe');assert subscription(inventory).input_value()=='all'
+    page.locator('.repo-options').get_by_role('button',name='Add project').click()
+    page.locator('dialog .tabs').get_by_role('button',name='Workspace',exact=True).click();click('Inbox repositories')
+    assert subscription(inventory).input_value()=='all' and subscription(orders).input_value()=='all'
+    assert not page.locator('.repo-options button',has_text='Add project').count()
+    page.get_by_text('2 subscription changes',exact=False).wait_for()
+    screen('repository-subscriptions')
+    click('Save preferences');page.locator('dialog').wait_for(state='detached')
+    page.reload();click('Manage');click('Hide all')
+    assert policy(inventory).input_value()=='hidden' and subscription(inventory).input_value()=='all'
+    click('Show all');assert policy(inventory).input_value()=='all' and subscription(orders).input_value()=='all'
+    subscription(orders).select_option('none');subscription(orders).select_option('all')
+    assert not page.locator('dialog .footer [role=status]').count()
+    click('Cancel')
+
+
+def subscribed_pr_ui(page,click,screen):
+    page.locator('.subject',has_text='#4569').get_by_text('via subscription').wait_for()
+    page.get_by_placeholder('Search reviews').fill('97531')
+    click('Manage inbox repositories')
+    assert page.get_by_label('Subscription for example/team/Orders',exact=True).input_value()=='all'
+    click('Cancel')
+
+
+def subscription_contract(root,env):
+    """Shared discovery rules and workspace filters have independent lifetimes."""
+    work=root/'subscription-test';cfg=work/'PowerReview';cfg.mkdir(parents=True)
+    file=cfg/'powerreview.json'
+    env=dict(env,XDG_DATA_HOME=str(work),XDG_CONFIG_HOME=str(work),STUDIO_TEST_OFFLINE='')
+    settings=dict(projects=[],connections=[],theme='light',concurrency=1,refresh_minutes=0)
+    def rule(repo,project='team',**extra):
+        return dict(organization='example',project=project,repository=repo,scope='all') | extra
+    def edit(key,subscribe=True):return dict(key=key,subscribe=subscribe)
+    d=Desk(env)
+    try:
+        d.request('settings',settings=settings)
+        assert not file.exists(), 'Saving workspace preferences must not create powerreview.json'
+        result=d.request('settings',settings=settings,subscription_changes=[edit('example/team/Commerce')])
+        assert result['projects']==['example/team'] and result['subscriptions']==[dict(key='example/team/Commerce',scope='all',editable=True)]
+        assert json.loads(file.read_text())==dict(discovery=dict(repositories=[rule('Commerce')]))
+        assert d.request('inbox')['available_repositories']==['example/team/Commerce']
+    finally:d.close()
+
+    server='https://server.example.test/tfs/collection'
+    custom=[rule('Contracts',scope='paths',paths=['/models/**']),rule('Legacy',enabled=False),
+            rule('Release',target_branches=['release/**']),rule('NoDrafts',include_drafts=False)]
+    shared=dict(git=dict(strategy='Worktree'),providers=dict(azdo=dict(profiles=[dict(organization=server)])),
+        auth=dict(azdo=dict(method='pat',pat_env_var='STUDIO_TEST_OFFLINE')),unrelated={'keep':['exact',2]},
+        discovery=dict(query_strategy='targeted',activity_budget=7,repositories=[rule('Commerce'),*custom]))
+    file.write_text(json.dumps(shared));original=file.read_bytes()
+    settings.update(projects=['example/team'],inbox_repositories=dict(policies={'example/team/Orders':'direct'}))
+    d=Desk(env)
+    try:
+        info=d.request('settings',settings=settings)
+        assert Path(info['subscription_file'])==file and file.read_bytes()==original
+        assert all(not item['editable'] for item in info['subscriptions'][1:])
+        assert '/models/**' not in json.dumps(info) and 'STUDIO_TEST_OFFLINE' not in json.dumps(info)
+        for invalid in [[edit('example/team/'+r['repository'],False)] for r in custom]+[
+                [edit('org/repo')],[edit('org/p/Repo'),edit('ORG/P/REPO')],[edit('https://unknown/tfs/team/Test')]]:
+            try:d.request('settings',settings=settings,subscription_changes=invalid);assert False,invalid
+            except ValueError:pass
+            assert file.read_bytes()==original
+        if '--browser' in sys.argv:browser(d,None,None,CAPTURES,scenario=subscription_ui)
+        else:d.request('settings',settings=dict(settings,projects=['example/team','example/other']),
+            subscription_changes=[edit('example/team/Orders'),edit('example/other/Inventory')])
+        shared['discovery']['repositories'] += [rule('Orders'),rule('Inventory','other')]
+        assert json.loads(file.read_text())==shared
+        assert d.request('init')['settings']['projects']==['example/team','example/other']
+        assert 'subscriptions' not in json.loads((cfg/'studio/preferences.json').read_text()) and not (cfg/'studio.json').exists()
+    finally:d.close()
+    d=Desk(env)
+    try:
+        assert len(d.request('init')['subscriptions'])==len(custom)+3
+        # A different editor's unrelated changes survive. A competing subscription edit needs a reload.
+        shared['unrelated']['keep'].append(3);file.write_text(json.dumps(shared))
+        d.request('settings',settings=settings,subscription_changes=[edit('EXAMPLE/team/COMMERCE',False),edit(server+'/team/Build')])
+        shared['discovery']['repositories'].pop(0)
+        shared['discovery']['repositories'].append(rule('Build',organization=server))
+        assert json.loads(file.read_text())==shared
+        shared['discovery']['repositories'].append(rule('External'));file.write_text(json.dumps(shared))
+        try:d.request('settings',settings=settings,subscription_changes=[edit('example/team/Orders',False)]);assert False
+        except ValueError as e:assert 'changed' in str(e)
+        assert json.loads(file.read_text())==shared
+        assert d.request('init')['subscriptions'][-1]['key']=='example/team/External'
+    finally:d.close()
+
+
 def dismissal_ui(page,click,screen):
     def row(number):return page.locator('.pr-row').filter(has_text='#'+str(number))
     row(4242).get_by_title('Dismiss from inbox',exact=False).click()
@@ -642,20 +746,32 @@ def inbox_contract(root,env):
         settings=d.request('init')['settings']
         assert settings['inbox_repositories']=={'exclude':['EXAMPLE/team/COMMERCE']}
         assert settings['discussion_seconds']==settings['metadata_seconds']==0
+        # A first subscription must not replace the project inferred from the saved review.
+        extra='example/other/NewRepo'
+        info=d.request('settings',settings=dict(settings,projects=[]),subscription_changes=[dict(key=extra,subscribe=True)])
+        assert set(info['projects'])=={'example/team','example/other'}
+        d.request('settings',settings=settings,subscription_changes=[dict(key=extra,subscribe=False)])
         def filter_repo(mode,unknown=False):
             rules=dict(policies={'example/team/Orders':mode}, include_unknown=unknown)
             d.request('settings',settings=dict(legacy,inbox_repositories=rules))
             return any(i['id']==4569 for i in d.request('inbox')['items'])
         assert not filter_repo('direct'), 'Team assignment alone is not a direct request'
-        def assignment(origin):
+        def assignment(origin,reasons=None):
             with sqlite3.connect(db) as con:
                 snap=json.loads(con.execute('SELECT snapshot FROM projects WHERE org="example" AND project="team"').fetchone()[0])
-                snap['Items']['4569'].update(ReviewerOrigin=origin,Reasons=['team'] if not origin else ['assigned'])
+                snap['Items']['4569'].update(ReviewerOrigin=origin,Reasons=reasons or (['team'] if not origin else ['assigned']))
                 con.execute('UPDATE projects SET snapshot=? WHERE org="example" AND project="team"',(json.dumps(snap),))
             con.close()
         assignment('automatic');assert filter_repo('direct') and not filter_repo('personal',True)
         assignment('unknown');assert not filter_repo('personal') and filter_repo('personal',True)
         assignment('manual');assert filter_repo('personal') and not filter_repo('mentions')
+        # Dropping the subscription should hide a cached repository-only PR immediately, even offline.
+        assignment(None,['repository'])
+        for subscribed in (True,False):
+            d.request('settings',settings=settings,subscription_changes=[dict(key='example/team/Orders',subscribe=subscribed)])
+            assert any(i['id']==4569 for i in d.request('inbox')['items'])==subscribed
+            if subscribed and '--browser' in sys.argv:browser(d,url,None,CAPTURES,scenario=subscribed_pr_ui)
+        assignment('manual',['assigned','repository']);assert filter_repo('direct')
         assignment(None);d.request('settings',settings=settings)
         assert d.request('resolve',reference='#4242')==url and d.request('open',url=url)['session']['pull_request']['id']==4242
         d.request('save',url=url,value=True)
@@ -1117,10 +1233,11 @@ def main():
             assert not d.request('conversation',url=doc['address'],topic='selection')['messages']
             assert not [t for t in d.request('questions') if t['url']==doc['address']],'Discarding a document forgets its conversations'
         finally:d.close()
+        subscription_contract(root,env)
         inbox_contract(root,env)
         connector_contract(root,env)
         recovery_contract(root,env)
-        print('Studio contract passed: repository filters, dismissals, CLI runs, AI ready, Git, iterations, notes, delegates, evidence, experiments, queue, restart, discard and recovery.')
+        print('Studio contract passed: repository subscriptions and filters, dismissals, CLI runs, AI ready, Git, iterations, notes, delegates, evidence, experiments, queue, restart, discard and recovery.')
 
 
 if __name__=='__main__':

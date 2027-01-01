@@ -24,14 +24,34 @@ public sealed partial class StudioDesk
         string Topic() => p.Required("topic");
         switch (method)
         {
-            case "init": return await InitAsync();
+            case "init":
+                // The desktop keeps each workspace alive. Another workspace may
+                // have changed shared subscriptions while this one was away.
+                await _refresh.WaitAsync(ct);
+                try { Platform.Discovery = ConfigLoader.Load().Discovery; }
+                finally { _refresh.Release(); }
+                return await InitAsync();
             case "profile_preview":
                 return Preview(Url(),p.Optional("profile"),p.Optional("previous")).Name;
             case "review_setup":
                 return DescribeProfile(Preview(IsDesk(Url()) ? null : Url(),p.Optional("profile"),p.Optional("previous")),IsDocument(Url()) || IsDesk(Url()));
             case "settings":
-                _files.Set(Value<Preferences>(p, "settings"), p.TryGetProperty("defaults", out var defaults) && defaults.ValueKind != JsonValueKind.Null
-                    ? Value<Defaults>(p, "defaults") : null);
+                var edits = p.TryGetProperty("subscription_changes", out var changes) && changes.ValueKind != JsonValueKind.Null
+                    ? Value<SubscriptionChange[]>(p, "subscription_changes") : [];
+                // A refresh must finish with the same set of rules it started with.
+                if (edits.Length > 0) await _refresh.WaitAsync(ct);
+                try
+                {
+                    _files.Set(Value<Preferences>(p, "settings"), p.TryGetProperty("defaults", out var defaults) && defaults.ValueKind != JsonValueKind.Null
+                        ? Value<Defaults>(p, "defaults") : null, edits);
+                    foreach (var edit in edits)
+                    {
+                        var key = InboxRepositories.Normalize(edit.Key);
+                        if (edit.Subscribe) _newSubscriptions.Add(key);
+                        else _newSubscriptions.Remove(key);
+                    }
+                }
+                finally { if (edits.Length > 0) _refresh.Release(); }
                 _queue.Pump();
                 PumpQuestions();
                 return await InitAsync();

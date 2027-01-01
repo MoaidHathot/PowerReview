@@ -789,7 +789,7 @@ function App() {
                 changed={changed}
                 refresh={() => void refresh()}
                 discarded={() => void refresh(false)}
-                settings={() => modal('settings')}
+                settings={() => modal(page === pages.inbox ? 'repositories' : 'settings')}
                 request={request}
               />
             )}
@@ -866,10 +866,13 @@ function App() {
           initial={dialog === 'run-sources' ? 'sources' : dialog}
           setup={setup}
           repositories={feed.available_repositories}
-          update={(s) => {
+          update={(s, subscriptionsChanged) => {
             setSetup(s)
             void refresh(false)
-            if (s.settings.refresh_minutes > 0 && s.projects.join('\n') !== setup.projects.join('\n'))
+            if (
+              s.settings.refresh_minutes > 0 &&
+              (subscriptionsChanged || s.projects.join('\n') !== setup.projects.join('\n'))
+            )
               void refresh()
           }}
           close={dialog === 'run-sources' ? () => modal('run') : shut}

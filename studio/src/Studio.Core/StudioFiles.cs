@@ -56,20 +56,21 @@ public sealed class InboxRepositories
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string,string>? Policies { get; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool IncludeUnknown { get; }
 
+    internal static string Normalize(string raw)
+    {
+        var key = raw?.Trim() ?? "";
+        var server = key.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+        var parts = (server ? key[8..] : key).Split('/', StringSplitOptions.TrimEntries);
+        if ((server ? parts.Length < 3 : parts.Length != 3) || parts.Any(string.IsNullOrEmpty) ||
+            key.IndexOfAny(['\\', '?', '#']) >= 0 || parts.Contains("_git", StringComparer.OrdinalIgnoreCase))
+            throw new ArgumentException("Enter inbox repositories as organization/project/repository or https://server/collection/project/repository.");
+        return (server ? "https://" : "") + string.Join('/', parts);
+    }
+
     public InboxRepositories(string[]? include = null, string[]? exclude = null, Dictionary<string,string>? policies = null, bool includeUnknown = false)
     {
         if (include != null && exclude != null)
             throw new ArgumentException("Use either include or exclude for inbox_repositories.");
-        static string Normalize(string raw)
-        {
-            var key = raw?.Trim() ?? "";
-            var server = key.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
-            var parts = (server ? key[8..] : key).Split('/', StringSplitOptions.TrimEntries);
-            if ((server ? parts.Length < 3 : parts.Length != 3) || parts.Any(string.IsNullOrEmpty) ||
-                key.IndexOfAny(['\\', '?', '#']) >= 0 || parts.Contains("_git", StringComparer.OrdinalIgnoreCase))
-                throw new ArgumentException("Enter inbox repositories as organization/project/repository or https://server/collection/project/repository.");
-            return (server ? "https://" : "") + string.Join('/', parts);
-        }
         foreach (var raw in include ?? exclude ?? []) _keys.Add(Normalize(raw));
         if (include != null) Include = [.. _keys];
         else Exclude = [.. _keys];
@@ -181,7 +182,7 @@ public sealed class StudioFiles
             Writing = (value.Writing ?? Defaults.Writing ?? new()).Validated(), Conversations = (value.Conversations ?? Defaults.Conversations ?? new()).Validated() };
     }
 
-    public Preferences Set(Preferences settings, Defaults? defaults = null)
+    public Preferences Set(Preferences settings, Defaults? defaults = null, SubscriptionChange[]? subscriptions = null)
     {
         if (settings.Concurrency is < 1 or > 12 || settings.RefreshMinutes is < 0 or > 1440 || !Themes.Contains(settings.Theme))
             throw new ArgumentException("Choose 1–12 reviews, 0–1440 minutes and an available appearance.");
@@ -195,11 +196,17 @@ public sealed class StudioFiles
                 MetadataSeconds = settings.MetadataSeconds ?? Settings.MetadataSeconds,
                 QuestionConcurrency = settings.QuestionConcurrency ?? Settings.QuestionConcurrency, Writing = settings.Writing ?? Settings.Writing,
                 Conversations = settings.Conversations ?? Settings.Conversations });
+            var update = subscriptions is { Length: > 0 } ? RepositorySubscriptions.Prepare(Platform, subscriptions) : null;
             if (defaults != null) SaveConfig(defaults with { Projects = settings.Projects, Concurrency = settings.Concurrency,
                 RefreshMinutes = settings.RefreshMinutes, Connections = settings.Connections, Theme = settings.Theme,
                 InboxRepositories = settings.InboxRepositories, DiscussionSeconds = settings.DiscussionSeconds, MetadataSeconds = settings.MetadataSeconds,
                 LocalExperiments = settings.LocalExperiments, QuestionConcurrency = settings.QuestionConcurrency, Writing = settings.Writing,
                 Conversations = settings.Conversations, InboxView = InboxView with { Collapsed = null } });
+            if (update != null)
+            {
+                SaveFile(RepositorySubscriptions.Path, update.Original, update.Text);
+                Platform.Discovery.Repositories = update.Repositories;
+            }
             Write("preferences", settings);
             return Settings = settings;
         }
@@ -216,16 +223,28 @@ public sealed class StudioFiles
             if (!File.Exists(Path.GetFullPath(path, directory))) throw new FileNotFoundException("Configuration file not found: " + path);
         if (defaults.ReviewerConfig != null) ReviewerConfig.Load(Path.GetFullPath(defaults.ReviewerConfig, directory));
         if (defaults.OpenCodeConfig != null) ValidateOpenCode(Path.GetFullPath(defaults.OpenCodeConfig, directory));
-        if ((File.Exists(ConfigPath) ? File.ReadAllText(ConfigPath) : null) != _initialText)
-            throw new InvalidOperationException("studio.json was changed outside this workspace. Reopen Studio before saving defaults.");
         var text = JsonSerializer.Serialize(defaults, new JsonSerializerOptions(ReviewJson.Options)
-            { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }) + "\n";
-        Directory.CreateDirectory(directory);
-        var temp = ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try { File.WriteAllText(temp,text); File.Move(temp,ConfigPath,true); }
-        finally { File.Delete(temp); }
+            { WriteIndented = true, NewLine = "\n", DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }) + "\n";
+        SaveFile(ConfigPath, _initialText, text);
         Defaults = defaults;
         _initialText = text;
+    }
+
+    private static void SaveFile(string path, string? original, string text)
+    {
+        // A dotfile may be linked to a source-controlled copy. Replace the target, keeping the link.
+        if (original != null && File.ResolveLinkTarget(path, true) is { } target) path = target.FullName;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, text);
+            if ((File.Exists(path) ? File.ReadAllText(path) : null) != original)
+                throw new InvalidOperationException($"{Path.GetFileName(path)} was changed outside this workspace. Reopen Studio before saving.");
+            if (original == null) File.Move(temp, path);
+            else File.Replace(temp, path, null);
+        }
+        finally { File.Delete(temp); }
     }
 
     private void ValidateOpenCode(string path)

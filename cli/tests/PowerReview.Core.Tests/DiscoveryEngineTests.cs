@@ -188,6 +188,27 @@ public sealed class DiscoveryEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task PacedRefreshCanPrioritizeANewSubscriptionWithoutAddingQueries()
+    {
+        var queried = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var fake = new FakeHttp(req => {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.Contains("/repositories/") && path.EndsWith("/pullrequests") && !req.RequestUri.Query.Contains("$skip"))
+                queried.Add(path.Split('/')[^2]);
+            return Respond(req);
+        });
+        var inbox = new InboxService(new AzureConnections(_config, new AuthResolver(_config.Auth), fake), _sessions, _config);
+        _config.Discovery.Repositories = [Rule("personal", "personal"), Rule("all", "all")];
+        var query = new DiscoveryQuery("org", "proj", Refresh: "adaptive", Paced: true) { PreferredRepository = "ALL" };
+        var result = await inbox.DiscoverAsync(query);
+        Assert.Equal(["all"], queried);
+        Assert.Equal(["repository"], result.Items.Single(i => i.Id == 1).Reasons);
+        queried.Clear();
+        await inbox.DiscoverAsync(query with { PreferredRepository = "outside" });
+        Assert.Equal(["all"], queried); // Normal rotation at version 1, no extra read of an unsubscribed repository.
+    }
+
+    [Fact]
     public async Task ConcurrentListingsShareTheCapWithSweepAndPreservePagination()
     {
         _config.Discovery.Concurrency = 2;
